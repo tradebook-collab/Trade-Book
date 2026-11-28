@@ -2,7 +2,7 @@
 
 /* ==========================================
    TRADELEDGER - COMPLETE REPLACEMENT
-   V54 - Broker-matched Reports & Analytics toolbar
+   V55 - Account creation email verification + signup UI
    Existing IndexedDB data preserved
 ========================================== */
 
@@ -14,6 +14,94 @@ let deferredInstallPrompt = window.__tradeBookBeforeInstallPrompt || null;
 let deleteAccountOtpEmail = "";
 let deleteAccountOtpExpiresAt = 0;
 let deleteAccountOtpTimer = null;
+
+const TRADEBOOK_PENDING_SIGNUP_KEY = "TradeBookPendingSignupVerificationEmail";
+const TRADEBOOK_VERIFY_RESEND_UNTIL_KEY = "TradeBookSignupVerifyResendUntil";
+let signupVerificationEmail = "";
+let signupVerificationTimer = null;
+let signupVerificationResendUntil = 0;
+
+function getPendingSignupEmail(){
+  try { return (localStorage.getItem(TRADEBOOK_PENDING_SIGNUP_KEY) || "").trim().toLowerCase(); }
+  catch(e){ return ""; }
+}
+function setPendingSignupEmail(email){
+  try { localStorage.setItem(TRADEBOOK_PENDING_SIGNUP_KEY, String(email || "").trim().toLowerCase()); }
+  catch(e){ console.warn("Could not persist pending email verification state.",e); }
+}
+function clearPendingSignupEmail(){
+  try {
+    localStorage.removeItem(TRADEBOOK_PENDING_SIGNUP_KEY);
+    localStorage.removeItem(TRADEBOOK_VERIFY_RESEND_UNTIL_KEY);
+  } catch(e){ console.warn("Could not clear pending email verification state.",e); }
+  signupVerificationEmail = "";
+  signupVerificationResendUntil = 0;
+  if(signupVerificationTimer){ clearInterval(signupVerificationTimer); signupVerificationTimer = null; }
+}
+function setSignupVerificationStatus(message, isError=false){
+  const status=$("authOtpStatus"), error=$("authOtpError");
+  if(status) status.textContent=isError ? "" : (message || "");
+  if(error) error.textContent=isError ? (message || "") : "";
+}
+function showSignupVerificationView(email, message=""){
+  signupVerificationEmail=(email || auth?.currentUser?.email || getPendingSignupEmail() || "").trim().toLowerCase();
+  if(signupVerificationEmail) setPendingSignupEmail(signupVerificationEmail);
+  const address=$("authOtpEmailAddress");
+  if(address) address.textContent=signupVerificationEmail || "your email address";
+  showAuthView("authOtpView");
+  setSignupVerificationStatus(message);
+  startSignupVerificationCooldown();
+}
+function startSignupVerificationCooldown(until){
+  if(signupVerificationTimer){ clearInterval(signupVerificationTimer); signupVerificationTimer=null; }
+  if(typeof until === "number" && Number.isFinite(until)) signupVerificationResendUntil=until;
+  else {
+    try {
+      const stored=Number(localStorage.getItem(TRADEBOOK_VERIFY_RESEND_UNTIL_KEY) || 0);
+      signupVerificationResendUntil=stored > Date.now() ? stored : 0;
+    } catch(e){ signupVerificationResendUntil=0; }
+  }
+  const button=$("authOtpResendBtn"), timer=$("authOtpResendTimer");
+  const tick=()=>{
+    const remaining=Math.max(0,signupVerificationResendUntil-Date.now());
+    if(button){
+      button.disabled=remaining>0;
+      button.textContent=remaining>0 ? "Resend Verification Email" : "Resend Verification Email";
+    }
+    if(timer){
+      timer.textContent=remaining>0
+        ? `Resend available in ${String(Math.floor(remaining/60000)).padStart(2,"0")}:${String(Math.floor((remaining%60000)/1000)).padStart(2,"0")}`
+        : "";
+    }
+    if(remaining<=0 && signupVerificationTimer){
+      clearInterval(signupVerificationTimer);
+      signupVerificationTimer=null;
+      try { localStorage.removeItem(TRADEBOOK_VERIFY_RESEND_UNTIL_KEY); } catch(e){}
+    }
+  };
+  tick();
+  if(signupVerificationResendUntil>Date.now()) signupVerificationTimer=setInterval(tick,1000);
+}
+function setSignupVerificationCooldown(seconds=60){
+  signupVerificationResendUntil=Date.now()+seconds*1000;
+  try { localStorage.setItem(TRADEBOOK_VERIFY_RESEND_UNTIL_KEY,String(signupVerificationResendUntil)); } catch(e){}
+  startSignupVerificationCooldown(signupVerificationResendUntil);
+}
+async function sendSignupVerificationEmail(){
+  const user=auth?.currentUser;
+  if(!user) throw new Error("Your sign-up session has expired. Please create your account again.");
+  await user.reload();
+  const fresh=auth.currentUser || user;
+  if(fresh.emailVerified){
+    clearPendingSignupEmail();
+    setSignupVerificationStatus("Your email is already verified. Tap “I Verified My Email” to continue.");
+    return true;
+  }
+  await sendFirebaseVerificationEmail(fresh);
+  setSignupVerificationCooldown(60);
+  setSignupVerificationStatus(`A verification link has been sent to ${fresh.email || signupVerificationEmail}. Open your email and follow the link.`);
+  return true;
+}
 
 // Capture the browser event as soon as this script loads. The previous code
 // waited until login and IndexedDB initialization, which could miss it.
@@ -5739,6 +5827,26 @@ function updatePasswordRules(inputId){
     el.textContent=(ok?'✓ ':'○ ')+(key==='length'?'Minimum 8 characters':key==='upper'?'1 uppercase letter':key==='lower'?'1 lowercase letter':key==='number'?'1 number':'1 special character');
   });
 }
+function updateAuthSignupState(){
+  updatePasswordRules("authSignupPassword");
+  const name=($("authSignupName")?.value||"").trim();
+  const email=($("authSignupEmail")?.value||"").trim();
+  const password=$("authSignupPassword")?.value||"";
+  const confirm=$("authSignupConfirm")?.value||"";
+  const matchEl=$("authSignupPasswordMatch");
+  const matches=Boolean(confirm && password===confirm);
+  if(matchEl){
+    matchEl.textContent=confirm ? (matches ? "✓ Passwords match" : "Passwords do not match") : "";
+    matchEl.classList.toggle("match",matches);
+    matchEl.classList.toggle("mismatch",Boolean(confirm && !matches));
+  }
+  const emailValid=typeof isValidEmailForTradeBook==="function"
+    ? isValidEmailForTradeBook(email)
+    : /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email);
+  const button=$("authSignupBtn");
+  if(button) button.disabled=!(name.length>=2 && emailValid && passwordRuleValid(password) && matches);
+}
+
 let pendingPasswordChange = null;
 let pendingDeleteAfterEmailVerification = false;
 
@@ -6408,10 +6516,15 @@ async function setupTradeBookAuth(){
         return;
       }
       if(!user){ openAuthGate('authLoginView'); return; }
-      // TradeBook login already checks the password and a 6-digit OTP sent to
-      // this account's registered email. Do not block existing unverified
-      // accounts here: that prevented Settings and Delete Account from opening.
-      // The first-time sign-up flow below still retains Firebase email verification.
+      // Require Firebase email verification before a user can enter TradeBook.
+      // This covers both the immediate sign-up session and later logins on
+      // another device; an email OTP for login is not a substitute for this link.
+      if(!user.emailVerified){
+        showSignupVerificationView(user.email || getPendingSignupEmail(),
+          "Your email address is not verified yet. Open the verification link, then return here.");
+        return;
+      }
+      clearPendingSignupEmail();
       closeAuthGate(); syncAccountUI(user); await ensureTradeBookStarted();
     });
 
@@ -6456,17 +6569,40 @@ async function setupTradeBookAuth(){
     });
 
     $('authSignupBtn')?.addEventListener('click',async()=>{
-      const email=$('authSignupEmail').value.trim(), p=$('authSignupPassword').value, cp=$('authSignupConfirm').value;
+      const name=($('authSignupName')?.value||'').trim();
+      const email=($('authSignupEmail')?.value||'').trim().toLowerCase();
+      const p=$('authSignupPassword')?.value||'';
+      const cp=$('authSignupConfirm')?.value||'';
       authError('authSignupError','');
-      if(!email) return authError('authSignupError','Enter your email address.');
+      updateAuthSignupState();
+      if(name.length<2) return authError('authSignupError','Enter your full name.');
+      if(!isValidEmailForTradeBook(email)) return authError('authSignupError','Enter a valid email address.');
       if(!passwordRuleValid(p)) return authError('authSignupError','Password does not meet all the required conditions.');
       if(p!==cp) return authError('authSignupError','Passwords do not match.');
+
+      const button=$('authSignupBtn');
+      if(button){button.disabled=true;button.textContent='Creating Account...';}
+      setPendingSignupEmail(email);
+      signupVerificationEmail=email;
       try{
         const cred=await auth.createUserWithEmailAndPassword(email,p);
-        await sendFirebaseVerificationEmail(cred.user);
-        showAuthView('authOtpView');
-        authError('authOtpError','Verification email sent to '+email+'. Open Gmail, click the verification link, then return here and tap “I Verified My Email”. No OTP is required.');
-      }catch(e){ authError('authSignupError',friendlyAuthError(e)); }
+        try{ await cred.user.updateProfile({displayName:name}); }
+        catch(profileError){ console.warn('Could not save the sign-up display name.',profileError); }
+
+        showSignupVerificationView(email,'Your account has been created. Verify your email before using TradeBook.');
+        try{
+          await sendSignupVerificationEmail();
+        }catch(sendError){
+          setSignupVerificationStatus(sendError.message || 'Account created, but the verification email could not be sent. Use Resend Verification Email.',true);
+        }
+      }catch(e){
+        clearPendingSignupEmail();
+        showAuthView('authSignupView');
+        authError('authSignupError',friendlyAuthError(e));
+      }finally{
+        if(button){button.textContent='Create Account';button.disabled=false;}
+        updateAuthSignupState();
+      }
     });
 
     $('authResetBtn')?.addEventListener('click',sendAuthForgotOtp);
@@ -6477,13 +6613,44 @@ async function setupTradeBookAuth(){
     ['authForgotNewPassword','authForgotConfirmPassword'].forEach(id=>$(id)?.addEventListener('input',updateAuthForgotPasswordState));
     setupAuthForgotOtpInputs();
 
+    $('authOtpOpenEmailBtn')?.addEventListener('click',()=>{
+      // Open the mailbox directly from this user gesture (no popup from an async callback).
+      window.open('https://mail.google.com/mail/u/0/#all','_blank','noopener,noreferrer');
+    });
+
+    $('authOtpResendBtn')?.addEventListener('click',async()=>{
+      const button=$('authOtpResendBtn');
+      if(button && button.disabled) return;
+      setSignupVerificationStatus('');
+      try{
+        if(button){button.disabled=true;button.textContent='Sending...';}
+        await sendSignupVerificationEmail();
+      }catch(e){
+        setSignupVerificationStatus(e.message || friendlyAuthError(e),true);
+      }finally{
+        if(button && !signupVerificationTimer){
+          button.disabled=false;
+          button.textContent='Resend Verification Email';
+        }
+      }
+    });
+
     $('authOtpBtn')?.addEventListener('click',async()=>{
+      const button=$('authOtpBtn');
+      if(button){button.disabled=true;button.textContent='Checking...';}
       try{
         const user=await refreshVerifiedUser();
         if(!user) return showAuthView('authLoginView');
-        if(user.emailVerified){ closeAuthGate(); syncAccountUI(user); await ensureTradeBookStarted(); }
-        else authError('authOtpError','Email is not verified yet. Open the verification email and click its verification link first.');
-      }catch(e){ authError('authOtpError',friendlyAuthError(e)); }
+        if(user.emailVerified){
+          clearPendingSignupEmail();
+          closeAuthGate();
+          syncAccountUI(user);
+          await ensureTradeBookStarted();
+        }else{
+          setSignupVerificationStatus('Email is not verified yet. Open the link in your email, then tap this button again.',true);
+        }
+      }catch(e){ setSignupVerificationStatus(friendlyAuthError(e),true); }
+      finally{if(button){button.disabled=false;button.textContent='I Verified My Email';}}
     });
 
     document.querySelectorAll('[data-eye-for]').forEach(btn=>btn.addEventListener('click',()=>{
@@ -6494,8 +6661,13 @@ async function setupTradeBookAuth(){
         : '<svg class="eye-icon eye-open-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"></path><circle cx="12" cy="12" r="2.8"></circle></svg>';
       btn.classList.toggle('eye-open',el.type==='text');
     }));
-    ['authSignupPassword','changeNewPassword'].forEach(id=>$(id)?.addEventListener('input',()=>updatePasswordRules(id)));
-    updatePasswordRules('authSignupPassword'); updatePasswordRules('changeNewPassword');
+    ['authSignupName','authSignupEmail','authSignupPassword','authSignupConfirm'].forEach(id=>{
+      $(id)?.addEventListener('input',updateAuthSignupState);
+    });
+    ['changeNewPassword'].forEach(id=>$(id)?.addEventListener('input',()=>updatePasswordRules(id)));
+    updatePasswordRules('authSignupPassword');
+    updatePasswordRules('changeNewPassword');
+    updateAuthSignupState();
 
     $('profilePhotoInput')?.addEventListener('change',async e=>{
       const file=e.target.files?.[0]; if(!file) return;

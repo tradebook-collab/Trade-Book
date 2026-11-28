@@ -2052,3 +2052,154 @@ body:not(.tradebook-home-active) #newTradeBtn { display: inline-flex; align-item
 #generateGraphBtn { display:none !important; }
 .graph-actions { justify-content:flex-end; }
 @media(max-width:430px){ .change-password-otp-box{height:48px !important;font-size:21px;} }
+
+
+/* V63: account creation + email-link verification screens */
+.auth-signup-view .auth-subtitle,
+.auth-verification-view .auth-subtitle {
+  color: #a8bad0;
+  line-height: 1.5;
+}
+.auth-signup-view label {
+  margin: 10px 0;
+}
+.auth-signup-view input {
+  min-height: 48px;
+}
+.auth-signup-view .signup-password-rules {
+  margin: 8px 0 10px;
+  padding: 11px 13px;
+  gap: 6px;
+}
+.password-match-message {
+  min-height: 17px;
+  margin: -3px 2px 8px;
+  color: #ff9aa7;
+  font-size: 12px;
+}
+.password-match-message.match {
+  color: #69e39a;
+}
+.password-match-message.mismatch {
+  color: #ff9aa7;
+}
+.auth-signup-view .primary-btn:disabled {
+  opacity: .48;
+  cursor: not-allowed;
+  filter: saturate(.65);
+}
+.auth-verification-email {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 13px 15px;
+  margin: 4px 0 18px;
+  border: 1px solid #3a5c82;
+  border-radius: 16px;
+  background: #0d2038;
+  color: #f4f8ff;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+.auth-verification-email svg {
+  width: 23px;
+  height: 23px;
+  flex: 0 0 23px;
+  fill: none;
+  stroke: #d8eaff;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.auth-verification-illustration {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 4px auto 16px;
+  width: 132px;
+  height: 112px;
+  border-radius: 28px;
+  background: radial-gradient(circle,rgba(0,135,255,.18),transparent 70%);
+}
+.auth-verification-illustration svg {
+  width: 116px;
+  height: 96px;
+}
+.auth-verification-illustration .mail-back {
+  fill: #087ce9;
+  stroke: #34baff;
+  stroke-width: 2;
+}
+.auth-verification-illustration .mail-front {
+  fill: #168fff;
+  stroke: #55c6ff;
+  stroke-width: 2;
+}
+.auth-verification-illustration .mail-link {
+  fill: none;
+  stroke: #d8f1ff;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.auth-verification-note {
+  padding: 13px 14px;
+  margin: 0 0 12px;
+  border: 1px solid #2e4968;
+  border-radius: 13px;
+  background: #0c1c30;
+  color: #c7d6e9;
+  font-size: 13px;
+  line-height: 1.55;
+  text-align: left;
+}
+.auth-verification-view .verification-resend-btn {
+  margin-top: 10px;
+  background: #0d2038;
+  border: 1px solid #466487;
+  color: #eaf3ff;
+}
+.auth-verification-view .verification-resend-btn:disabled {
+  opacity: .65;
+  cursor: wait;
+}
+.auth-verification-timer {
+  min-height: 18px;
+  margin-top: 7px;
+  color: #21b5ff;
+  font-size: 12px;
+  text-align: center;
+}
+.auth-verification-view .verification-confirm-btn {
+  display: block;
+  width: 100%;
+  margin-top: 14px;
+  padding: 12px;
+  border: 1px solid #34577b;
+  border-radius: 12px;
+  background: rgba(13,32,56,.75);
+  color: #bfe0ff;
+  text-align: center;
+}
+.auth-verification-view .auth-message,
+.auth-verification-view .auth-error {
+  text-align: center;
+  line-height: 1.5;
+}
+.password-input button[data-eye-for] .eye-icon svg {
+  width: 22px;
+  height: 22px;
+  display: block;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+@media (max-width: 420px) {
+  .auth-card { padding: 22px 18px; }
+  .auth-signup-view h2, .auth-verification-view h2 { font-size: 25px; }
+}

@@ -1,14 +1,14 @@
-/* TradeBook PWA Service Worker - direct install + account OTP fix v15 */
-const CACHE_NAME = "tradebook-pwa-v15";
+/* TradeBook PWA Service Worker - account signup verification and delete OTP UI v16 */
+const CACHE_NAME = "tradebook-pwa-v16";
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./style.css?v=20261127-tradebook-pwa-delete-otp-v15",
-  "./app.js?v=20261127-tradebook-pwa-delete-otp-v15",
-  "./firebase-config.js?v=20261127-tradebook-pwa-delete-otp-v15",
-  "./brevo-config.js?v=20261127-tradebook-pwa-delete-otp-v15",
+  "./style.css?v=20261128-tradebook-signup-email-link-v16",
+  "./app.js?v=20261128-tradebook-signup-email-link-v16",
+  "./firebase-config.js?v=20261128-tradebook-signup-email-link-v16",
+  "./brevo-config.js?v=20261128-tradebook-signup-email-link-v16",
   "./verify.html",
-  "./manifest.json?v=20261127-tradebook-pwa-delete-otp-v15",
+  "./manifest.json?v=20261128-tradebook-signup-email-link-v16",
   "./icon-192.png",
   "./icon-512.png",
   "./favicon-64.png"

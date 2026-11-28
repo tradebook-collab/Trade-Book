@@ -1,0 +1,37 @@
+TRADEBOOK UPDATE NOTES — NOVEMBER 28, 2026
+
+Files updated:
+- index.html
+- app.js
+- style.css
+- service-worker.js
+
+Account creation:
+- Added a Full Name field and saves it to the Firebase Auth profile displayName.
+- Kept email + password + confirm password fields.
+- Kept live password requirements (8+ characters, uppercase, lowercase, number, special character).
+- Added live password-match feedback.
+- Kept only “Already have an account? Login”; no Google, Instagram, or Facebook sign-up options.
+- After account creation, sends Firebase email-verification link.
+- Shows a Verify Your Email screen with Open Verification Email, Resend Verification Email, and I Verified My Email actions.
+- TradeBook access is now blocked until Firebase reports emailVerified=true. Existing unverified accounts will also need to verify their email once.
+
+Delete Account:
+- Replaced the password visibility placeholder glyph in the Current Password field with the same SVG eye icon used elsewhere.
+- Preserved the existing Warning -> Current Password -> 6-digit email OTP -> Confirm Delete Account flow.
+
+PWA:
+- Bumped the service-worker cache version to avoid serving the prior cached files.
+
+Data preservation:
+- No IndexedDB store/schema/data logic was changed.
+- No trading journal, report, backup, worker.js, Firebase config, or Brevo config logic was rewritten.
+
+Deployment:
+- Replace the matching files in the GitHub repository root: index.html, app.js, style.css, service-worker.js.
+- Keep the other existing repository files unchanged.
+- After GitHub Pages deploys, close old TradeBook tabs and reopen the site once to receive the new service worker/assets.
+
+Important:
+- Email verification uses Firebase Authentication's existing sendEmailVerification flow. Verify that Email/Password provider is enabled and the GitHub Pages domain is authorized in Firebase Authentication.
+- Live Firebase email delivery and the complete account lifecycle were not executed from this local package build; test with a disposable test account before using the Delete Account action on a real account.
