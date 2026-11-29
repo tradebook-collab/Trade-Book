@@ -1,18 +1,40 @@
-TradeBook Login OTP
+TRADEBOOK LOGIN OTP - SECURITY RELEASE V17
 
-Login flow:
-Email + Password -> Firebase password check -> Login OTP -> Verify OTP -> Dashboard
+LOGIN FLOW
+Email + Password -> Firebase validates password -> Worker sends server-
+generated Login OTP -> Worker verifies OTP -> Worker creates a signed
+12-hour login-session token -> Firebase signs the user in again -> app asks
+the Worker to validate the signed token -> account data is opened.
 
-Worker endpoint:
-POST /send-otp with {to, otp, type:"login"}
-POST /verify-otp with {email, otp, type:"login"}
+WORKER ENDPOINTS
+POST /send-login-otp
+  Authorization: Bearer <Firebase ID token>
+  JSON: { "to": "account@example.com" }
 
-Brevo email subject:
-TradeBook Login OTP
+POST /verify-login-otp
+  Authorization: Bearer <same Firebase ID token>
+  JSON: { "email": "account@example.com", "otp": "123456" }
 
-OTP expiry:
-2 minutes (Cloudflare KV OTP_STORE)
+POST /verify-login-session
+  Authorization: Bearer <Firebase ID token>
+  JSON: { "email": "account@example.com", "sessionToken": "<Worker token>" }
 
-Important:
-Do not change FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY,
-BREVO_API_KEY, or OTP_STORE binding.
+The 6-digit code is created on the Worker, not in app.js. Login OTP expires
+after 2 minutes. Password change and delete-account OTPs use the same Worker
+verification path and require a matching, recently authenticated Firebase
+account. Forgot Password uses OTP followed by a short-lived reset token.
+
+REQUIRED CLOUDFLARE CONFIGURATION
+- KV binding: OTP_STORE
+- BREVO_API_KEY secret
+- FIREBASE_PROJECT_ID = trade-book-aee0a
+- FIREBASE_CLIENT_EMAIL
+- FIREBASE_PRIVATE_KEY secret
+- OTP_PEPPER secret is strongly recommended (a long random secret)
+- Grant the service account `firebaseauth.users.get` and
+  `firebaseauth.users.update` in Google Cloud IAM. `roles/firebaseauth.admin`
+  includes these permissions but is broad; a custom role with only these two
+  permissions is more restrictive.
+
+Keep the Firebase/Brevo private values only in Cloudflare Worker secrets. Do
+not add them to the public GitHub Pages files.

@@ -138,9 +138,55 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261127-tradebook-pwa-delete-otp-v15";
+const TRADELEDGER_BUILD = "20261129-tradebook-security-isolation-v17";
 
 const DB_NAME = "TradeLedgerDB";
+const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
+let activeDatabaseName = DB_NAME;
+let activeStorageUid = null;
+let legacyDataOwnerUid = null;
+
+function encodeUidForDatabase(uid) {
+  return Array.from(String(uid || ""))
+    .map(char => char.codePointAt(0).toString(16))
+    .join("-");
+}
+
+function setAccountDataContext(uid) {
+  if (!uid) throw new Error("A signed-in account is required to open trading data.");
+  let owner = "";
+  try {
+    owner = localStorage.getItem(LEGACY_DATA_OWNER_KEY) || "";
+    if (!owner) {
+      // Preserve the existing TradeLedgerDB for the first account that signs
+      // in after the isolation update. All other accounts receive separate DBs.
+      localStorage.setItem(LEGACY_DATA_OWNER_KEY, uid);
+      owner = uid;
+    }
+  } catch (error) {
+    console.warn("Could not read the legacy data owner. A separate account database will be used.", error);
+    owner = "__unavailable__";
+  }
+  legacyDataOwnerUid = owner;
+  activeStorageUid = uid;
+  activeDatabaseName = owner === uid
+    ? DB_NAME
+    : `${DB_NAME}__${encodeUidForDatabase(uid)}`;
+}
+
+function accountStorageKey(key) {
+  return activeStorageUid ? `TradeBookAccount:${activeStorageUid}:${key}` : key;
+}
+
+function getAccountStorageValue(key) {
+  const scopedKey = accountStorageKey(key);
+  let value = localStorage.getItem(scopedKey);
+  if (value === null && activeStorageUid && activeStorageUid === legacyDataOwnerUid) {
+    value = localStorage.getItem(key);
+    if (value !== null) localStorage.setItem(scopedKey, value);
+  }
+  return value;
+}
 const SETTINGS_KEY = "TradeLedgerColumnSettings";
 const MODE_SETTINGS_KEY = "TradeLedgerModeFieldSettings";
 const DRIVE_CONNECTION_KEY = "TradeLedgerDriveConnection";
@@ -157,7 +203,6 @@ const DRIVE_BACKUP_NAME = "TradeLedger-Backup.json";
 const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 let gmailTokenClient = null;
 let gmailAccessToken = null;
-let forgotOtpValue = null;
 let forgotOtpExpiresAt = 0;
 let forgotOtpTimerHandle = null;
 
@@ -186,7 +231,9 @@ let graphPeriod = "month";
 let graphRange = "";
 
 let driveAccessToken = null;
+let driveAccessTokenUid = null;
 let driveTokenClient = null;
+let driveTokenClientUid = null;
 let driveFolderId = null;
 let driveBackupFileId = null;
 let drivePendingResolve = null;
@@ -297,7 +344,7 @@ function showToast(message) {
 
 function readJSON(key,fallback) {
   try {
-    const value = localStorage.getItem(key);
+    const value = getAccountStorageValue(key);
     return value ? JSON.parse(value) : fallback;
   } catch(error) {
     console.error("JSON read error:",key,error);
@@ -306,11 +353,16 @@ function readJSON(key,fallback) {
 }
 
 function writeJSON(key,value) {
-  localStorage.setItem(key,JSON.stringify(value));
+  localStorage.setItem(accountStorageKey(key),JSON.stringify(value));
 }
 
 function getFormValue(id) {
   return $(id)?.value ?? "";
+}
+
+function localDateInputValue(date = new Date()) {
+  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+  return local.toISOString().slice(0, 10);
 }
 
 function requireDatabase() {
@@ -363,7 +415,7 @@ function createMissingStores(database) {
 
 async function openDatabase() {
   databaseReady = false;
-  const first = await requestResult(indexedDB.open(DB_NAME));
+  const first = await requestResult(indexedDB.open(activeDatabaseName));
   const required = ["trades","fields","reports"];
   const missing = required.some(name => !first.objectStoreNames.contains(name));
 
@@ -374,7 +426,7 @@ async function openDatabase() {
     first.close();
 
     db = await new Promise((resolve,reject) => {
-      const request = indexedDB.open(DB_NAME,oldVersion + 1);
+      const request = indexedDB.open(activeDatabaseName,oldVersion + 1);
       request.onupgradeneeded = event => createMissingStores(event.target.result);
       request.onsuccess = () => resolve(request.result);
       request.onerror = () => reject(
@@ -451,8 +503,13 @@ async function loadDatabaseData() {
 ========================================== */
 
 function saveReportsLocally() {
-  writeJSON(REPORTS_KEY,reportData);
-  writeJSON(REPORT_SETTINGS_KEY,reportSettings);
+  try {
+    writeJSON(REPORTS_KEY,reportData);
+    writeJSON(REPORT_SETTINGS_KEY,reportSettings);
+  } catch(error) {
+    console.warn("Reports are saved in IndexedDB, but the localStorage mirror could not be updated.",error);
+    showToast("Reports saved. Browser storage is full; the IndexedDB copy is safe.");
+  }
 }
 
 async function saveReportToDatabase() {
@@ -785,14 +842,30 @@ function getDashboardDate(trade) {
   return getPerformanceDate(trade);
 }
 
+
+function getManualTradeResult(trade) {
+  const value = trade?.tradeResult ?? trade?.customValues?.tradeResult ?? "";
+  const normalized = String(value).trim().toLowerCase();
+  if (normalized === "win") return "win";
+  if (normalized === "loss") return "loss";
+  if (normalized === "breakeven" || normalized === "break even" || normalized === "break-even") return "breakeven";
+  return "unmarked";
+}
+
+function countManualTradeResults(list) {
+  return {
+    wins: list.filter(trade => getManualTradeResult(trade) === "win").length,
+    losses: list.filter(trade => getManualTradeResult(trade) === "loss").length
+  };
+}
+
 function renderModeDashboard(mode) {
   const list = trades.filter(trade => (trade.mode || "intraday") === mode);
   const total = list.length;
   const gross = list.reduce((s,t) => s + numberValue(t.grossPL),0);
   const charges = list.reduce((s,t) => s + numberValue(t.totalCharges),0);
   const net = list.reduce((s,t) => s + numberValue(t.netPL),0);
-  const wins = list.filter(t => numberValue(t.netPL) > 0).length;
-  const losses = list.filter(t => numberValue(t.netPL) < 0).length;
+  const {wins, losses} = countManualTradeResults(list);
   const winRate = total ? wins / total * 100 : 0;
   const lossRate = total ? losses / total * 100 : 0;
   const prefix = mode === "swing" ? "swing" : "longterm";
@@ -1073,7 +1146,7 @@ function renderStandardFormFields() {
   }
 
   const tradeDate = $("tradeDate");
-  if (tradeDate && !tradeDate.value) tradeDate.value = new Date().toISOString().slice(0,10);
+  if (tradeDate && !tradeDate.value) tradeDate.value = localDateInputValue();
   ["buyQty","buyPrice","buyCharge","extraBuyCharge","sellQty","sellPrice","sellCharge","extraSellCharge"].forEach(id => {
     $(id)?.addEventListener("input",calculateTrade);
   });
@@ -1650,8 +1723,7 @@ function renderDashboard() {
   const gross = list.reduce((s,t) => s + numberValue(t.grossPL),0);
   const charges = list.reduce((s,t) => s + numberValue(t.totalCharges),0);
   const net = list.reduce((s,t) => s + numberValue(t.netPL),0);
-  const wins = list.filter(t => numberValue(t.netPL) > 0).length;
-  const losses = list.filter(t => numberValue(t.netPL) < 0).length;
+  const {wins, losses} = countManualTradeResults(list);
   const winRate = total ? wins / total * 100 : 0;
   const lossRate = total ? losses / total * 100 : 0;
 
@@ -1711,7 +1783,7 @@ function renderPeriodOverview() {
 ========================================== */
 
 function defaultBrokerData(){
-  return {headings:["Date","Amount Received","Amount Paid"],rows:[],widths:[120,120,120],rowHeights:{},cells:{},columnStyles:{},merges:[]};
+  return {headings:["Date","Amount Received","Amount Paid"],rows:[],widths:[120,120,120],rowHeights:{},cells:{},columnStyles:{},merges:[],defaultStyle:cloneSpreadsheetStyle()};
 }
 function loadBrokerData(){
   const saved=readJSON(BROKER_DATA_KEY,null);
@@ -1753,7 +1825,7 @@ function loadBrokerData(){
     brokerData.compactRowHeightsApplied = true;
     brokerData.compactRowHeightsVersion = 2;
   }
-  brokerData.cells=brokerData.cells||{}; brokerData.columnStyles=brokerData.columnStyles||{}; brokerData.merges=Array.isArray(brokerData.merges)?brokerData.merges:[]; brokerData.defaultStyle=cloneSpreadsheetStyle(SPREADSHEET_DEFAULT_STYLE);
+  brokerData.cells=brokerData.cells||{}; brokerData.columnStyles=brokerData.columnStyles||{}; brokerData.merges=Array.isArray(brokerData.merges)?brokerData.merges:[]; brokerData.defaultStyle=cloneSpreadsheetStyle(brokerData.defaultStyle || SPREADSHEET_DEFAULT_STYLE);
 }
 function saveBrokerData(){ writeJSON(BROKER_DATA_KEY,brokerData); }
 function brokerColumnName(index){let n=index+1,r="";while(n){let rem=(n-1)%26;r=String.fromCharCode(65+rem)+r;n=Math.floor((n-1)/26);}return r;}
@@ -1843,17 +1915,22 @@ function toggleBrokerFormatting(type){
 }
 async function insertBrokerRowBelowSelected(){
   pushBrokerHistory();
-  const insertIndex = selectedBrokerCell ? Math.min(brokerData.rows.length, Number(String(selectedBrokerCell).split(":")[0]) + 1) : brokerData.rows.length;
-  brokerData.rows.splice(insertIndex,0,Array(brokerData.headings.length).fill(""));
+  const rowsBefore=deepClone(brokerData.rows);
+  const rowHeightsBefore=deepClone(brokerData.rowHeights||{});
+  const cellsBefore=deepClone(brokerData.cells||{});
+  const mergesBefore=deepClone(brokerData.merges||[]);
+  const insertIndex=selectedBrokerCell
+    ? Math.min(brokerData.rows.length,Number(String(selectedBrokerCell).split(":")[0])+1)
+    : brokerData.rows.length;
+  if(!Number.isInteger(insertIndex)||insertIndex<0) return;
 
+  brokerData.rows.splice(insertIndex,0,Array(brokerData.headings.length).fill(""));
   const newCells={};
   Object.entries(brokerData.cells||{}).forEach(([key,value])=>{
     const [row,col]=key.split(":").map(Number);
-    const nextRow=row>=insertIndex?row+1:row;
-    newCells[nextRow+":"+col]=value;
+    newCells[(row>=insertIndex?row+1:row)+":"+col]=value;
   });
   brokerData.cells=newCells;
-
   const newHeights={};
   Object.entries(brokerData.rowHeights||{}).forEach(([key,value])=>{
     const row=Number(key);
@@ -1861,26 +1938,38 @@ async function insertBrokerRowBelowSelected(){
   });
   newHeights[insertIndex]=44;
   brokerData.rowHeights=newHeights;
-  saveBrokerData();
-  selectedBrokerCell=insertIndex+":0";
-  selectedBrokerColumn=null;
-  renderBrokerSheet();
-  showToast("Row inserted below selected row.");
+  remapReportMergesForRowInsert(brokerData,insertIndex);
+  try{
+    saveBrokerData();
+    selectedBrokerCell=insertIndex+":0";
+    selectedBrokerColumn=null;
+    renderBrokerSheet();
+    showToast("Row inserted below selected row.");
+  }catch(error){
+    brokerData.rows=rowsBefore;
+    brokerData.rowHeights=rowHeightsBefore;
+    brokerData.cells=cellsBefore;
+    brokerData.merges=mergesBefore;
+    renderBrokerSheet();
+    showToast("Row insert failed: "+error.message);
+  }
 }
 
 async function insertBrokerColumnRightOfSelected(){
   pushBrokerHistory();
-  const insertIndex=selectedBrokerColumn!==null?Math.min(brokerData.headings.length,Number(selectedBrokerColumn)+1):brokerData.headings.length;
+  const before=deepClone(brokerData);
+  const insertIndex=selectedBrokerColumn!==null
+    ? Math.min(brokerData.headings.length,Number(selectedBrokerColumn)+1)
+    : brokerData.headings.length;
+  if(!Number.isInteger(insertIndex)||insertIndex<0) return;
   brokerData.headings.splice(insertIndex,0,"New Column");
   brokerData.widths.splice(insertIndex,0,120);
-
   const newStyles={};
   Object.entries(brokerData.columnStyles||{}).forEach(([key,value])=>{
     const col=Number(key);
     newStyles[col>=insertIndex?col+1:col]=value;
   });
   brokerData.columnStyles=newStyles;
-
   const newCells={};
   Object.entries(brokerData.cells||{}).forEach(([key,value])=>{
     const [row,col]=key.split(":").map(Number);
@@ -1888,19 +1977,112 @@ async function insertBrokerColumnRightOfSelected(){
   });
   brokerData.cells=newCells;
   brokerData.rows.forEach(row=>row.splice(insertIndex,0,""));
-  saveBrokerData();
-  selectedBrokerColumn=insertIndex;
-  selectedBrokerCell=null;
-  renderBrokerSheet();
-  showToast("Column inserted to the right of selected column.");
+  remapReportMergesForColumnInsert(brokerData,insertIndex);
+  try{
+    saveBrokerData();
+    selectedBrokerColumn=insertIndex;
+    selectedBrokerCell=null;
+    renderBrokerSheet();
+    showToast("Column inserted to the right of selected column.");
+  }catch(error){
+    brokerData=before;
+    renderBrokerSheet();
+    showToast("Column insert failed: "+error.message);
+  }
 }
 
-function addBrokerRow(){pushBrokerHistory();brokerData.rows.push(Array(brokerData.headings.length).fill(""));saveBrokerData();renderBrokerSheet();}
-function deleteBrokerRow(){pushBrokerHistory();if(!selectedBrokerCell){showToast("Select a cell in the row first.");return;}const r=Number(selectedBrokerCell.split(":")[0]);if(!confirm(`Delete transaction row ${r+1}?`))return;brokerData.rows.splice(r,1);const cells={};Object.entries(brokerData.cells).forEach(([k,v])=>{const [row,col]=k.split(":").map(Number);if(row<r)cells[k]=v;else if(row>r)cells[(row-1)+":"+col]=v;});brokerData.cells=cells;saveBrokerData();selectedBrokerCell=null;renderBrokerSheet();}
-function addBrokerColumn(){pushBrokerHistory();const name=prompt("Enter new column heading:");if(name===null||!name.trim())return;const newIndex=brokerData.headings.length;brokerData.headings.push(name.trim());brokerData.widths.push(120);brokerData.rows.forEach(r=>r.push(""));saveBrokerData();renderBrokerSheet();}
-function editBrokerColumn(){pushBrokerHistory();if(selectedBrokerColumn===null){showToast("Select a column heading first.");return;}const n=prompt("Edit column heading:",brokerData.headings[selectedBrokerColumn]);if(n===null||!n.trim())return;brokerData.headings[selectedBrokerColumn]=n.trim();saveBrokerData();renderBrokerSheet();}
-function deleteBrokerColumn(){pushBrokerHistory();if(selectedBrokerColumn===null){showToast("Select a column heading first.");return;}if(brokerData.headings.length<=1){showToast("At least one column must remain.");return;}const i=selectedBrokerColumn;if(!confirm(`Delete column '${brokerData.headings[i]}'?`))return;brokerData.headings.splice(i,1);brokerData.widths.splice(i,1);brokerData.rows.forEach(r=>r.splice(i,1));const cells={};Object.entries(brokerData.cells).forEach(([k,v])=>{const [row,col]=k.split(":").map(Number);if(col<i)cells[k]=v;else if(col>i)cells[row+":"+(col-1)]=v;});brokerData.cells=cells;const styles={};Object.entries(brokerData.columnStyles).forEach(([k,v])=>{const col=Number(k);if(col<i)styles[col]=v;else if(col>i)styles[col-1]=v;});brokerData.columnStyles=styles;selectedBrokerColumn=null;selectedBrokerCell=null;saveBrokerData();renderBrokerSheet();}
+function addBrokerRow(){
+  const before=deepClone(brokerData);
+  pushBrokerHistory();
+  brokerData.rows.push(Array(brokerData.headings.length).fill(""));
+  try{saveBrokerData();renderBrokerSheet();}
+  catch(error){brokerData=before;renderBrokerSheet();showToast("Row add failed: "+error.message);}
+}
+function deleteBrokerRow(){
+  if(!selectedBrokerCell){showToast("Select a cell in the row first.");return;}
+  const r=Number(selectedBrokerCell.split(":")[0]);
+  if(!Number.isInteger(r)||r<0||r>=brokerData.rows.length)return;
+  if(!confirm(`Delete transaction row ${r+1}?`))return;
+  pushBrokerHistory();
+  const before=deepClone(brokerData);
+  brokerData.rows.splice(r,1);
+  const cells={};
+  Object.entries(brokerData.cells||{}).forEach(([key,value])=>{
+    const [row,col]=key.split(":").map(Number);
+    if(row<r)cells[key]=value;
+    else if(row>r)cells[(row-1)+":"+col]=value;
+  });
+  brokerData.cells=cells;
+  const heights={};
+  Object.entries(brokerData.rowHeights||{}).forEach(([key,value])=>{
+    const row=Number(key);
+    if(row<r)heights[row]=value;
+    else if(row>r)heights[row-1]=value;
+  });
+  brokerData.rowHeights=heights;
+  remapReportMergesForRowDelete(brokerData,r);
+  try{saveBrokerData();selectedBrokerCell=null;selectedBrokerRange=null;renderBrokerSheet();}
+  catch(error){brokerData=before;renderBrokerSheet();showToast("Row delete failed: "+error.message);}
+}
+function addBrokerColumn(){
+  const name=prompt("Enter new column heading:");
+  if(name===null)return;
+  if(!name.trim()){showToast("Column heading cannot be empty.");return;}
+  const before=deepClone(brokerData);
+  pushBrokerHistory();
+  brokerData.headings.push(name.trim());
+  brokerData.widths.push(120);
+  brokerData.rows.forEach(row=>row.push(""));
+  try{saveBrokerData();renderBrokerSheet();}
+  catch(error){brokerData=before;renderBrokerSheet();showToast("Column add failed: "+error.message);}
+}
+function editBrokerColumn(){
+  if(selectedBrokerColumn===null){showToast("Select a column heading first.");return;}
+  const i=Number(selectedBrokerColumn);
+  if(!Number.isInteger(i)||i<0||i>=brokerData.headings.length)return;
+  const name=prompt("Edit column heading:",brokerData.headings[i]);
+  if(name===null)return;
+  if(!name.trim()){showToast("Column heading cannot be empty.");return;}
+  const before=deepClone(brokerData);
+  pushBrokerHistory();
+  brokerData.headings[i]=name.trim();
+  try{saveBrokerData();renderBrokerSheet();}
+  catch(error){brokerData=before;renderBrokerSheet();showToast("Column edit failed: "+error.message);}
+}
+function deleteBrokerColumn(){
+  if(selectedBrokerColumn===null){showToast("Select a column heading first.");return;}
+  if(brokerData.headings.length<=1){showToast("At least one column must remain.");return;}
+  const i=Number(selectedBrokerColumn);
+  if(!Number.isInteger(i)||i<0||i>=brokerData.headings.length)return;
+  if(!confirm(`Delete column '${brokerData.headings[i]}'?`))return;
+  pushBrokerHistory();
+  const before=deepClone(brokerData);
+  brokerData.headings.splice(i,1);
+  brokerData.widths.splice(i,1);
+  brokerData.rows.forEach(row=>row.splice(i,1));
+  const cells={};
+  Object.entries(brokerData.cells||{}).forEach(([key,value])=>{
+    const [row,col]=key.split(":").map(Number);
+    if(col<i)cells[key]=value;
+    else if(col>i)cells[row+":"+(col-1)]=value;
+  });
+  brokerData.cells=cells;
+  const styles={};
+  Object.entries(brokerData.columnStyles||{}).forEach(([key,value])=>{
+    const col=Number(key);
+    if(col<i)styles[col]=value;
+    else if(col>i)styles[col-1]=value;
+  });
+  brokerData.columnStyles=styles;
+  remapReportMergesForColumnDelete(brokerData,i);
+  selectedBrokerColumn=null;
+  selectedBrokerCell=null;
+  selectedBrokerRange=null;
+  try{saveBrokerData();renderBrokerSheet();}
+  catch(error){brokerData=before;renderBrokerSheet();showToast("Column delete failed: "+error.message);}
+}
 function attachBrokerEvents(){
+  enableMobileCellRangeSelection("[data-broker-input]", "broker");
   document.querySelectorAll("[data-broker-input]").forEach(input=>{input.addEventListener("focus",()=>{pushBrokerHistory();selectedBrokerCell=input.dataset.brokerInput;selectedBrokerColumn=Number(String(selectedBrokerCell).split(":")[1]);document.querySelectorAll(".report-selected-cell").forEach(x=>x.classList.remove("report-selected-cell"));input.closest("td")?.classList.add("report-selected-cell"); if(!selectedBrokerRange || !sheetRangeContains(selectedBrokerRange,Number(String(selectedBrokerCell).split(":")[0]),Number(String(selectedBrokerCell).split(":")[1]))) selectedBrokerRange={start:{row:Number(String(selectedBrokerCell).split(":")[0]),column:Number(String(selectedBrokerCell).split(":")[1])},end:{row:Number(String(selectedBrokerCell).split(":")[0]),column:Number(String(selectedBrokerCell).split(":")[1])}}; requestAnimationFrame(()=>renderSheetSelectionHandles("broker")); syncBrokerToolbarToSelection();});input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.rows[r][c]=input.value;saveBrokerData();});input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(120);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});});
   document.querySelectorAll("[data-broker-cell]").forEach(cell=>cell.addEventListener("click",e=>{if(e.target.closest("textarea,input,button"))return;const [row,col]=cell.dataset.brokerCell.split(":").map(Number);if(e.shiftKey&&selectedBrokerCell){const [sr,sc]=selectedBrokerCell.split(":").map(Number);updateBrokerRangeSelection({start:{row:sr,column:sc},end:{row:row,column:col}});}else updateBrokerRangeSelection({start:{row:row,column:col},end:{row:row,column:col}});requestAnimationFrame(()=>syncBrokerToolbarToSelection());}));
   document.querySelectorAll("[data-broker-row]").forEach(rowEl=>rowEl.querySelector(".report-row-number")?.addEventListener("click",()=>{const row=Number(rowEl.dataset.brokerRow);if(!Number.isFinite(row))return;selectedBrokerCell=row+":0";selectedBrokerColumn=0;selectedBrokerRange={start:{row:row,column:0},end:{row:row,column:Math.max(0,brokerData.headings.length-1)}};document.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));rowEl.querySelector("td[data-broker-cell]")?.classList.add("report-selected-cell");syncBrokerToolbarToSelection();showToast("Row selected.");}));
@@ -2669,7 +2851,7 @@ function getReportConfig(period = currentReportPeriod) {
   if (!config.cells) config.cells = {};
   if (!Array.isArray(config.merges)) config.merges = [];
   if (!config.columnStyles) config.columnStyles = {};
-  config.defaultStyle = cloneSpreadsheetStyle(SPREADSHEET_DEFAULT_STYLE);
+  config.defaultStyle = cloneSpreadsheetStyle(config.defaultStyle || SPREADSHEET_DEFAULT_STYLE);
 
   while (config.headings.length < 5) {
     config.headings.push(REPORT_HEADINGS[period][config.headings.length]);
@@ -2685,6 +2867,45 @@ function getReportConfig(period = currentReportPeriod) {
   });
 
   return config;
+}
+
+
+function remapReportMergesForRowInsert(config, index) {
+  config.merges = (config.merges || []).map(merge => {
+    if (index <= merge.r1) return {...merge, r1:merge.r1 + 1, r2:merge.r2 + 1};
+    if (index <= merge.r2) return {...merge, r2:merge.r2 + 1};
+    return merge;
+  });
+}
+
+function remapReportMergesForRowDelete(config, index) {
+  const next = [];
+  (config.merges || []).forEach(merge => {
+    if (index < merge.r1) next.push({...merge, r1:merge.r1 - 1, r2:merge.r2 - 1});
+    else if (index > merge.r2) next.push(merge);
+    else if (merge.r1 !== merge.r2) next.push({...merge, r2:merge.r2 - 1});
+    // A merge spanning only the removed row disappears with that row.
+  });
+  config.merges = next;
+}
+
+function remapReportMergesForColumnInsert(config, index) {
+  config.merges = (config.merges || []).map(merge => {
+    if (index <= merge.c1) return {...merge, c1:merge.c1 + 1, c2:merge.c2 + 1};
+    if (index <= merge.c2) return {...merge, c2:merge.c2 + 1};
+    return merge;
+  });
+}
+
+function remapReportMergesForColumnDelete(config, index) {
+  const next = [];
+  (config.merges || []).forEach(merge => {
+    if (index < merge.c1) next.push({...merge, c1:merge.c1 - 1, c2:merge.c2 - 1});
+    else if (index > merge.c2) next.push(merge);
+    else if (merge.c1 !== merge.c2) next.push({...merge, c2:merge.c2 - 1});
+    // A merge spanning only the removed column disappears with that column.
+  });
+  config.merges = next;
 }
 
 function setReportPeriod(period) {
@@ -3268,10 +3489,8 @@ function exportCurrentReportPDF() {
 ========================================== */
 
 async function addReportColumn() {
-  pushReportHistory(currentReportPeriod);
   const heading = prompt("Enter new column heading:");
   if (heading === null) return;
-
   const name = heading.trim();
   if (!name) {
     showToast("Column heading cannot be empty.");
@@ -3279,11 +3498,12 @@ async function addReportColumn() {
   }
 
   captureReportInputs();
-
-  const config = getReportConfig();
-  const rows = getReportRows();
-
-  const newColumnIndex = config.headings.length;
+  pushReportHistory(currentReportPeriod);
+  const period = currentReportPeriod;
+  const rowsBefore = deepClone(getReportRows(period));
+  const configBefore = deepClone(getReportConfig(period));
+  const config = getReportConfig(period);
+  const rows = getReportRows(period);
   config.headings.push(name);
   config.widths.push(120);
   rows.forEach(row => row.push(""));
@@ -3293,48 +3513,46 @@ async function addReportColumn() {
     renderReportTable();
     showToast("New column added.");
   } catch(error) {
-    config.headings.pop();
-    config.widths.pop();
-    rows.forEach(row => row.pop());
+    reportData[period] = rowsBefore;
+    reportSettings[period] = configBefore;
+    renderReportTable();
     showToast("Column add failed: " + error.message);
   }
 }
 
 async function editReportColumn() {
-  pushReportHistory(currentReportPeriod);
   if (selectedReportColumn === null) {
     showToast("Select a column heading first.");
     return;
   }
-
   const config = getReportConfig();
   const index = selectedReportColumn;
-
   if (index < 0 || index >= config.headings.length) return;
-
   const updated = prompt("Edit column heading:",config.headings[index]);
   if (updated === null) return;
-
   if (!updated.trim()) {
     showToast("Column heading cannot be empty.");
     return;
   }
 
   captureReportInputs();
-  config.headings[index] = updated.trim();
-
+  pushReportHistory(currentReportPeriod);
+  const period = currentReportPeriod;
+  const configBefore = deepClone(getReportConfig(period));
+  getReportConfig(period).headings[index] = updated.trim();
   try {
     await saveReportToDatabase();
     renderReportTable();
     selectedReportColumn = index;
     showToast("Column heading updated.");
   } catch(error) {
+    reportSettings[period] = configBefore;
+    renderReportTable();
     showToast("Column edit failed: " + error.message);
   }
 }
 
 async function deleteReportColumn() {
-  pushReportHistory(currentReportPeriod);
   if (selectedReportColumn === null) {
     showToast("Select a column heading first.");
     return;
@@ -3352,6 +3570,10 @@ async function deleteReportColumn() {
       "' and all its values from this report period?")) return;
 
   captureReportInputs();
+  pushReportHistory(currentReportPeriod);
+  const period = currentReportPeriod;
+  const rowsBefore = deepClone(getReportRows(period));
+  const configBefore = deepClone(getReportConfig(period));
 
   config.headings.splice(index,1);
   config.widths.splice(index,1);
@@ -3373,6 +3595,7 @@ async function deleteReportColumn() {
     if (column > index) newStyles[column - 1] = value;
   });
   config.columnStyles = newStyles;
+  remapReportMergesForColumnDelete(config,index);
 
   selectedReportColumn = null;
   selectedReportCell = null;
@@ -3382,6 +3605,9 @@ async function deleteReportColumn() {
     renderReportTable();
     showToast("Column deleted.");
   } catch(error) {
+    reportData[period] = rowsBefore;
+    reportSettings[period] = configBefore;
+    renderReportTable();
     showToast("Column delete failed: " + error.message);
   }
 }
@@ -3410,34 +3636,6 @@ function captureReportInputs() {
     const [row,column] = input.dataset.reportInput.split(":").map(Number);
     saveReportCell(row,column,input.value);
   });
-
-  document.querySelectorAll("[data-report-cell]").forEach(cell => {
-    cell.addEventListener("click", event => {
-      if (event.target.closest("textarea,input,button")) return;
-      const [row,column] = cell.dataset.reportCell.split(":").map(Number);
-      selectedReportCell = row + ":" + column;
-      selectedReportColumn = column;
-      document.querySelectorAll(".report-selected-cell").forEach(x => x.classList.remove("report-selected-cell"));
-      cell.classList.add("report-selected-cell");
-      syncReportToolbarToSelection();
-      requestAnimationFrame(() => syncReportToolbarToSelection());
-    });
-  });
-
-  document.querySelectorAll("[data-report-row]").forEach(rowEl => {
-    rowEl.querySelector(".report-row-number")?.addEventListener("click", () => {
-      const row = Number(rowEl.dataset.reportRow);
-      if (!Number.isFinite(row)) return;
-      selectedReportCell = row + ":0";
-      selectedReportColumn = 0;
-      document.querySelectorAll(".report-selected-cell").forEach(x => x.classList.remove("report-selected-cell"));
-      rowEl.querySelector("td[data-report-cell]")?.classList.add("report-selected-cell");
-      syncReportToolbarToSelection();
-      showToast("Row selected.");
-    });
-  });
-
-  enableMobileColumnRangeSelection("[data-report-select-column]", "report");
 
   document.querySelectorAll("[data-report-heading]").forEach(input => {
     const column = Number(input.dataset.reportHeading);
@@ -3472,10 +3670,13 @@ async function addReportRow() {
 }
 
 async function insertReportRowBelowSelected() {
-  pushReportHistory(currentReportPeriod);
   captureReportInputs();
-  const rows = getReportRows();
-  const config = getReportConfig();
+  pushReportHistory(currentReportPeriod);
+  const period = currentReportPeriod;
+  const rowsBefore = deepClone(getReportRows(period));
+  const configBefore = deepClone(getReportConfig(period));
+  const rows = getReportRows(period);
+  const config = getReportConfig(period);
   let insertIndex = rows.length;
 
   if (selectedReportCell) {
@@ -3501,6 +3702,7 @@ async function insertReportRowBelowSelected() {
   });
   newHeights[insertIndex] = 44;
   config.rowHeights = newHeights;
+  remapReportMergesForRowInsert(config,insertIndex);
 
   try {
     await saveReportToDatabase();
@@ -3509,16 +3711,21 @@ async function insertReportRowBelowSelected() {
     renderReportTable();
     showToast("Row inserted below selected row.");
   } catch(error) {
-    rows.splice(insertIndex,1);
+    reportData[period] = rowsBefore;
+    reportSettings[period] = configBefore;
+    renderReportTable();
     showToast("Row insert failed: " + error.message);
   }
 }
 
 async function insertReportColumnRightOfSelected() {
-  pushReportHistory(currentReportPeriod);
   captureReportInputs();
-  const config = getReportConfig();
-  const rows = getReportRows();
+  pushReportHistory(currentReportPeriod);
+  const period = currentReportPeriod;
+  const rowsBefore = deepClone(getReportRows(period));
+  const configBefore = deepClone(getReportConfig(period));
+  const config = getReportConfig(period);
+  const rows = getReportRows(period);
   let insertIndex = config.headings.length;
 
   if (selectedReportColumn !== null) {
@@ -3545,6 +3752,7 @@ async function insertReportColumnRightOfSelected() {
   config.cells = newCells;
 
   rows.forEach(row => row.splice(insertIndex, 0, ""));
+  remapReportMergesForColumnInsert(config,insertIndex);
 
   try {
     await saveReportToDatabase();
@@ -3553,21 +3761,24 @@ async function insertReportColumnRightOfSelected() {
     renderReportTable();
     showToast("Column inserted to the right of selected column.");
   } catch(error) {
-    config.headings.splice(insertIndex,1);
-    config.widths.splice(insertIndex,1);
-    rows.forEach(row => row.splice(insertIndex,1));
+    reportData[period] = rowsBefore;
+    reportSettings[period] = configBefore;
+    renderReportTable();
     showToast("Column insert failed: " + error.message);
   }
 }
 
 async function deleteReportRow(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= getReportRows().length) return;
   if (!confirm("Delete report row " + (index + 1) + "?")) return;
-  pushReportHistory(currentReportPeriod);
-
   captureReportInputs();
-  getReportRows().splice(index,1);
+  pushReportHistory(currentReportPeriod);
+  const period = currentReportPeriod;
+  const rowsBefore = deepClone(getReportRows(period));
+  const configBefore = deepClone(getReportConfig(period));
+  getReportRows(period).splice(index,1);
 
-  const config = getReportConfig();
+  const config = getReportConfig(period);
   const newCells = {};
 
   Object.entries(config.cells).forEach(([key,value]) => {
@@ -3584,9 +3795,17 @@ async function deleteReportRow(index) {
     if (row > index) newHeights[row - 1] = value;
   });
   config.rowHeights = newHeights;
+  remapReportMergesForRowDelete(config,index);
 
-  await saveReportToDatabase();
-  renderReportTable();
+  try {
+    await saveReportToDatabase();
+    renderReportTable();
+  } catch(error) {
+    reportData[period] = rowsBefore;
+    reportSettings[period] = configBefore;
+    renderReportTable();
+    showToast("Row delete failed: " + error.message);
+  }
 }
 
 async function saveReportColumn(column) {
@@ -3610,6 +3829,35 @@ async function saveAllReportData() {
 ========================================== */
 
 function attachReportCellEvents() {
+  enableMobileCellRangeSelection("[data-report-input]", "report");
+  enableMobileColumnRangeSelection("[data-report-select-column]", "report");
+
+  document.querySelectorAll("[data-report-cell]").forEach(cell => {
+    cell.addEventListener("click", event => {
+      if (event.target.closest("textarea,input,button")) return;
+      const [row,column] = cell.dataset.reportCell.split(":").map(Number);
+      selectedReportCell = row + ":" + column;
+      selectedReportColumn = column;
+      document.querySelectorAll(".report-selected-cell").forEach(x => x.classList.remove("report-selected-cell"));
+      cell.classList.add("report-selected-cell");
+      syncReportToolbarToSelection();
+      requestAnimationFrame(() => syncReportToolbarToSelection());
+    });
+  });
+
+  document.querySelectorAll("[data-report-row]").forEach(rowEl => {
+    rowEl.querySelector(".report-row-number")?.addEventListener("click", () => {
+      const row = Number(rowEl.dataset.reportRow);
+      if (!Number.isFinite(row)) return;
+      selectedReportCell = row + ":0";
+      selectedReportColumn = 0;
+      document.querySelectorAll(".report-selected-cell").forEach(x => x.classList.remove("report-selected-cell"));
+      rowEl.querySelector("td[data-report-cell]")?.classList.add("report-selected-cell");
+      syncReportToolbarToSelection();
+      showToast("Row selected.");
+    });
+  });
+
   document.querySelectorAll("[data-report-input]").forEach(input => {
     input.addEventListener("focus",() => {
       pushReportHistory(currentReportPeriod);
@@ -4072,13 +4320,21 @@ function initializeDriveTokenClient() {
     return false;
   }
 
-  if (driveTokenClient) return true;
+  const ownerUid = activeStorageUid;
+  if (!ownerUid) {
+    showDriveMessage("Sign in to a TradeBook account before connecting Google Drive.",true);
+    return false;
+  }
+  if (driveTokenClient && driveTokenClientUid === ownerUid) return true;
 
   driveTokenClient = google.accounts.oauth2.initTokenClient({
     client_id:GOOGLE_CLIENT_ID,
     scope:DRIVE_SCOPE,
 
     callback:response => {
+      // OAuth callbacks can arrive after logout/account switching. Never let a
+      // token requested by one Firebase UID become active for another UID.
+      if (activeStorageUid !== ownerUid || driveTokenClientUid !== ownerUid) return;
       if (response.error || !response.access_token) {
         const error = new Error(
           response.error || "Google authorization failed."
@@ -4093,11 +4349,13 @@ function initializeDriveTokenClient() {
       }
 
       driveAccessToken = response.access_token;
+      driveAccessTokenUid = ownerUid;
       drivePendingResolve?.(driveAccessToken);
       drivePendingResolve = null;
       drivePendingReject = null;
     }
   });
+  driveTokenClientUid = ownerUid;
 
   return true;
 }
@@ -4134,7 +4392,9 @@ async function connectGoogleDrive() {
 }
 
 async function refreshDriveToken() {
-  if (driveAccessToken) return driveAccessToken;
+  if (driveAccessToken && driveAccessTokenUid === activeStorageUid) return driveAccessToken;
+  driveAccessToken = null;
+  driveAccessTokenUid = null;
 
   try {
     return await requestDriveToken("");
@@ -4146,8 +4406,8 @@ async function refreshDriveToken() {
 }
 
 function getDriveHeaders() {
-  if (!driveAccessToken) {
-    throw new Error("Google Drive session expired. Reconnect Google Drive.");
+  if (!driveAccessToken || !activeStorageUid || driveAccessTokenUid !== activeStorageUid) {
+    throw new Error("Google Drive session expired for this account. Reconnect Google Drive.");
   }
   return {Authorization:"Bearer " + driveAccessToken};
 }
@@ -4167,6 +4427,7 @@ async function driveRequest(url,options = {}) {
 
   if (response.status === 401) {
     driveAccessToken = null;
+    driveAccessTokenUid = null;
     throw new Error("Google Drive session expired. Reconnect Google Drive.");
   }
 
@@ -4263,16 +4524,18 @@ async function finishDriveConnection() {
 function disconnectGoogleDrive() {
   if (!confirm("Disconnect Google Drive from this browser?")) return;
 
-  const token = driveAccessToken;
+  const token = driveAccessTokenUid === activeStorageUid ? driveAccessToken : null;
 
   driveAccessToken = null;
+  driveAccessTokenUid = null;
   driveFolderId = null;
   driveBackupFileId = null;
   driveTokenClient = null;
+  driveTokenClientUid = null;
   drivePendingResolve = null;
   drivePendingReject = null;
 
-  localStorage.removeItem(DRIVE_CONNECTION_KEY);
+  localStorage.removeItem(accountStorageKey(DRIVE_CONNECTION_KEY));
 
   if (token && window.google?.accounts?.oauth2) {
     google.accounts.oauth2.revoke(token,() => {});
@@ -4373,6 +4636,7 @@ async function startDriveResumableUpload(fileId,folderId,jsonText) {
 
   if (startResponse.status === 401) {
     driveAccessToken = null;
+    driveAccessTokenUid = null;
     throw new Error("Drive session expired. Reconnect Google Drive.");
   }
 
@@ -4391,7 +4655,7 @@ async function startDriveResumableUpload(fileId,folderId,jsonText) {
   const uploadResponse = await fetch(uploadUrl,{
     method:"PUT",
     headers:{
-      Authorization:"Bearer " + driveAccessToken,
+      ...getDriveHeaders(),
       "Content-Type":"application/json"
     },
     body:new Blob([jsonText],{type:"application/json"})
@@ -4399,6 +4663,7 @@ async function startDriveResumableUpload(fileId,folderId,jsonText) {
 
   if (uploadResponse.status === 401) {
     driveAccessToken = null;
+    driveAccessTokenUid = null;
     throw new Error("Drive session expired. Reconnect Google Drive.");
   }
 
@@ -4478,6 +4743,7 @@ async function downloadDriveBackup() {
 
   if (response.status === 401) {
     driveAccessToken = null;
+    driveAccessTokenUid = null;
     throw new Error("Google Drive session expired. Reconnect Google Drive.");
   }
 
@@ -5707,7 +5973,7 @@ async function startApp() {
     await databaseReadyPromise;
 
     if ($("tradeDate") && !$("tradeDate").value) {
-      $("tradeDate").value = new Date().toISOString().slice(0,10);
+      $("tradeDate").value = localDateInputValue();
     }
 
     updateDriveStatus();
@@ -5720,6 +5986,7 @@ async function startApp() {
 
     console.log("TradeBook started successfully.");
     showToast("TradeBook is ready.");
+    return true;
 
   } catch(error) {
     databaseReady = false;
@@ -5733,6 +6000,7 @@ async function startApp() {
       "\n\nYour existing data has not been intentionally deleted. " +
       "Do not clear browser data or IndexedDB."
     );
+    return false;
   }
 }
 
@@ -5743,6 +6011,21 @@ let tradeBookAuthUser = null;
 let auth = null;
 let tradeBookAppStarted = false;
 const PROFILE_PHOTO_KEY = 'TradeBookProfilePhoto';
+const LOGIN_SESSION_STORAGE_PREFIX = 'TradeBookLoginSession:';
+let lastKnownAuthUid = '';
+
+function setLoginSessionToken(uid, token){
+  if(!uid || !token) throw new Error('The verified login session could not be saved.');
+  localStorage.setItem(LOGIN_SESSION_STORAGE_PREFIX + uid, token);
+}
+function getLoginSessionToken(uid){
+  try{return localStorage.getItem(LOGIN_SESSION_STORAGE_PREFIX + uid) || '';}
+  catch(e){return '';}
+}
+function clearLoginSessionToken(uid){
+  if(!uid) return;
+  try{localStorage.removeItem(LOGIN_SESSION_STORAGE_PREFIX + uid);}catch(e){}
+}
 
 function authConfigReady(){
   const c = window.TRADEBOOK_FIREBASE_CONFIG || {};
@@ -5756,10 +6039,10 @@ function showAuthView(id){
 function authError(id,msg){ if($(id)) $(id).textContent=msg || ''; }
 function authName(user){ return user?.displayName || (user?.email||'User').split('@')[0]; }
 function getProfilePhoto(){
-  try{return localStorage.getItem(PROFILE_PHOTO_KEY)||'';}catch(e){return '';}
+  try{return getAccountStorageValue(PROFILE_PHOTO_KEY)||'';}catch(e){return '';}
 }
 function setProfilePhoto(photo){
-  try{ if(photo) localStorage.setItem(PROFILE_PHOTO_KEY,photo); else localStorage.removeItem(PROFILE_PHOTO_KEY); }catch(e){ console.warn('Could not save profile photo locally.',e); }
+  try{ const key=accountStorageKey(PROFILE_PHOTO_KEY); if(photo) localStorage.setItem(key,photo); else localStorage.removeItem(key); }catch(e){ console.warn('Could not save profile photo locally.',e); }
 }
 function applyAvatarElement(el, name, photo){
   if(!el) return;
@@ -5850,10 +6133,85 @@ function updateAuthSignupState(){
 let pendingPasswordChange = null;
 let pendingDeleteAfterEmailVerification = false;
 
-async function ensureTradeBookStarted(){
-  if(tradeBookAppStarted) return;
-  tradeBookAppStarted = true;
-  await startApp();
+let tradeBookActiveDataUid = null;
+let tradeBookStartPromise = null;
+
+async function ensureTradeBookStarted(user=auth?.currentUser){
+  if(!user?.uid) throw new Error('A verified TradeBook account is required.');
+  const nextUid=String(user.uid);
+  if(tradeBookActiveDataUid===nextUid && databaseReady && db) return;
+  if(tradeBookStartPromise){
+    try{ await tradeBookStartPromise; }
+    catch(error){
+      // A previous account may have been switched away from while its IndexedDB
+      // open was pending. Continue for the new UID only if it is still current.
+      if(auth?.currentUser?.uid !== nextUid) throw error;
+    }
+    if(tradeBookActiveDataUid===nextUid && databaseReady && db) return;
+  }
+
+  tradeBookStartPromise=(async()=>{
+    if(auth?.currentUser?.uid !== nextUid) throw new Error('Your signed-in account changed. Please log in again.');
+    if(db){ try{db.close();}catch(e){} db=null; }
+    databaseReady=false;
+    databaseReadyPromise=null;
+    trades=[]; fields=[]; reportData={}; reportSettings={};
+    brokerData={headings:['Date','Amount Received','Amount Paid'],rows:[],widths:[120,120,120],rowHeights:{},cells:{},columnStyles:{},defaultStyle:{}};
+    setAccountDataContext(nextUid);
+    tradeBookActiveDataUid=nextUid;
+
+    if(!tradeBookAppStarted){
+      const started=await startApp();
+      tradeBookAppStarted=Boolean(started && databaseReady && db);
+      if(!tradeBookAppStarted) throw new Error("TradeBook could not initialize this account's local data.");
+    }else{
+      databaseReadyPromise=initializeDatabaseAndData();
+      await databaseReadyPromise;
+      currentMode='intraday';
+      currentSection='dashboardSection';
+      setTradingMode('intraday');
+      showSection('dashboardSection');
+      calculateTrade();
+      await renderEverything();
+      showTradeBookHome();
+    }
+
+    // A logout/account switch can occur while IndexedDB is opening. Never
+    // leave the previous account's database active after that async boundary.
+    if(auth?.currentUser?.uid !== nextUid){
+      lockTradeBookDataContext();
+      throw new Error('Your signed-in account changed while opening data. Please log in again.');
+    }
+  })();
+  try{ await tradeBookStartPromise; }
+  finally{ tradeBookStartPromise=null; }
+}
+
+function lockTradeBookDataContext(){
+  if(db){try{db.close();}catch(e){} db=null;}
+  // Never carry an OAuth bearer token or pending callback from one Firebase
+  // account into another. The saved folder IDs remain UID-scoped in storage.
+  driveAccessToken=null;
+  driveAccessTokenUid=null;
+  driveTokenClient=null;
+  driveTokenClientUid=null;
+  driveFolderId=null;
+  driveBackupFileId=null;
+  const pendingDriveReject=drivePendingReject;
+  drivePendingResolve=null;
+  drivePendingReject=null;
+  // Gmail OAuth state is currently unused, but clear it here as a guard
+  // against future mail features accidentally reusing another account token.
+  gmailAccessToken=null;
+  gmailTokenClient=null;
+  if(pendingDriveReject) pendingDriveReject(new Error('TradeBook account changed. Reconnect Google Drive for this account.'));
+  databaseReady=false;
+  databaseReadyPromise=null;
+  tradeBookActiveDataUid=null;
+  activeStorageUid=null;
+  legacyDataOwnerUid=null;
+  activeDatabaseName=DB_NAME;
+  trades=[]; fields=[]; reportData={}; reportSettings={};
 }
 
 async function refreshVerifiedUser(){
@@ -5865,68 +6223,9 @@ async function refreshVerifiedUser(){
 }
 
 /* ==========================================
-   SETTINGS FORGOT PASSWORD - BREVO OTP
-   Brevo is used only for Settings -> Forgot Password.
-   The API request uses the Brevo transactional email endpoint.
+   SETTINGS FORGOT PASSWORD - WORKER OTP
+   OTP generation, storage and validation are server-side only.
 ========================================== */
-function getBrevoConfig(){
-  const cfg=window.TRADEBOOK_BREVO_CONFIG||{};
-  return {
-    apiKey:String(cfg.apiKey||'').trim(),
-    senderEmail:String(cfg.senderEmail||'').trim(),
-    senderName:String(cfg.senderName||'TradeBook').trim(),
-    endpoint:String(cfg.endpoint||'https://api.brevo.com/v3/smtp/email').trim()
-  };
-}
-
-function buildBrevoOtpHtml(otp){
-  return `<!doctype html><html><body style="font-family:Arial,sans-serif;background:#f5f7fb;padding:24px;color:#182033">
-    <div style="max-width:520px;margin:auto;background:#fff;border:1px solid #e5e9f2;border-radius:16px;padding:28px">
-      <h2 style="margin:0 0 12px">TradeBook Password Reset</h2>
-      <p>Your TradeBook password reset OTP is:</p>
-      <div style="font-size:32px;font-weight:700;letter-spacing:8px;text-align:center;padding:18px 10px;background:#f1f4f9;border-radius:12px">${otp}</div>
-      <p style="margin-top:20px">This code is valid for <strong>2 minutes</strong>.</p>
-      <p style="font-size:13px;color:#667085">If you did not request this code, you can safely ignore this email.</p>
-    </div>
-  </body></html>`;
-}
-
-async function sendOtpThroughBrevoApi(to,otp){
-  const cfg=getBrevoConfig();
-  if(!cfg.apiKey || cfg.apiKey==='PASTE_BREVO_API_KEY_HERE') throw new Error('Brevo API key is not configured. Add your Brevo API key in brevo-config.js.');
-  if(!cfg.senderEmail || cfg.senderEmail==='PASTE_VERIFIED_SENDER_EMAIL_HERE') throw new Error('Brevo sender email is not configured. Add your verified Brevo sender email in brevo-config.js.');
-
-  const payload={
-    sender:{name:cfg.senderName,email:cfg.senderEmail},
-    to:[{email:to}],
-    subject:'TradeBook Password Reset OTP',
-    textContent:`Your TradeBook password reset OTP is ${otp}.\n\nThis code is valid for 2 minutes. If you did not request this code, ignore this email.`,
-    htmlContent:buildBrevoOtpHtml(otp)
-  };
-
-  let response;
-  try{
-    response=await fetch(cfg.endpoint,{
-      method:'POST',
-      headers:{'accept':'application/json','api-key':cfg.apiKey,'content-type':'application/json'},
-      body:JSON.stringify(payload)
-    });
-  }catch(error){
-    throw new Error('Brevo OTP request failed. Check the Brevo API setup and browser network access.');
-  }
-
-  if(!response.ok){
-    let detail='';
-    try{
-      const data=await response.json();
-      detail=data?.message||data?.code||JSON.stringify(data);
-    }catch(e){ try{detail=await response.text();}catch(_){} }
-    throw new Error('Brevo OTP could not be sent. '+detail);
-  }
-  return response.json();
-}
-
-function generateForgotOtp(){ return String(Math.floor(100000+Math.random()*900000)); }
 function clearForgotOtpTimer(){ if(forgotOtpTimerHandle){clearInterval(forgotOtpTimerHandle);forgotOtpTimerHandle=null;} }
 function startForgotOtpTimer(){
   clearForgotOtpTimer();
@@ -5937,7 +6236,7 @@ function startForgotOtpTimer(){
     const sec=String(seconds%60).padStart(2,'0');
     if($('forgotOtpTimer')) $('forgotOtpTimer').textContent=`Code expires in ${min}:${sec}`;
     if(remaining<=0){
-      clearForgotOtpTimer(); forgotOtpValue=null; forgotOtpExpiresAt=0;
+      clearForgotOtpTimer(); forgotOtpExpiresAt=0;
       if($('forgotOtpTimer')) $('forgotOtpTimer').textContent='Code expired. Please resend a new code.';
       const verifyBtn=$('forgotFlowVerifyOtpBtn'); if(verifyBtn) verifyBtn.disabled=true;
     } else {
@@ -5950,7 +6249,7 @@ function clearForgotOtpInputs(){ document.querySelectorAll('.forgot-otp-box').fo
 function getForgotOtpInputValue(){ return [...document.querySelectorAll('.forgot-otp-box')].map(el=>el.value).join(''); }
 function showForgotFlowView(id){ document.querySelectorAll('#forgotPasswordFlowModal .forgot-flow-view').forEach(v=>v.classList.add('hidden')); $(id)?.classList.remove('hidden'); }
 function closeForgotPasswordFlow(){
-  clearForgotOtpTimer(); forgotOtpValue=null; forgotOtpExpiresAt=0; clearForgotOtpInputs();
+  clearForgotOtpTimer(); forgotOtpExpiresAt=0; clearForgotOtpInputs();
   $('forgotPasswordFlowModal')?.classList.add('hidden');
   $('forgotFlowEmailError').textContent=''; $('forgotFlowOtpError').textContent=''; $('forgotFlowPasswordError').textContent='';
   $('forgotFlowPasswordMatch').textContent=''; $('forgotFlowPasswordMatch').classList.remove('match');
@@ -5967,15 +6266,14 @@ async function sendForgotOtp(){
   const email=($('forgotFlowEmail')?.value||'').trim().toLowerCase();
   $('forgotFlowEmailError').textContent='';
   if(!email) return authError('forgotFlowEmailError','Registered email address is missing.');
-  forgotOtpValue=null; forgotOtpExpiresAt=0; clearForgotOtpTimer();
-  const otp=generateForgotOtp();
+  forgotOtpExpiresAt=0; clearForgotOtpTimer();
   const btn=$('forgotFlowSendOtpBtn');
   if(btn){btn.disabled=true;btn.textContent='Sending OTP...';}
   try{
-    const r=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/send-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:email,otp,type:'reset'})});
+    const r=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/send-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:email,type:'reset'})});
     const data=await r.json().catch(()=>({}));
     if(!r.ok||!data.success) throw new Error(data.message||'Could not send OTP.');
-    forgotOtpValue=otp; forgotOtpExpiresAt=Date.now()+120000; clearForgotOtpInputs();
+    forgotOtpExpiresAt=Date.now()+120000; clearForgotOtpInputs();
     showForgotFlowView('forgotFlowOtpView'); $('forgotFlowOtpError').textContent='';
     if($('forgotFlowVerifyOtpBtn')) $('forgotFlowVerifyOtpBtn').disabled=false; startForgotOtpTimer();
     document.querySelector('.forgot-otp-box')?.focus();
@@ -5996,7 +6294,7 @@ async function verifyForgotOtp(){
     if(!r.ok||!data.success) throw new Error(data.message||'Incorrect or expired OTP.');
     window.__tradeBookForgotResetToken=data.resetToken||'';
     window.__tradeBookForgotResetEmail=email;
-    clearForgotOtpTimer(); forgotOtpValue=null; forgotOtpExpiresAt=0;
+    clearForgotOtpTimer(); forgotOtpExpiresAt=0;
     showForgotFlowView('forgotFlowPasswordView'); updateForgotPasswordStrength(); $('forgotNewPassword')?.focus();
   }catch(error){authError('forgotFlowOtpError',error.message||'Could not verify OTP.');}
   finally{if(btn){btn.disabled=false;btn.textContent='Verify OTP';}}
@@ -6048,8 +6346,8 @@ function getAuthForgotOtp(){return [...document.querySelectorAll('[data-auth-otp
 async function sendAuthForgotOtp(){
   const email=($('authResetEmail')?.value||'').trim().toLowerCase(); $('authResetMessage').textContent='';
   if(!isValidEmailForTradeBook(email)) return authError('authResetMessage','Enter a valid registered email address.');
-  const otp=String(Math.floor(100000+Math.random()*900000)); const btn=$('authResetBtn'); if(btn){btn.disabled=true;btn.textContent='Sending OTP...';}
-  try{const r=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/send-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:email,otp,type:'reset'})}); const d=await r.json().catch(()=>({})); if(!r.ok||!d.success) throw new Error(d.message||'Could not send OTP.'); window.__tradeBookAuthForgotOtp=otp; authForgotResetEmail=email; authForgotOtpExpiresAt=Date.now()+120000; clearAuthForgotBoxes(); showAuthForgotStep('authForgotOtpStep'); startAuthForgotTimer(); document.querySelector('[data-auth-otp-index="0"]')?.focus();}
+  const btn=$('authResetBtn'); if(btn){btn.disabled=true;btn.textContent='Sending OTP...';}
+  try{const r=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/send-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:email,type:'reset'})}); const d=await r.json().catch(()=>({})); if(!r.ok||!d.success) throw new Error(d.message||'Could not send OTP.'); authForgotResetEmail=email; authForgotOtpExpiresAt=Date.now()+120000; clearAuthForgotBoxes(); showAuthForgotStep('authForgotOtpStep'); startAuthForgotTimer(); document.querySelector('[data-auth-otp-index="0"]')?.focus();}
   catch(e){authError('authResetMessage',e.message||'Could not send OTP.');}
   finally{if(btn){btn.disabled=false;btn.textContent='Send OTP';}}
 }
@@ -6071,6 +6369,8 @@ function isValidEmailForTradeBook(v){return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(St
 ========================================== */
 let authLoginOtpEmail = '';
 let authLoginOtpPassword = '';
+let authLoginOtpIdToken = '';
+let authLoginOtpUid = '';
 let authLoginOtpExpiresAt = 0;
 let authLoginOtpTimerHandle = null;
 let authLoginOtpInProgress = false;
@@ -6078,6 +6378,8 @@ let changePasswordOtpEmail = '';
 let changePasswordOtpExpiresAt = 0;
 let changePasswordOtpTimerHandle = null;
 let pendingChangePassword = null;
+let changePasswordOtpIdToken = '';
+let deleteAccountOtpIdToken = '';
 
 function clearAuthLoginOtpTimer(){
   if(authLoginOtpTimerHandle){clearInterval(authLoginOtpTimerHandle);authLoginOtpTimerHandle=null;}
@@ -6128,14 +6430,13 @@ function openLoginOtpView(){
 async function sendAuthLoginOtp(){
   const email=authLoginOtpEmail.trim().toLowerCase();
   if(!isValidEmailForTradeBook(email)){ authError('authLoginOtpError','Invalid registered email address.'); return false; }
-  const otp=String(Math.floor(100000+Math.random()*900000));
   const btn=$('authLoginOtpResendBtn');
   if(btn){btn.disabled=true;btn.textContent='Sending...';}
   try{
     const r=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/send-login-otp`,{
       method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({to:email,otp})
+      headers:{'Content-Type':'application/json','Authorization':`Bearer ${authLoginOtpIdToken}`},
+      body:JSON.stringify({to:email})
     });
     const d=await r.json().catch(()=>({}));
     if(!r.ok||!d.success) throw new Error(d.message||'Could not send Login OTP.');
@@ -6158,18 +6459,24 @@ async function verifyAuthLoginOtp(){
   try{
     const r=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/verify-login-otp`,{
       method:'POST',
-      headers:{'Content-Type':'application/json'},
+      headers:{'Content-Type':'application/json','Authorization':`Bearer ${authLoginOtpIdToken}`},
       body:JSON.stringify({email:authLoginOtpEmail,otp})
     });
     const d=await r.json().catch(()=>({}));
     if(!r.ok||!d.success) throw new Error(d.message||'Incorrect or expired OTP.');
+    if(!d.loginSessionToken || !authLoginOtpUid) throw new Error('The verified login session could not be created. Please try again.');
+    setLoginSessionToken(authLoginOtpUid,d.loginSessionToken);
     clearAuthLoginOtpTimer();
     authLoginOtpInProgress = false;
     const email=authLoginOtpEmail, password=authLoginOtpPassword;
     authLoginOtpPassword='';
+    authLoginOtpIdToken='';
     try{
       await auth.signInWithEmailAndPassword(email,password);
+      authLoginOtpUid='';
     }catch(e){
+      clearLoginSessionToken(authLoginOtpUid);
+      authLoginOtpUid='';
       authLoginOtpInProgress = false;
       showAuthView('authLoginView');
       throw e;
@@ -6181,6 +6488,8 @@ function cancelAuthLoginOtp(){
   clearAuthLoginOtpTimer();
   authLoginOtpEmail='';
   authLoginOtpPassword='';
+  authLoginOtpIdToken='';
+  authLoginOtpUid='';
   authLoginOtpInProgress = false;
   showAuthView('authLoginView');
 }
@@ -6241,11 +6550,13 @@ function closeChangePasswordOtpView(){
 async function sendChangePasswordOtp(){
   const email=(auth?.currentUser?.email||changePasswordOtpEmail||'').trim().toLowerCase();
   if(!isValidEmailForTradeBook(email)) return authError('changePasswordOtpError','Your registered email address is not available. Please log in again.');
-  const otp=String(Math.floor(100000+Math.random()*900000));
+  const user=auth?.currentUser;
+  if(!user) return authError('changePasswordOtpError','Your login session expired. Please log in again.');
   const btn=$('changePasswordOtpResendBtn');
   if(btn){btn.disabled=true;btn.textContent='Sending...';}
   try{
-    const r=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/send-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({to:email,otp,type:'change'})});
+    changePasswordOtpIdToken=await user.getIdToken(true);
+    const r=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/send-otp`,{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${changePasswordOtpIdToken}`},body:JSON.stringify({to:email,type:'change'})});
     const d=await r.json().catch(()=>({}));
     if(!r.ok||!d.success) throw new Error(d.message||'Could not send password change OTP.');
     changePasswordOtpEmail=email;
@@ -6266,7 +6577,7 @@ async function verifyChangePasswordOtp(){
   const btn=$('changePasswordOtpVerifyBtn');
   if(btn){btn.disabled=true;btn.textContent='Verifying...';}
   try{
-    const r=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/verify-otp`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:changePasswordOtpEmail,otp,type:'change'})});
+    const r=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/verify-otp`,{method:'POST',headers:{'Content-Type':'application/json','Authorization':`Bearer ${changePasswordOtpIdToken}`},body:JSON.stringify({email:changePasswordOtpEmail,otp,type:'change'})});
     const d=await r.json().catch(()=>({}));
     if(!r.ok||!d.success) throw new Error(d.message||'Incorrect or expired OTP.');
     const user=auth?.currentUser;
@@ -6275,6 +6586,7 @@ async function verifyChangePasswordOtp(){
     clearChangePasswordOtpTimer();
     pendingChangePassword=null;
     changePasswordOtpEmail='';
+    changePasswordOtpIdToken='';
     $('changePasswordOtpView')?.classList.add('hidden');
     closePasswordModal();
     showToast('Password updated successfully.');
@@ -6509,23 +6821,79 @@ async function setupTradeBookAuth(){
 
     auth.onAuthStateChanged(async user=>{
       tradeBookAuthUser=user||null;
-      // IMPORTANT: During the Login -> OTP handoff Firebase briefly reports
-      // the password-authenticated user. Do not let that auth-state event
-      // open/close the auth gate or navigate to the dashboard before OTP.
-      if(authLoginOtpInProgress){
+      if(user?.uid && tradeBookActiveDataUid && user.uid !== tradeBookActiveDataUid){
+        lockTradeBookDataContext();
+        openAuthGate('authLoginView');
+      }
+      // Ignore delayed auth-state callbacks if Firebase has already moved to
+      // a different account. Temporary login challenge callbacks stay hidden.
+      if(authLoginOtpInProgress) return;
+      if(!user && auth?.currentUser) return;
+      if(user && auth?.currentUser?.uid !== user.uid) return;
+      if(!user){
+        clearLoginSessionToken(lastKnownAuthUid);
+        lastKnownAuthUid='';
+        lockTradeBookDataContext();
+        openAuthGate('authLoginView');
         return;
       }
-      if(!user){ openAuthGate('authLoginView'); return; }
-      // Require Firebase email verification before a user can enter TradeBook.
-      // This covers both the immediate sign-up session and later logins on
-      // another device; an email OTP for login is not a substitute for this link.
+      lastKnownAuthUid=user.uid;
       if(!user.emailVerified){
         showSignupVerificationView(user.email || getPendingSignupEmail(),
           "Your email address is not verified yet. Open the verification link, then return here.");
         return;
       }
+
+      const loginSessionToken=getLoginSessionToken(user.uid);
+      if(!loginSessionToken){
+        if(auth?.currentUser?.uid !== user.uid) return;
+        openAuthGate('authLoginView');
+        await auth.signOut().catch(()=>{});
+        return;
+      }
+
+      try{
+        const idToken=await user.getIdToken();
+        const sessionResponse=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/verify-login-session`,{
+          method:'POST',
+          headers:{'Content-Type':'application/json','Authorization':`Bearer ${idToken}`},
+          body:JSON.stringify({email:user.email,sessionToken:loginSessionToken})
+        });
+        const sessionData=await sessionResponse.json().catch(()=>({}));
+        if(auth?.currentUser?.uid !== user.uid) return;
+        if(!sessionResponse.ok || !sessionData.success){
+          clearLoginSessionToken(user.uid);
+          openAuthGate('authLoginView');
+          await auth.signOut().catch(()=>{});
+          return;
+        }
+      }catch(error){
+        console.error('Login session validation failed:',error);
+        if(auth?.currentUser?.uid === user.uid){
+          openAuthGate('authLoginView');
+          authError('authLoginError','Could not validate the secure login session. Check your connection and log in again.');
+          await auth.signOut().catch(()=>{});
+        }
+        return;
+      }
+
+      if(auth?.currentUser?.uid !== user.uid) return;
       clearPendingSignupEmail();
-      closeAuthGate(); syncAccountUI(user); await ensureTradeBookStarted();
+      try{
+        // Establish the per-account IndexedDB/localStorage namespace before
+        // reading profile preferences or rendering account-specific UI.
+        await ensureTradeBookStarted(user);
+        if(auth?.currentUser?.uid !== user.uid) return;
+        syncAccountUI(user);
+        closeAuthGate();
+      }catch(error){
+        console.error('Account data initialization failed:',error);
+        if(auth?.currentUser?.uid === user.uid){
+          openAuthGate('authLoginView');
+          authError('authLoginError',error.message||'Could not open account data.');
+          await auth.signOut().catch(()=>{});
+        }
+      }
     });
 
     $('showSignupBtn')?.addEventListener('click',()=>showAuthView('authSignupView'));
@@ -6550,7 +6918,17 @@ async function setupTradeBookAuth(){
         // Step 2: immediately sign out the temporary Firebase session.
         // Step 3: keep the OTP screen visible while the email is being sent.
         // The auth-state listener is blocked while this OTP challenge is active.
-        await auth.signInWithEmailAndPassword(email,password);
+        const credential=await auth.signInWithEmailAndPassword(email,password);
+        if(!credential.user.emailVerified){
+          authLoginOtpPassword='';
+          authLoginOtpIdToken='';
+          authLoginOtpUid='';
+          authLoginOtpInProgress=false;
+          showSignupVerificationView(email,'Verify your email before completing login. Open the verification link, then return here.');
+          return;
+        }
+        authLoginOtpUid=credential.user.uid;
+        authLoginOtpIdToken=await credential.user.getIdToken(true);
         await auth.signOut();
         openLoginOtpView();
         const sent=await sendAuthLoginOtp();
@@ -6562,6 +6940,8 @@ async function setupTradeBookAuth(){
       }catch(e){
         authLoginOtpInProgress=false;
         authLoginOtpPassword='';
+        authLoginOtpIdToken='';
+        authLoginOtpUid='';
         authLoginOtpEmail='';
         showAuthView('authLoginView');
         authError('authLoginError',friendlyAuthError(e));
@@ -6643,9 +7023,11 @@ async function setupTradeBookAuth(){
         if(!user) return showAuthView('authLoginView');
         if(user.emailVerified){
           clearPendingSignupEmail();
-          closeAuthGate();
-          syncAccountUI(user);
-          await ensureTradeBookStarted();
+          // Email verification is not a completed app login. Return to the
+          // password + server-verified OTP flow; never open data directly.
+          await auth.signOut();
+          openAuthGate('authLoginView');
+          showToast('Email verified. Please log in with your password and OTP.');
         }else{
           setSignupVerificationStatus('Email is not verified yet. Open the link in your email, then tap this button again.',true);
         }
@@ -6807,6 +7189,7 @@ function resetDeleteAccountFlow(){
   clearDeleteAccountOtpTimer();
   deleteAccountOtpEmail="";
   deleteAccountOtpExpiresAt=0;
+  deleteAccountOtpIdToken='';
   clearDeleteAccountOtpBoxes();
   $("deleteWarningStep")?.classList.remove("hidden");
   $("deletePasswordStep")?.classList.add("hidden");
@@ -6847,15 +7230,17 @@ async function sendDeleteAccountOtp(){
     return false;
   }
 
-  const otp=String(Math.floor(100000+Math.random()*900000));
+  const user=auth?.currentUser;
+  if(!user) return authError("deleteOtpError","Your login session expired. Please log in again.");
   const btn=$("deleteOtpResendBtn");
   if(btn){btn.disabled=true;btn.textContent="Sending...";}
 
   try{
+    deleteAccountOtpIdToken=await user.getIdToken(true);
     const response=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/send-otp`,{
       method:"POST",
-      headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({to:email,otp,type:"delete"})
+      headers:{"Content-Type":"application/json","Authorization":`Bearer ${deleteAccountOtpIdToken}`},
+      body:JSON.stringify({to:email,type:"delete"})
     });
     const data=await response.json().catch(()=>({}));
     if(!response.ok || !data?.success){
@@ -6889,7 +7274,7 @@ async function verifyDeleteAccountOtpAndDelete(){
   try{
     const response=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/verify-otp`,{
       method:"POST",
-      headers:{"Content-Type":"application/json"},
+      headers:{"Content-Type":"application/json","Authorization":`Bearer ${deleteAccountOtpIdToken}`},
       body:JSON.stringify({email:deleteAccountOtpEmail,otp,type:"delete"})
     });
     const data=await response.json().catch(()=>({}));
@@ -6901,6 +7286,7 @@ async function verifyDeleteAccountOtpAndDelete(){
     if(!user) throw new Error("Your login session expired. Please log in again.");
 
     clearDeleteAccountOtpTimer();
+    deleteAccountOtpIdToken='';
     await user.delete();
 
     resetDeleteAccountFlow();
@@ -6950,7 +7336,7 @@ function openPasswordModal(change){
   if($('passwordModalTitle')) $('passwordModalTitle').textContent=change?'Change Password':'Current Password';
   if(change) updatePasswordRules('changeNewPassword');
 }
-function closePasswordModal(){ clearChangePasswordOtpTimer(); pendingChangePassword=null; changePasswordOtpEmail=''; $('changePasswordOtpView')?.classList.add('hidden'); $('changePasswordForm')?.classList.remove('hidden'); $('passwordModal')?.classList.add('hidden'); $('changePasswordForm')?.reset(); clearChangePasswordOtpBoxes(); updatePasswordRules('changeNewPassword'); }
+function closePasswordModal(){ clearChangePasswordOtpTimer(); pendingChangePassword=null; changePasswordOtpEmail=''; changePasswordOtpIdToken=''; $('changePasswordOtpView')?.classList.add('hidden'); $('changePasswordForm')?.classList.remove('hidden'); $('passwordModal')?.classList.add('hidden'); $('changePasswordForm')?.reset(); clearChangePasswordOtpBoxes(); updatePasswordRules('changeNewPassword'); }
 $('closePasswordModal')?.addEventListener('click',closePasswordModal);
 
 // Bind the in-page install button independently of authentication and database startup.

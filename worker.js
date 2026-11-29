@@ -12,37 +12,33 @@ const SENDER_NAME =
 
 const OTP_TTL = 120;          // 2 minutes
 const RESET_TTL = 600;        // 10 minutes
+const MAX_OTP_ATTEMPTS = 5;
+const FIREBASE_WEB_API_KEY = "AIzaSyCh4hrI1N8OEvlr1Xmsq9Lx4Owd9Mwg2qE";
 
 
-function corsHeaders(origin) {
-  const headers = {
+function corsHeaders() {
+  return {
+    "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
     "Access-Control-Allow-Methods": "POST, OPTIONS, GET",
-    "Access-Control-Allow-Headers": "Content-Type, Accept",
+    "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization",
     "Access-Control-Max-Age": "86400",
     "Vary": "Origin"
   };
-
-  headers["Access-Control-Allow-Origin"] =
-    origin && origin !== ALLOWED_ORIGIN
-      ? ALLOWED_ORIGIN
-      : ALLOWED_ORIGIN;
-
-  return headers;
 }
 
-
-function jsonResponse(body, status, origin) {
-  return new Response(
-    JSON.stringify(body),
-    {
-      status,
-      headers: {
-        "Content-Type":
-          "application/json; charset=utf-8",
-        ...corsHeaders(origin)
-      }
+function jsonResponse(body, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...corsHeaders()
     }
-  );
+  });
+}
+
+function errorResponse(message, status = 400) {
+  return jsonResponse({ success: false, message }, status);
 }
 
 
@@ -73,44 +69,437 @@ function escapeHtml(value) {
 
 
 /* ==========================================
-   OTP STORAGE
+   OTP STORAGE + RATE LIMITING
+   Codes are generated and validated only by the Worker.
 ========================================== */
 
-async function saveOtp(env, email, otp, type) {
-  const key = `otp:${type}:${email}`;
+function randomOtp() {
+  // Rejection sampling avoids modulo bias in the 900,000 possible six-digit
+  // codes. Web Crypto is the only source of entropy.
+  const range = 900000;
+  const limit = Math.floor(0x100000000 / range) * range;
+  let value;
+  do {
+    value = crypto.getRandomValues(new Uint32Array(1))[0];
+  } while (value >= limit);
+  return String(100000 + (value % range));
+}
 
+async function sha256Hex(value) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(String(value))
+  );
+  return Array.from(new Uint8Array(digest))
+    .map(byte => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+function constantTimeEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+async function otpDigest(env, email, type, otp, salt) {
+  const pepper = String(env.OTP_PEPPER || env.FIREBASE_PRIVATE_KEY || "");
+  if (!pepper) throw new Error("Worker OTP signing secret is not configured.");
+  return sha256Hex(`${pepper}|${email}|${type}|${salt}|${otp}`);
+}
+
+async function enforceRateLimit(env, key, maxCount, windowSeconds) {
+  const current = await env.OTP_STORE.get(key, "json");
+  const count = Number(current?.count || 0);
+  if (count >= maxCount) {
+    const error = new Error("Too many requests. Please wait before trying again.");
+    error.status = 429;
+    throw error;
+  }
+  try {
+    await env.OTP_STORE.put(
+      key,
+      JSON.stringify({ count: count + 1, updatedAt: Date.now() }),
+      { expirationTtl: windowSeconds }
+    );
+  } catch (_) {
+    const error = new Error("Too many requests in a short time. Please wait a moment and try again.");
+    error.status = 429;
+    throw error;
+  }
+}
+
+async function enforceIpSendLimit(env, request) {
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown-ip";
+  const ipHash = await sha256Hex(ip);
+  await enforceRateLimit(env, `rate:send:ip:${ipHash}`, 15, 600);
+}
+
+async function enforceSendLimits(env, email, type) {
+  const emailHash = await sha256Hex(email);
+  await enforceRateLimit(env, `rate:send:email-minute:${type}:${emailHash}`, 1, 60);
+  await enforceRateLimit(env, `rate:send:email-hour:${type}:${emailHash}`, 5, 3600);
+}
+
+async function enforceVerifyLimits(env, request, email, type) {
+  const emailHash = await sha256Hex(email);
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown-ip";
+  const ipHash = await sha256Hex(ip);
+  // The OTP itself is limited to five bad guesses. These additional limits
+  // slow down parallel requests that could race a KV read/modify/write.
+  await enforceRateLimit(env, `rate:verify:email:${type}:${emailHash}`, 10, 120);
+  await enforceRateLimit(env, `rate:verify:ip:${ipHash}`, 60, 600);
+}
+
+async function saveOtp(env, email, otp, type, uid = "") {
+  const key = `otp:${type}:${email}`;
+  const salt = randomToken();
+  const otpHash = await otpDigest(env, email, type, otp, salt);
   await env.OTP_STORE.put(
     key,
     JSON.stringify({
-      otp,
+      otpHash,
+      salt,
+      uid: uid || null,
+      attempts: 0,
       createdAt: Date.now()
     }),
-    {
-      expirationTtl: OTP_TTL
-    }
+    { expirationTtl: OTP_TTL }
   );
 }
 
-
 async function verifyOtp(env, email, otp, type) {
   const key = `otp:${type}:${email}`;
+  const data = await env.OTP_STORE.get(key, "json");
+  if (!data || !data.otpHash || !data.salt) return false;
 
-  const data =
-    await env.OTP_STORE.get(key, "json");
-
-  if (!data) {
+  if (Date.now() - Number(data.createdAt || 0) > OTP_TTL * 1000) {
+    await env.OTP_STORE.delete(key);
     return false;
   }
 
-  if (data.otp !== otp) {
+  const submittedHash = await otpDigest(env, email, type, otp, data.salt);
+  if (!constantTimeEqual(data.otpHash, submittedHash)) {
+    const attempts = Number(data.attempts || 0) + 1;
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      await env.OTP_STORE.delete(key);
+    } else {
+      const originalExpiry = Math.floor(data.createdAt / 1000) + OTP_TTL;
+      const minimumExpiry = Math.floor(Date.now() / 1000) + 60;
+      try {
+        await env.OTP_STORE.put(
+          key,
+          JSON.stringify({ ...data, attempts }),
+          { expiration: Math.max(originalExpiry, minimumExpiry) }
+        );
+      } catch (_) {
+        return false;
+      }
+    }
     return false;
   }
 
   await env.OTP_STORE.delete(key);
+  return data;
+}
 
+function bearerToken(request) {
+  const value = request.headers.get("Authorization") || "";
+  const match = value.match(/^Bearer\s+(.+)$/i);
+  return match ? match[1].trim() : "";
+}
+
+function decodeJwtPayload(token) {
+  try {
+    const part = token.split(".")[1];
+    if (!part) return null;
+    const normalized = part.replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    return JSON.parse(atob(padded));
+  } catch (_) {
+    return null;
+  }
+}
+
+async function verifyFirebaseIdToken(env, token, expectedEmail, requireRecentAuth = true) {
+  const projectId = String(env.FIREBASE_PROJECT_ID || "").trim();
+  const apiKey = String(env.FIREBASE_WEB_API_KEY || FIREBASE_WEB_API_KEY).trim();
+  if (!projectId || !apiKey) throw new Error("Firebase token verification is not configured.");
+  if (!token || token.length > 8192) {
+    const error = new Error("Please sign in again to continue.");
+    error.status = 401;
+    throw error;
+  }
+
+  const response = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ idToken: token })
+    }
+  );
+  const data = await response.json().catch(() => ({}));
+  const user = Array.isArray(data?.users) ? data.users[0] : null;
+  if (!response.ok || !user?.localId) {
+    const error = new Error("Your login session is invalid or expired. Please sign in again.");
+    error.status = 401;
+    throw error;
+  }
+
+  const claims = decodeJwtPayload(token);
+  if (
+    !claims ||
+    claims.aud !== projectId ||
+    claims.iss !== `https://securetoken.google.com/${projectId}` ||
+    claims.sub !== user.localId
+  ) {
+    const error = new Error("The Firebase login token is not valid for this TradeBook project.");
+    error.status = 401;
+    throw error;
+  }
+
+  const email = String(user.email || "").trim().toLowerCase();
+  if (!email || email !== String(expectedEmail || "").trim().toLowerCase()) {
+    const error = new Error("The signed-in account does not match this email address.");
+    error.status = 403;
+    throw error;
+  }
+  if (user.emailVerified !== true) {
+    const error = new Error("Verify your email address before continuing.");
+    error.status = 403;
+    throw error;
+  }
+
+  const now = Date.now() / 1000;
+  const authTime = Number(claims.auth_time || 0);
+  const issuedAt = Number(claims.iat || 0);
+  const expiresAt = Number(claims.exp || 0);
+  if (!expiresAt || expiresAt <= now || !issuedAt || issuedAt > now + 60 ||
+      !authTime || authTime > now + 60 ||
+      (requireRecentAuth && now - authTime > 10 * 60)) {
+    const error = new Error("For security, sign in again and repeat this action.");
+    error.status = 401;
+    throw error;
+  }
+
+  return { uid: user.localId, email, emailVerified: true, authTime };
+}
+
+async function createLoginSessionToken(env, identity) {
+  const secret = String(env.OTP_PEPPER || env.FIREBASE_PRIVATE_KEY || "");
+  if (!secret) throw new Error("Worker login-session signing secret is not configured.");
+  const now = Math.floor(Date.now() / 1000);
+  const payload = {
+    uid: identity.uid,
+    email: identity.email,
+    type: "tradebook_login_session",
+    iat: now,
+    exp: now + 12 * 60 * 60,
+    nonce: randomToken()
+  };
+  const encodedPayload = base64UrlEncode(JSON.stringify(payload));
+  const signingInput = `tb1.${encodedPayload}`;
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput));
+  return `${signingInput}.${base64UrlEncode(new Uint8Array(signature))}`;
+}
+
+async function verifyLoginSessionToken(env, token, expectedUid, expectedEmail) {
+  const secret = String(env.OTP_PEPPER || env.FIREBASE_PRIVATE_KEY || "");
+  if (!secret || typeof token !== "string" || token.length > 4096) return false;
+  const parts = token.split(".");
+  if (parts.length !== 3 || parts[0] !== "tb1") return false;
+  let signatureBytes;
+  try {
+    const normalized = parts[2].replace(/-/g, "+").replace(/_/g, "/");
+    const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+    const binary = atob(padded);
+    signatureBytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+  } catch (_) { return false; }
+
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"]
+  );
+  const validSignature = await crypto.subtle.verify(
+    "HMAC",
+    key,
+    signatureBytes,
+    new TextEncoder().encode(`${parts[0]}.${parts[1]}`)
+  );
+  if (!validSignature) return false;
+
+  const payload = decodeJwtPayload(token);
+  const now = Math.floor(Date.now() / 1000);
+  return Boolean(
+    payload &&
+    payload.type === "tradebook_login_session" &&
+    payload.uid === expectedUid &&
+    payload.email === expectedEmail &&
+    Number(payload.exp) > now &&
+    Number(payload.iat) <= now + 60
+  );
+}
+
+async function handleVerifyLoginSession(request, env, body) {
+  const email = String(body?.email || "").trim().toLowerCase();
+  if (!isValidEmail(email)) return errorResponse("The login session is invalid.", 401);
+  const identity = await verifyFirebaseIdToken(env, bearerToken(request), email, false);
+  const valid = await verifyLoginSessionToken(
+    env,
+    String(body?.sessionToken || ""),
+    identity.uid,
+    identity.email
+  );
+  if (!valid) return errorResponse("Your email OTP session has expired. Please log in again.", 401);
+  return jsonResponse({ success: true, message: "Login session verified." });
+}
+
+async function sendOtpEmail(env, email, otp, type) {
+  const apiKey = String(env.BREVO_API_KEY || "").trim();
+  if (!apiKey) throw new Error("BREVO_API_KEY is not configured in the Cloudflare Worker.");
+
+  const info = getOtpInfo(type);
+  const payload = {
+    sender: { name: SENDER_NAME, email: SENDER_EMAIL },
+    to: [{ email }],
+    subject: info.subject,
+    textContent: `${info.message}\n\nYour OTP is ${otp}.\n\nThis code is valid for 2 minutes.\n\nIf you did not request this action, ignore this email.`,
+    htmlContent: buildOtpHtml(otp, type)
+  };
+
+  let response;
+  try {
+    response = await fetch(BREVO_ENDPOINT, {
+      method: "POST",
+      headers: {
+        accept: "application/json",
+        "api-key": apiKey,
+        "content-type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    });
+  } catch (_) {
+    throw new Error("Could not connect to Brevo. Check the Worker network and API configuration.");
+  }
+
+  if (!response.ok) {
+    const details = await response.json().catch(() => ({}));
+    throw new Error(details?.message || details?.code || "Brevo rejected the OTP email request.");
+  }
   return true;
 }
 
+async function handleSendOtp(request, env, body, path) {
+  const type = path === "/send-login-otp"
+    ? "login"
+    : String(body?.type || "reset").trim().toLowerCase();
+  const email = String(body?.to || "").trim().toLowerCase();
+
+  if (!isValidEmail(email)) return errorResponse("Enter a valid email address.", 400);
+  if (!["reset", "change", "delete", "login"].includes(type)) {
+    return errorResponse("Invalid OTP type.", 400);
+  }
+
+  let identity = null;
+  if (type !== "reset") {
+    identity = await verifyFirebaseIdToken(env, bearerToken(request), email, true);
+  } else {
+    // Forgot-password is unauthenticated, so spend the IP quota before any
+    // Firebase Admin lookup. Unknown emails must not bypass abuse protection.
+    await enforceIpSendLimit(env, request);
+    let existingUser;
+    try {
+      existingUser = await findFirebaseUserByEmail(env, email);
+    } catch (error) {
+      throw new Error(error?.message || "Could not check the TradeBook account.");
+    }
+    // Do not reveal whether an email belongs to a TradeBook account.
+    if (!existingUser?.localId) {
+      return jsonResponse({ success: true, message: "If a TradeBook account exists for this email, an OTP has been sent." });
+    }
+    identity = { uid: existingUser.localId, email };
+  }
+
+  // Check the per-email limits after identity validation so unauthenticated
+  // callers cannot consume another account's login/change/delete quota.
+  // Reset already spent its IP quota before the Admin lookup above.
+  if (type !== "reset") await enforceIpSendLimit(env, request);
+  await enforceSendLimits(env, email, type);
+
+  const otp = randomOtp();
+  await saveOtp(env, email, otp, type, identity?.uid || "");
+  try {
+    await sendOtpEmail(env, email, otp, type);
+  } catch (error) {
+    await env.OTP_STORE.delete(`otp:${type}:${email}`).catch(() => {});
+    throw error;
+  }
+
+  return jsonResponse({
+    success: true,
+    message: type === "reset"
+      ? "If a TradeBook account exists for this email, an OTP has been sent."
+      : "OTP sent successfully.",
+    type
+  });
+}
+
+async function handleVerifyOtp(request, env, body, path) {
+  const type = path === "/verify-login-otp"
+    ? "login"
+    : String(body?.type || "reset").trim().toLowerCase();
+  const email = String(body?.email || "").trim().toLowerCase();
+  const otp = String(body?.otp || "").trim();
+
+  if (!["reset", "login", "change", "delete"].includes(type)) {
+    return errorResponse("OTP verification is not available for this type.", 400);
+  }
+  if (!isValidEmail(email)) return errorResponse("Enter a valid email address.", 400);
+  if (!isValidOtp(otp)) return errorResponse("Enter the 6-digit OTP.", 400);
+  await enforceVerifyLimits(env, request, email, type);
+
+  let identity = null;
+  if (type !== "reset") {
+    identity = await verifyFirebaseIdToken(env, bearerToken(request), email, true);
+  }
+
+  const record = await verifyOtp(env, email, otp, type);
+  if (!record) return errorResponse("Incorrect, expired, or already used OTP.", 400);
+
+  if (type !== "reset") {
+    if (!identity || record.uid !== identity.uid) {
+      return errorResponse("This OTP does not belong to the current signed-in account.", 403);
+    }
+    if (type === "login") {
+      const loginSessionToken = await createLoginSessionToken(env, identity);
+      return jsonResponse({ success: true, message: "Login OTP verified successfully.", loginSessionToken });
+    }
+    return jsonResponse({ success: true, message: `${type} OTP verified successfully.` });
+  }
+
+  let user;
+  try {
+    user = await findFirebaseUserByEmail(env, email);
+  } catch (error) {
+    throw new Error(error?.message || "Could not verify the TradeBook account.");
+  }
+  if (!user?.localId) return errorResponse("Incorrect, expired, or already used OTP.", 400);
+
+  const resetToken = randomToken();
+  await saveResetToken(env, resetToken, email, user.localId);
+  return jsonResponse({ success: true, message: "OTP verified successfully.", resetToken });
+}
 
 /* ==========================================
    RESET TOKEN STORAGE
@@ -639,635 +1028,69 @@ you can safely ignore this email.
 
 export default {
   async fetch(request, env) {
+    const url = new URL(request.url);
+    const origin = request.headers.get("Origin") || "";
 
-    const origin =
-      request.headers.get(
-        "Origin"
-      ) || "";
-
-
-    /* =========================
-       OPTIONS / CORS
-    ========================= */
-
-    if (
-      request.method === "OPTIONS"
-    ) {
-      return new Response(
-        null,
-        {
-          status: 204,
-          headers:
-            corsHeaders(origin)
-        }
-      );
+    if (request.method === "GET" && (url.pathname === "/" || url.pathname === "/health")) {
+      return jsonResponse({ success: true, message: "TradeBook OTP Worker is online" });
     }
 
-
-    const url =
-      new URL(request.url);
-
-
-    /* =========================
-       HEALTH / STATUS
-    ========================= */
-
-    if (
-      request.method === "GET" &&
-      (
-        url.pathname === "/" ||
-        url.pathname === "/health"
-      )
-    ) {
-      return jsonResponse(
-        {
-          success:
-            true,
-
-          message:
-            "Trade Book OTP Worker is online"
-        },
-        200,
-        origin
-      );
+    if (request.method === "OPTIONS") {
+      if (origin !== ALLOWED_ORIGIN) return new Response(null, { status: 403 });
+      return new Response(null, { status: 204, headers: corsHeaders() });
     }
 
-
-    /* =========================
-       ORIGIN CHECK
-    ========================= */
-
-    if (
-      origin &&
-      origin !== ALLOWED_ORIGIN
-    ) {
-      return jsonResponse(
-        {
-          success:
-            false,
-
-          message:
-            "Origin not allowed"
-        },
-        403,
-        origin
-      );
+    if (origin !== ALLOWED_ORIGIN) {
+      return new Response(JSON.stringify({ success: false, message: "Origin not allowed." }), {
+        status: 403,
+        headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" }
+      });
     }
 
+    const sendPaths = ["/send-otp", "/send-login-otp"];
+    const verifyPaths = ["/verify-otp", "/verify-login-otp"];
+    if (!sendPaths.includes(url.pathname) && !verifyPaths.includes(url.pathname) && url.pathname !== "/reset-password" && url.pathname !== "/verify-login-session") {
+      return errorResponse("Endpoint not found.", 404);
+    }
+    if (request.method !== "POST") return errorResponse("Method not allowed.", 405);
 
-    /* =========================
-       READ JSON
-    ========================= */
+    const contentLength = Number(request.headers.get("Content-Length") || 0);
+    if (contentLength > 12000) return errorResponse("Request is too large.", 413);
 
     let body;
+    try {
+      const rawBody = await request.text();
+      if (rawBody.length > 12000) return errorResponse("Request is too large.", 413);
+      body = JSON.parse(rawBody);
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        return errorResponse("Invalid JSON request body.", 400);
+      }
+    } catch (_) {
+      return errorResponse("Invalid JSON request body.", 400);
+    }
 
     try {
-      body =
-        await request.json();
-    } catch (_) {
-      return jsonResponse(
-        {
-          success:
-            false,
-
-          message:
-            "Invalid JSON body"
-        },
-        400,
-        origin
-      );
-    }
-
-
-    /* =========================
-       SEND OTP
-    ========================= */
-
-    if (
-      request.method === "POST" &&
-      (url.pathname === "/send-otp" ||
-       url.pathname === "/send-login-otp")
-    ) {
-
-      const to =
-        String(
-          body?.to || ""
-        )
-        .trim()
-        .toLowerCase();
-
-      const otp =
-        String(
-          body?.otp || ""
-        )
-        .trim();
-
-      const type =
-        url.pathname === "/send-login-otp"
-          ? "login"
-          : String(
-              body?.type ||
-              "reset"
-            )
-              .trim()
-              .toLowerCase();
-
-
-      if (
-        !isValidEmail(to)
-      ) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "Invalid email address"
-          },
-          400,
-          origin
-        );
+      if (sendPaths.includes(url.pathname)) {
+        return await handleSendOtp(request, env, body, url.pathname);
+      }
+      if (verifyPaths.includes(url.pathname)) {
+        return await handleVerifyOtp(request, env, body, url.pathname);
+      }
+      if (url.pathname === "/verify-login-session") {
+        return await handleVerifyLoginSession(request, env, body);
       }
 
+      const resetToken = String(body?.resetToken || "").trim();
+      const email = String(body?.email || "").trim().toLowerCase();
+      const newPassword = String(body?.newPassword || "");
 
-      if (
-        !isValidOtp(otp)
-      ) {
-        return jsonResponse(
-          {
-            success:
-              false,
+      const requestIp = request.headers.get("CF-Connecting-IP") || "unknown-ip";
+      const requestIpHash = await sha256Hex(requestIp);
+      await enforceRateLimit(env, `rate:reset-password:ip:${requestIpHash}`, 20, 600);
 
-            message:
-              "OTP must contain exactly 6 digits"
-          },
-          400,
-          origin
-        );
+      if (!resetToken || resetToken.length < 32 || !isValidEmail(email)) {
+        return errorResponse("Invalid password reset request.", 400);
       }
-
-
-      if (
-        ![
-          "reset",
-          "change",
-          "delete",
-          "login"
-        ].includes(type)
-      ) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "Invalid OTP type"
-          },
-          400,
-          origin
-        );
-      }
-
-
-      const apiKey =
-        String(
-          env.BREVO_API_KEY ||
-          ""
-        ).trim();
-
-      if (!apiKey) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "BREVO_API_KEY is not configured."
-          },
-          500,
-          origin
-        );
-      }
-
-
-      const otpInfo =
-        getOtpInfo(type);
-
-
-      const payload = {
-        sender: {
-          name:
-            SENDER_NAME,
-
-          email:
-            SENDER_EMAIL
-        },
-
-        to: [
-          {
-            email:
-              to
-          }
-        ],
-
-        subject:
-          otpInfo.subject,
-
-        textContent:
-          `${otpInfo.message}
-
-Your OTP is ${otp}.
-
-This code is valid for 2 minutes.
-
-If you did not request this action,
-ignore this email.`,
-
-        htmlContent:
-          buildOtpHtml(
-            otp,
-            type
-          )
-      };
-
-
-      let brevoResponse;
-
-      try {
-        brevoResponse =
-          await fetch(
-            BREVO_ENDPOINT,
-            {
-              method:
-                "POST",
-
-              headers: {
-                accept:
-                  "application/json",
-
-                "api-key":
-                  apiKey,
-
-                "content-type":
-                  "application/json"
-              },
-
-              body:
-                JSON.stringify(
-                  payload
-                )
-            }
-          );
-      } catch (_) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "Could not connect to Brevo"
-          },
-          502,
-          origin
-        );
-      }
-
-
-      if (
-        !brevoResponse.ok
-      ) {
-
-        let detail =
-          "Brevo request failed";
-
-        try {
-          const errorData =
-            await brevoResponse.json();
-
-          detail =
-            errorData?.message ||
-            errorData?.code ||
-            detail;
-
-        } catch (_) {}
-
-
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              detail
-          },
-          brevoResponse.status,
-          origin
-        );
-      }
-
-
-      /* =========================
-         SAVE OTP
-      ========================= */
-
-      try {
-        await saveOtp(
-          env,
-          to,
-          otp,
-          type
-        );
-      } catch (_) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "OTP email was sent, but the OTP could not be stored."
-          },
-          500,
-          origin
-        );
-      }
-
-
-      return jsonResponse(
-        {
-          success:
-            true,
-
-          message:
-            "OTP sent successfully",
-
-          type:
-            type
-        },
-        200,
-        origin
-      );
-    }
-
-
-    /* =========================
-       VERIFY OTP
-       RESET PASSWORD FLOW
-    ========================= */
-
-    if (
-      request.method === "POST" &&
-      (url.pathname === "/verify-otp" ||
-       url.pathname === "/verify-login-otp")
-    ) {
-
-      const email =
-        String(
-          body?.email || ""
-        )
-        .trim()
-        .toLowerCase();
-
-      const otp =
-        String(
-          body?.otp || ""
-        )
-        .trim();
-
-      const type =
-        url.pathname === "/verify-login-otp"
-          ? "login"
-          : String(
-              body?.type ||
-              "reset"
-            )
-              .trim()
-              .toLowerCase();
-
-
-      if (
-        !["reset", "login", "change", "delete"].includes(type)
-      ) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "OTP verification is not available for this OTP type."
-          },
-          400,
-          origin
-        );
-      }
-
-
-      if (
-        !isValidEmail(email)
-      ) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "Invalid email address"
-          },
-          400,
-          origin
-        );
-      }
-
-
-      if (
-        !isValidOtp(otp)
-      ) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "Enter the 6-digit OTP."
-          },
-          400,
-          origin
-        );
-      }
-
-
-      const otpOk =
-        await verifyOtp(
-          env,
-          email,
-          otp,
-          type
-        );
-
-
-      if (!otpOk) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "Incorrect or expired OTP."
-          },
-          400,
-          origin
-        );
-      }
-
-      if (type === "login") {
-        return jsonResponse(
-          {
-            success: true,
-            message: "Login OTP verified successfully"
-          },
-          200,
-          origin
-        );
-      }
-
-      if (type === "change") {
-        return jsonResponse(
-          {
-            success: true,
-            message: "Password change OTP verified successfully"
-          },
-          200,
-          origin
-        );
-      }
-
-
-      if (type === "delete") {
-        return jsonResponse(
-          { success: true, message: "Account deletion OTP verified successfully" },
-          200,
-          origin
-        );
-      }
-
-
-      let user;
-
-      try {
-        user =
-          await findFirebaseUserByEmail(
-            env,
-            email
-          );
-      } catch (error) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              error.message ||
-              "Could not verify the TradeBook account."
-          },
-          500,
-          origin
-        );
-      }
-
-
-      if (
-        !user?.localId
-      ) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "No TradeBook account was found for this email address."
-          },
-          404,
-          origin
-        );
-      }
-
-
-      const resetToken =
-        randomToken();
-
-
-      await saveResetToken(
-        env,
-        resetToken,
-        email,
-        user.localId
-      );
-
-
-      return jsonResponse(
-        {
-          success:
-            true,
-
-          message:
-            "OTP verified successfully",
-
-          resetToken
-        },
-        200,
-        origin
-      );
-    }
-
-
-    /* =========================
-       RESET PASSWORD
-    ========================= */
-
-    if (
-      request.method === "POST" &&
-      url.pathname === "/reset-password"
-    ) {
-
-      const resetToken =
-        String(
-          body?.resetToken ||
-          ""
-        ).trim();
-
-      const email =
-        String(
-          body?.email ||
-          ""
-        )
-        .trim()
-        .toLowerCase();
-
-      const newPassword =
-        String(
-          body?.newPassword ||
-          ""
-        );
-
-
-      if (
-        !resetToken ||
-        !isValidEmail(email) ||
-        !newPassword
-      ) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "Invalid password reset request."
-          },
-          400,
-          origin
-        );
-      }
-
-
       if (
         newPassword.length < 8 ||
         !/[A-Z]/.test(newPassword) ||
@@ -1275,118 +1098,40 @@ ignore this email.`,
         !/\d/.test(newPassword) ||
         !/[^A-Za-z0-9]/.test(newPassword)
       ) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "Password does not meet the required conditions."
-          },
-          400,
-          origin
-        );
+        return errorResponse("Password does not meet all the required conditions.", 400);
       }
 
-
-      const resetData =
-        await getResetToken(
-          env,
-          resetToken
-        );
-
-
-      if (
-        !resetData
-      ) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "Reset session expired. Please start Forgot Password again."
-          },
-          400,
-          origin
-        );
+      const resetData = await getResetToken(env, resetToken);
+      if (!resetData || resetData.email !== email) {
+        return errorResponse("Reset session expired or does not match this email.", 400);
       }
 
-
-      if (
-        resetData.email !==
-        email
-      ) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              "Reset session does not match the email address."
-          },
-          400,
-          origin
-        );
+      // A claim marker makes accidental duplicate submissions less likely.
+      // KV is eventually consistent; strict atomic single-use guarantees need a Durable Object.
+      const claimKey = `reset-claim:${resetToken}`;
+      if (await env.OTP_STORE.get(claimKey)) {
+        return errorResponse("This reset request is already being processed. Please try signing in.", 409);
       }
-
+      await env.OTP_STORE.put(claimKey, "claimed", { expirationTtl: RESET_TTL });
 
       try {
-        await updateFirebasePassword(
-          env,
-          resetData.localId,
-          newPassword
-        );
+        await updateFirebasePassword(env, resetData.localId, newPassword);
       } catch (error) {
-        return jsonResponse(
-          {
-            success:
-              false,
-
-            message:
-              error.message ||
-              "Could not update the Firebase password."
-          },
-          500,
-          origin
-        );
+        await env.OTP_STORE.delete(claimKey);
+        throw error;
       }
 
-
-      await consumeResetToken(
-        env,
-        resetToken
-      );
-
-
-      return jsonResponse(
-        {
-          success:
-            true,
-
-          message:
-            "Password reset successfully"
-        },
-        200,
-        origin
+      await consumeResetToken(env, resetToken);
+      // Keep the claim marker until RESET_TTL expires. This helps reject a
+      // retry even if an eventually-consistent KV read briefly sees the old
+      // reset-token record after the delete has been issued.
+      return jsonResponse({ success: true, message: "Password reset successfully." });
+    } catch (error) {
+      const status = Number(error?.status || 500);
+      return errorResponse(
+        status >= 500 ? (error?.message || "The request could not be completed.") : error.message,
+        status
       );
     }
-
-
-    /* =========================
-       UNKNOWN ENDPOINT
-    ========================= */
-
-    return jsonResponse(
-      {
-        success:
-          false,
-
-        message:
-          "Endpoint not found"
-      },
-      404,
-      origin
-    );
   }
 };

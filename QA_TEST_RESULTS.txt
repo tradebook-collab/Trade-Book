@@ -1,0 +1,41 @@
+TRADEBOOK V17 - PACKAGE QA RESULTS
+Build: 20261129-tradebook-security-isolation-v17
+Date: 2026-11-29
+
+PASSED CHECKS
+- JavaScript syntax: app.js
+- Cloudflare Worker syntax: worker.js (checked as an ES module)
+- Service Worker syntax: service-worker.js
+- Inline JavaScript syntax in index.html and verify.html
+- HTML duplicate-ID check: no duplicate IDs found
+- Local asset check: all referenced relative assets exist
+- PWA manifest JSON parses; declared 192x192 and 512x512 PNG dimensions match
+- CSS parser check: no parse errors found
+- Build/cache version references agree across app, HTML and Service Worker
+- Targeted secret scan: no Brevo API token or actual private-key PEM block found
+- App logic tests: manual Win/Loss independent of P&L; per-Firebase-UID storage namespaces
+- Reports tests: merged ranges remap for row/column insert/delete; save does not accumulate selection listeners
+- Broker sheet tests: default formatting persists; merge/row-height mapping and mobile range selection hooks checked
+- Worker mocked tests: origin guard, Firebase ID-token checks, Worker-generated OTP, hashed OTP storage,
+  OTP attempt/expiry/replay handling, signed login session, reset OTP and one-time reset-token flow
+
+NOT VERIFIED IN A LIVE ENVIRONMENT
+- No production Brevo email was sent during QA.
+- No live Cloudflare Worker, KV binding, Firebase service-account key or IAM role was available for end-to-end testing.
+- No new GitHub Actions/GitHub Pages deployment was triggered by this package build.
+- Real user-owned IndexedDB data was not available for migration testing.
+- Full interactive Chrome/browser E2E and Chrome PWA install prompts could not be run in this environment.
+- Mocked KV tests cannot prove atomic one-time OTP or rate-limit behaviour. Cloudflare KV is eventually consistent;
+  strict atomic anti-replay/rate limiting requires moving those records to a Cloudflare Durable Object.
+
+IMPORTANT DATA MIGRATION NOTE
+The legacy app used one shared TradeLedgerDB without a Firebase UID on every old record. The first Firebase
+account that signs in after this update is assigned that existing database. Back up first and sign in with the
+account that owns the existing data before any other account uses this browser. If records from multiple users
+were already mixed in that old database, software cannot reliably infer their historical owners.
+
+DEPLOYMENT REQUIRED
+1. Deploy worker.js to the existing Cloudflare Worker; retain the OTP_STORE KV binding and configure all secrets
+   and Firebase service-account IAM permissions described in BREVO_OTP_SETUP.txt.
+2. Upload the app files to the GitHub Pages repository root.
+3. Test with a disposable account before relying on password reset or account deletion.

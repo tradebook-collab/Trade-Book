@@ -1,37 +1,97 @@
-TRADEBOOK UPDATE NOTES — NOVEMBER 28, 2026
+TRADEBOOK UPDATE NOTES - NOVEMBER 29, 2026
+SECURITY / ACCOUNT ISOLATION BUILD V17
 
-Files updated:
-- index.html
+FILES CHANGED
 - app.js
-- style.css
+- worker.js
 - service-worker.js
+- index.html
+- manifest.json
+- brevo-config.js (disabled client-side Brevo config)
+- BREVO_OTP_SETUP.txt
+- LOGIN_OTP_SETUP.txt
+- UPDATE_NOTES.txt
 
-Account creation:
-- Added a Full Name field and saves it to the Firebase Auth profile displayName.
-- Kept email + password + confirm password fields.
-- Kept live password requirements (8+ characters, uppercase, lowercase, number, special character).
-- Added live password-match feedback.
-- Kept only “Already have an account? Login”; no Google, Instagram, or Facebook sign-up options.
-- After account creation, sends Firebase email-verification link.
-- Shows a Verify Your Email screen with Open Verification Email, Resend Verification Email, and I Verified My Email actions.
-- TradeBook access is now blocked until Firebase reports emailVerified=true. Existing unverified accounts will also need to verify their email once.
+1. OTP SECURITY
+- Removed browser-generated OTP code from login and reset-related send flows.
+- Worker generates the OTP with Web Crypto and stores only a salted/peppered
+  digest in Cloudflare KV.
+- Worker checks Firebase ID tokens for login, password-change and deletion
+  requests, matching both UID and verified email.
+- Added OTP expiry, wrong-attempt tracking and email/IP send-rate checks.
+- Added Worker-signed login session token and server verification before the
+  app opens a user's local trading data.
+- Brevo API key is no longer loaded or used in the browser.
 
-Delete Account:
-- Replaced the password visibility placeholder glyph in the Current Password field with the same SVG eye icon used elsewhere.
-- Preserved the existing Warning -> Current Password -> 6-digit email OTP -> Confirm Delete Account flow.
+2. ACCOUNT DATA ISOLATION
+- Each Firebase UID now receives its own IndexedDB database and namespaced
+  localStorage preferences.
+- The existing TradeLedgerDB is retained for the first account that signs in
+  after this update, so legacy local trades are not intentionally discarded.
+- When switching accounts, the app closes the previous DB and clears loaded
+  in-memory trade/report data before opening the next account's database.
+- Account profile photo and Drive connection settings are account-scoped.
+- Google Drive OAuth tokens and pending callbacks are also tied to the active
+  Firebase UID and cleared when the account context is locked/switched.
+- Auth callback guards prevent a delayed database-open callback from applying
+  old-account UI state after a user switch/logout.
 
-PWA:
-- Bumped the service-worker cache version to avoid serving the prior cached files.
+IMPORTANT LEGACY DATA NOTE
+The old app stored trades in one browser-local database without a UID on every
+record. The update cannot reliably identify which historical records belonged
+to which account if multiple people already used the same browser/database.
+The first account to sign in after updating becomes the legacy database owner.
+Back up the current TradeBook data before updating. If old data was already
+mixed across users, manually export/split it before assigning other accounts.
+This is local data separation, not cloud database encryption or cross-device
+synchronization.
 
-Data preservation:
-- No IndexedDB store/schema/data logic was changed.
-- No trading journal, report, backup, worker.js, Firebase config, or Brevo config logic was rewritten.
+3. DASHBOARD WIN / LOSS
+- Dashboard Win and Loss totals now use the manually selected Trade Result
+  field (Win/Loss), not P&L sign.
+- A manually selected Win remains a Win even when net P&L is negative, and a
+  manually selected Loss remains a Loss even when net P&L is positive.
+- Breakeven/unmarked trades are not counted as Win or Loss; Win/Loss rates
+  continue to use total trades as the denominator, preserving the dashboard's
+  existing display convention.
 
-Deployment:
-- Replace the matching files in the GitHub repository root: index.html, app.js, style.css, service-worker.js.
-- Keep the other existing repository files unchanged.
-- After GitHub Pages deploys, close old TradeBook tabs and reopen the site once to receive the new service worker/assets.
+4. PWA / DEPLOYMENT
+- Cache build advanced to v17; cache cleanup deletes only old TradeBook cache
+  names, not cache entries belonging to other GitHub Pages projects.
+- Service Worker offline fallback reads only this app's own cache.
+- Removed the portrait-only manifest restriction so landscape layouts are
+  not forced into portrait orientation.
+- Removed loading of the unused client-side Brevo config.
 
-Important:
-- Email verification uses Firebase Authentication's existing sendEmailVerification flow. Verify that Email/Password provider is enabled and the GitHub Pages domain is authorized in Firebase Authentication.
-- Live Firebase email delivery and the complete account lifecycle were not executed from this local package build; test with a disposable test account before using the Delete Account action on a real account.
+5. REPORTS, JOURNAL AND INSTALLATION
+- Reports & Analytics selection handlers no longer accumulate when saving.
+- Report and Broker sheet merged ranges now shift/resize correctly when rows or
+  columns are inserted or deleted; Broker row heights also follow row changes.
+- Broker default formatting is preserved after reload instead of resetting.
+- Mobile cell-range drag selection is attached to both Reports and Broker sheets.
+- Trade Journal create/edit/delete continues to use the existing IndexedDB
+  stores and record schema; no user-owned production trade data was supplied
+  for a live migration or real-browser end-to-end test.
+- New-trade date defaults use the device local calendar date instead of UTC.
+- Manifest, icon dimensions, local HTML asset references, unique DOM IDs,
+  JavaScript syntax, Worker syntax and Service Worker syntax are checked in
+  this package build. Not all Chrome/PWA install prompts can be forced in
+  automated tests; browser/device install availability varies.
+
+DEPLOYMENT REQUIRED
+A. Cloudflare: deploy the included worker.js to the existing TradeBook OTP
+   Worker. Keep OTP_STORE KV binding and set BREVO_API_KEY, FIREBASE_PROJECT_ID,
+   FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY. Set a unique OTP_PEPPER secret
+   where possible. Follow BREVO_OTP_SETUP.txt.
+B. GitHub Pages: upload the app files in this ZIP to the repository root.
+C. Close old TradeBook tabs, reopen the site, and test with a disposable test
+   account before using the live account-delete option.
+
+VERIFICATION LIMITS
+Static code and mocked Worker checks can verify application logic but cannot
+prove live Firebase credentials, Brevo delivery, Cloudflare production KV
+behaviour, GitHub Actions deployment, real IndexedDB migration, or Chrome
+install prompts. The Workers KV store is eventually consistent; it does not
+provide atomic single-use/rate-limit guarantees. For strict production-grade
+one-time OTP and rate limiting, migrate OTP/reset state to a Cloudflare Durable
+Object. No claim is made that every live integration was tested here.

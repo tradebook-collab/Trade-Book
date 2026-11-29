@@ -1,11 +1,53 @@
-TRADEBOOK - BREVO OTP SETUP
+TRADEBOOK - BREVO OTP SETUP (SERVER-SIDE)
 
-1. Open brevo-config.js.
-2. Set apiKey to your Brevo API key.
-3. Set senderEmail to the VERIFIED sender email in Brevo.
-4. Deploy the files.
+IMPORTANT
+The Brevo API key must never be placed in app.js, index.html, brevo-config.js,
+or any public GitHub repository file. The browser now calls the Cloudflare
+Worker; only the Worker sends email through Brevo.
 
-IMPORTANT SECURITY NOTE
-The Brevo API documentation says API keys are secrets and should not be exposed in client-side code or committed to public repositories. This GitHub Pages version therefore ships with placeholders only. A production-safe setup needs a server-side endpoint (for example a Cloud Function/server) that stores BREVO_API_KEY privately and sends the OTP.
+CLOUDFLARE WORKER SETUP
+1. Open your existing TradeBook OTP Worker in Cloudflare.
+2. Replace its code with the worker.js file included in this ZIP.
+3. Keep the KV namespace binding named exactly: OTP_STORE.
+4. Confirm these Worker secrets/variables exist:
+   - BREVO_API_KEY       Secret: your active Brevo API key
+   - FIREBASE_PROJECT_ID  Variable: trade-book-aee0a
+   - FIREBASE_CLIENT_EMAIL Secret/variable: the Firebase service-account email
+   - FIREBASE_PRIVATE_KEY Secret: the complete PKCS#8 private key
+   - OTP_PEPPER           Secret (recommended): a separate long random secret
+5. In Google Cloud IAM, grant the service account the Firebase Authentication
+   permissions `firebaseauth.users.get` and `firebaseauth.users.update`.
+   The predefined `Firebase Authentication Admin` role (`roles/firebaseauth.admin`)
+   contains these permissions but is broader than necessary; a custom role with
+   only those permissions is the narrower option.
+6. Keep the verified sender configured in Brevo as:
+   tradebook2009@gmail.com
+   If this sender has changed in your Brevo account, change SENDER_EMAIL in
+   worker.js to the exact verified sender before deploying.
+7. Save/deploy the Worker, then open its /health URL. It should report that
+   the TradeBook OTP Worker is online.
 
-OTP behavior remains: 6 digits, 2-minute expiry, Resend Code invalidates the previous code, then correct OTP opens New Password. IndexedDB/trading data logic is unchanged.
+OTP SECURITY IN THIS BUILD
+- The Worker creates the 6-digit OTP using Web Crypto; the browser never
+  chooses the code or receives it in the send response.
+- OTP values are stored as salted, peppered hashes in OTP_STORE.
+- OTP lifetime is 2 minutes; up to 5 incorrect attempts are allowed by the
+  Worker record; resend sends a newly generated code.
+- Login, password change and account deletion require a Firebase ID token
+  matching the email and UID. The token is checked against Firebase Auth.
+- Password reset uses an opaque, short-lived reset token after OTP success.
+- Login also requires a Worker-signed session token before the app opens.
+- KV-backed rate limits and one-time-use markers are best-effort, not atomic.
+  The reset-token claim marker remains until its TTL expires after success.
+  Cloudflare KV is eventually consistent; use a Durable Object for strict
+  atomic rate limiting and one-time OTP/reset-token guarantees.
+
+DEPLOYMENT ORDER
+1. Deploy the Worker code first.
+2. Then upload the app files from this ZIP to the GitHub Pages repository root.
+3. Check login, forgot password, password change and delete-account using a
+   disposable test account before relying on the update.
+
+Do not share or paste your Brevo or Firebase private keys into ChatGPT or
+public code. The API key in firebase-config.js is a public Firebase web key;
+it is not a substitute for the private Worker secrets listed above.
