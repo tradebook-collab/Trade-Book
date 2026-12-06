@@ -1,6 +1,6 @@
-/* TradeBook PWA Service Worker - security and account isolation release v17 */
-const CACHE_NAME = "tradebook-pwa-v17";
-const BUILD = "20261129-tradebook-security-isolation-v17";
+/* TradeBook PWA Service Worker - Trading Calendar release v18 */
+const CACHE_NAME = "tradebook-pwa-v18";
+const BUILD = "20261206-trading-calendar-v18";
 const APP_SHELL = [
   "./",
   "./index.html",

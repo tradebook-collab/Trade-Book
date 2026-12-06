@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261129-tradebook-security-isolation-v17";
+const TRADELEDGER_BUILD = "20261206-trading-calendar-v18";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -229,6 +229,14 @@ let graphMode = "intraday";
 let graphType = "bar";
 let graphPeriod = "month";
 let graphRange = "";
+
+const CALENDAR_MONTH_NAMES = ["January","February","March","April","May","June","July","August","September","October","November","December"];
+let calendarViewMode = "month";
+let calendarSelectedMonth = new Date().getMonth() + 1;
+let calendarSelectedYear = new Date().getFullYear();
+let calendarSelectedDay = "";
+let calendarSelectedYearMonth = new Date().getMonth() + 1;
+let calendarInitialized = false;
 
 let driveAccessToken = null;
 let driveAccessTokenUid = null;
@@ -656,11 +664,12 @@ function showTradeBookHome(){
   document.querySelectorAll(".workspace").forEach(w => w.classList.add("hidden"));
   $("graphChartSection")?.classList.add("hidden");
   $("graphChartSection")?.classList.remove("active");
+  $("tradingCalendarSection")?.classList.add("hidden");
   $("notificationsPage")?.classList.add("hidden");
   home.classList.remove("hidden");
   document.body.classList.add("tradebook-home-active");
   syncTopbarNavigation(true);
-  document.body.classList.remove("graph-top-level-active");
+  document.body.classList.remove("graph-top-level-active", "calendar-top-level-active");
   document.querySelectorAll(".mode-btn").forEach(b => b.classList.remove("active"));
   currentSection = "tradeBookHome";
   syncAccountUI(tradeBookAuthUser);
@@ -682,14 +691,38 @@ function syncTopbarNavigation(isHome){
 }
 function setTradingMode(mode) {
   hideTradeBookHome();
-  if (!["intraday","swing","longterm","graph","broker","backup","install","notifications"].includes(mode)) return;
+  if (!["intraday","swing","longterm","graph","calendar","broker","backup","install","notifications"].includes(mode)) return;
 
   if (mode === "notifications") {
     document.querySelectorAll(".workspace").forEach(w => w.classList.add("hidden"));
     $("graphChartSection")?.classList.add("hidden");
+    $("tradingCalendarSection")?.classList.add("hidden");
     $("notificationsPage")?.classList.remove("hidden");
-    document.body.classList.remove("tradebook-home-active", "graph-top-level-active");
+    document.body.classList.remove("tradebook-home-active", "graph-top-level-active", "calendar-top-level-active");
     currentSection = "notificationsPage";
+    return;
+  }
+
+  // Trading Calendar is an independent top-level page using the existing trade records.
+  if (mode === "calendar") {
+    calendarViewMode = "month";
+    document.querySelectorAll(".workspace").forEach(workspace => {
+      workspace.classList.add("hidden");
+      workspace.querySelectorAll(".page-section").forEach(section => {
+        section.classList.remove("active");
+        section.classList.add("hidden");
+      });
+    });
+    $("graphChartSection")?.classList.add("hidden");
+    $("graphChartSection")?.classList.remove("active");
+    $("notificationsPage")?.classList.add("hidden");
+    const calendarSection = $("tradingCalendarSection");
+    calendarSection?.classList.remove("hidden");
+    document.body.classList.remove("tradebook-home-active", "graph-top-level-active");
+    document.body.classList.add("calendar-top-level-active");
+    currentSection = "tradingCalendarSection";
+    syncTopbarNavigation(false);
+    renderTradingCalendar();
     return;
   }
 
@@ -738,6 +771,8 @@ function setTradingMode(mode) {
       graphSection.classList.add("active");
     }
 
+    $("tradingCalendarSection")?.classList.add("hidden");
+    document.body.classList.remove("calendar-top-level-active");
     document.body.classList.add("graph-top-level-active");
     currentSection = "graphChartSection";
     graphMode = ["intraday","swing","longterm"].includes(graphMode) ? graphMode : "intraday";
@@ -758,7 +793,8 @@ function setTradingMode(mode) {
   // trading workspace is shown again.
   $("graphChartSection")?.classList.add("hidden");
   $("graphChartSection")?.classList.remove("active");
-  document.body.classList.remove("graph-top-level-active");
+  $("tradingCalendarSection")?.classList.add("hidden");
+  document.body.classList.remove("graph-top-level-active", "calendar-top-level-active");
   ensureModeFieldSettings();
   document.querySelectorAll(".mode-btn").forEach(button => {
     const active = button.dataset.mode === mode;
@@ -822,6 +858,287 @@ function setTradingMode(mode) {
     renderJournal();
     renderFieldList();
   }
+}
+
+/* ==========================================
+   TRADING CALENDAR
+   Reads existing trade records only. It does not
+   change the manual tradeResult or stored P&L.
+========================================== */
+
+function calendarTradeDate(trade) {
+  const mode = trade?.mode || "intraday";
+  const raw = (mode === "swing" || mode === "longterm")
+    ? (trade.exitDate || trade.customValues?.exitDate || trade.customValues?.exit_date || trade.date || "")
+    : (trade.date || "");
+  const value = String(raw || "").trim();
+  const match = value.match(/^(\d{4}-\d{2}-\d{2})/);
+  if (!match) return "";
+  const [year, month, day] = match[1].split("-").map(Number);
+  const valid = new Date(year, month - 1, day);
+  if (valid.getFullYear() !== year || valid.getMonth() + 1 !== month || valid.getDate() !== day) return "";
+  return match[1];
+}
+
+function calendarAggregate(list) {
+  return list.reduce((result, trade) => {
+    result.net += numberValue(trade.netPL);
+    result.gross += numberValue(trade.grossPL);
+    result.charges += numberValue(trade.totalCharges);
+    result.count += 1;
+    return result;
+  }, {net:0, gross:0, charges:0, count:0});
+}
+
+function calendarTradesForPeriod(year, month = null) {
+  const yearText = String(year);
+  return trades.filter(trade => {
+    const date = calendarTradeDate(trade);
+    if (!date || date.slice(0, 4) !== yearText) return false;
+    return month === null || Number(date.slice(5, 7)) === Number(month);
+  });
+}
+
+function calendarTradesByDay(year, month) {
+  const map = new Map();
+  calendarTradesForPeriod(year, month).forEach(trade => {
+    const date = calendarTradeDate(trade);
+    if (!date) return;
+    if (!map.has(date)) map.set(date, []);
+    map.get(date).push(trade);
+  });
+  return map;
+}
+
+function calendarMonthLabel(month) {
+  return CALENDAR_MONTH_NAMES[Number(month) - 1] || "January";
+}
+
+function calendarYearOptions() {
+  const years = new Set();
+  for (let year = 2000; year <= 2100; year += 1) years.add(year);
+  years.add(calendarSelectedYear);
+  trades.forEach(trade => {
+    const date = calendarTradeDate(trade);
+    const year = Number(date.slice(0, 4));
+    if (date && Number.isFinite(year)) years.add(year);
+  });
+  return Array.from(years).sort((a, b) => a - b);
+}
+
+function calendarFormatSigned(value, compact = false) {
+  const amount = numberValue(value);
+  const fractionDigits = compact && Number.isInteger(amount) ? 0 : 2;
+  const formatted = Math.abs(amount).toLocaleString("en-IN", {
+    minimumFractionDigits: fractionDigits,
+    maximumFractionDigits: 2
+  });
+  if (amount > 0) return `+₹${formatted}`;
+  if (amount < 0) return `-₹${formatted}`;
+  return `₹${formatted}`;
+}
+
+function calendarFormatCharges(value) {
+  return `₹${Math.abs(numberValue(value)).toLocaleString("en-IN", {minimumFractionDigits:2, maximumFractionDigits:2})}`;
+}
+
+function calendarValueClass(value) {
+  const amount = numberValue(value);
+  return amount > 0 ? "calendar-profit" : amount < 0 ? "calendar-loss" : "calendar-neutral";
+}
+
+function calendarDefaultDayForSelectedMonth() {
+  const now = new Date();
+  if (now.getFullYear() === calendarSelectedYear && now.getMonth() + 1 === calendarSelectedMonth) {
+    return `${calendarSelectedYear}-${String(calendarSelectedMonth).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }
+  const keys = Array.from(calendarTradesByDay(calendarSelectedYear, calendarSelectedMonth).keys()).sort();
+  return keys[0] || `${calendarSelectedYear}-${String(calendarSelectedMonth).padStart(2, "0")}-01`;
+}
+
+function calendarRenderYearSelect(selectId) {
+  const select = $(selectId);
+  if (!select) return;
+  const years = calendarYearOptions();
+  select.innerHTML = years.map(year => `<option value="${year}">${year}</option>`).join("");
+  select.value = String(calendarSelectedYear);
+}
+
+function calendarRenderSummary(summary) {
+  const net = $("calendarSummaryNet");
+  const gross = $("calendarSummaryGross");
+  const charges = $("calendarSummaryCharges");
+  if (net) {
+    net.textContent = calendarFormatSigned(summary.net);
+    net.className = calendarValueClass(summary.net);
+  }
+  if (gross) {
+    gross.textContent = calendarFormatSigned(summary.gross);
+    gross.className = calendarValueClass(summary.gross);
+  }
+  if (charges) charges.textContent = calendarFormatCharges(summary.charges);
+}
+
+function calendarRenderDetails(titleId, rowsId, title, summary) {
+  const titleEl = $(titleId);
+  const rowsEl = $(rowsId);
+  if (titleEl) titleEl.textContent = title;
+  if (!rowsEl) return;
+  rowsEl.innerHTML = `
+    <div class="calendar-detail-row"><span>Net Profit and Loss</span><strong class="${calendarValueClass(summary.net)}">${calendarFormatSigned(summary.net)}</strong></div>
+    <div class="calendar-detail-row"><span>Gross Profit or Loss</span><strong class="${calendarValueClass(summary.gross)}">${calendarFormatSigned(summary.gross)}</strong></div>
+    <div class="calendar-detail-row"><span>Total Charges</span><strong>${calendarFormatCharges(summary.charges)}</strong></div>`;
+}
+
+function calendarRenderMonthView() {
+  const year = calendarSelectedYear;
+  const month = calendarSelectedMonth;
+  const monthName = calendarMonthLabel(month);
+  const monthTrades = calendarTradesForPeriod(year, month);
+  calendarRenderSummary(calendarAggregate(monthTrades));
+
+  const heading = $("calendarMonthHeading");
+  if (heading) heading.textContent = `${monthName} ${year}`;
+
+  const grid = $("calendarDaysGrid");
+  if (grid) {
+    const firstWeekday = new Date(year, month - 1, 1).getDay();
+    const daysInMonth = new Date(year, month, 0).getDate();
+    const byDay = calendarTradesByDay(year, month);
+    const html = [];
+    for (let i = 0; i < firstWeekday; i += 1) html.push('<span class="calendar-day-spacer" aria-hidden="true"></span>');
+    for (let day = 1; day <= daysInMonth; day += 1) {
+      const dateKey = `${year}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+      const dayTrades = byDay.get(dateKey) || [];
+      const totals = calendarAggregate(dayTrades);
+      const selected = dateKey === calendarSelectedDay;
+      const tone = dayTrades.length ? (totals.net > 0 ? "calendar-day-profit" : totals.net < 0 ? "calendar-day-loss" : "calendar-day-flat") : "calendar-day-empty";
+      const amount = dayTrades.length ? `<small>${calendarFormatSigned(totals.net, true)}</small>` : "";
+      html.push(`<button type="button" class="calendar-day-cell ${tone}${selected ? " selected" : ""}" data-calendar-date="${dateKey}" aria-pressed="${selected ? "true" : "false"}" aria-label="${day} ${monthName} ${year}${dayTrades.length ? `, ${calendarFormatSigned(totals.net)}` : ", no trades"}"><span>${day}</span>${amount}</button>`);
+    }
+    grid.innerHTML = html.join("");
+  }
+
+  const selected = calendarSelectedDay && calendarSelectedDay.slice(0, 7) === `${year}-${String(month).padStart(2, "0")}`;
+  if (selected) {
+    const dayTrades = calendarTradesByDay(year, month).get(calendarSelectedDay) || [];
+    const summary = calendarAggregate(dayTrades);
+    const parts = calendarSelectedDay.split("-").map(Number);
+    const title = `${parts[2]} ${monthName} ${year} – Day Details`;
+    calendarRenderDetails("calendarDayDetailsTitle", "calendarDayDetailsRows", title, summary);
+  } else {
+    calendarRenderDetails("calendarDayDetailsTitle", "calendarDayDetailsRows", "Select a date – Day Details", {net:0,gross:0,charges:0,count:0});
+  }
+}
+
+function calendarRenderYearView() {
+  const year = calendarSelectedYear;
+  const yearTrades = calendarTradesForPeriod(year);
+  calendarRenderSummary(calendarAggregate(yearTrades));
+  const heading = $("calendarYearHeading");
+  if (heading) heading.textContent = `Yearly Performance – ${year}`;
+
+  const grid = $("calendarYearMonths");
+  if (grid) {
+    grid.innerHTML = CALENDAR_MONTH_NAMES.map((monthName, index) => {
+      const month = index + 1;
+      const monthTrades = calendarTradesForPeriod(year, month);
+      const summary = calendarAggregate(monthTrades);
+      const active = month === calendarSelectedYearMonth;
+      const tone = !monthTrades.length ? "calendar-month-no-trades" : summary.net > 0 ? "calendar-month-profit" : summary.net < 0 ? "calendar-month-loss" : "calendar-month-flat";
+      return `<button type="button" class="calendar-year-month-card ${tone}${active ? " selected" : ""}" data-calendar-year-month="${month}" aria-pressed="${active ? "true" : "false"}"><span class="calendar-year-month-name">${monthName} ${year}</span><strong class="${calendarValueClass(summary.net)}">${calendarFormatSigned(summary.net, true)}</strong><small>Trades: ${summary.count}</small></button>`;
+    }).join("");
+  }
+
+  const monthTrades = calendarTradesForPeriod(year, calendarSelectedYearMonth);
+  const summary = calendarAggregate(monthTrades);
+  const title = `${calendarMonthLabel(calendarSelectedYearMonth)} ${year} – Month Details`;
+  calendarRenderDetails("calendarYearMonthDetailsTitle", "calendarYearMonthDetailsRows", title, summary);
+}
+
+function renderTradingCalendar() {
+  const section = $("tradingCalendarSection");
+  if (!section) return;
+  if (!calendarInitialized) {
+    calendarSelectedDay = calendarDefaultDayForSelectedMonth();
+    calendarInitialized = true;
+  }
+
+  const monthButton = document.querySelector('[data-calendar-view="month"]');
+  const yearButton = document.querySelector('[data-calendar-view="year"]');
+  monthButton?.classList.toggle("active", calendarViewMode === "month");
+  yearButton?.classList.toggle("active", calendarViewMode === "year");
+  monthButton?.setAttribute("aria-pressed", calendarViewMode === "month" ? "true" : "false");
+  yearButton?.setAttribute("aria-pressed", calendarViewMode === "year" ? "true" : "false");
+
+  const monthControls = $("calendarMonthControls");
+  const yearControls = $("calendarYearControls");
+  const monthView = $("calendarMonthView");
+  const yearView = $("calendarYearView");
+  monthControls?.classList.toggle("hidden", calendarViewMode !== "month");
+  yearControls?.classList.toggle("hidden", calendarViewMode !== "year");
+  monthView?.classList.toggle("hidden", calendarViewMode !== "month");
+  yearView?.classList.toggle("hidden", calendarViewMode !== "year");
+
+  const monthSelect = $("calendarMonthSelect");
+  if (monthSelect) {
+    monthSelect.innerHTML = CALENDAR_MONTH_NAMES.map((name, index) => `<option value="${index + 1}">${name}</option>`).join("");
+    monthSelect.value = String(calendarSelectedMonth);
+  }
+  calendarRenderYearSelect("calendarMonthYearSelect");
+  calendarRenderYearSelect("calendarYearOnlySelect");
+
+  if (calendarViewMode === "month") calendarRenderMonthView();
+  else calendarRenderYearView();
+}
+
+function setupTradingCalendarInteractions() {
+  if (window.__tradeBookCalendarInteractionsBound) return;
+  window.__tradeBookCalendarInteractionsBound = true;
+
+  document.addEventListener("click", event => {
+    const viewButton = event.target.closest("[data-calendar-view]");
+    if (viewButton) {
+      const nextView = viewButton.dataset.calendarView === "year" ? "year" : "month";
+      if (nextView === "year") {
+        calendarSelectedYearMonth = calendarSelectedMonth;
+      } else {
+        calendarSelectedMonth = calendarSelectedYearMonth;
+      }
+      calendarViewMode = nextView;
+      if (calendarViewMode === "month" && (!calendarSelectedDay || calendarSelectedDay.slice(0, 7) !== `${calendarSelectedYear}-${String(calendarSelectedMonth).padStart(2, "0")}`)) {
+        calendarSelectedDay = calendarDefaultDayForSelectedMonth();
+      }
+      renderTradingCalendar();
+      return;
+    }
+
+    const dayButton = event.target.closest("[data-calendar-date]");
+    if (dayButton) {
+      calendarSelectedDay = dayButton.dataset.calendarDate;
+      renderTradingCalendar();
+      return;
+    }
+
+    const monthCard = event.target.closest("[data-calendar-year-month]");
+    if (monthCard) {
+      calendarSelectedYearMonth = Number(monthCard.dataset.calendarYearMonth);
+      renderTradingCalendar();
+    }
+  });
+
+  document.addEventListener("change", event => {
+    if (event.target.id === "calendarMonthSelect") {
+      calendarSelectedMonth = Number(event.target.value) || 1;
+      calendarSelectedYearMonth = calendarSelectedMonth;
+      calendarSelectedDay = calendarDefaultDayForSelectedMonth();
+      renderTradingCalendar();
+    } else if (event.target.id === "calendarMonthYearSelect" || event.target.id === "calendarYearOnlySelect") {
+      calendarSelectedYear = Number(event.target.value) || new Date().getFullYear();
+      if (event.target.id === "calendarMonthYearSelect") calendarSelectedDay = calendarDefaultDayForSelectedMonth();
+      renderTradingCalendar();
+    }
+  });
 }
 
 function getPerformanceDate(trade) {
@@ -5945,6 +6262,7 @@ async function renderEverything() {
   renderCustomFormFields();
   renderReportTable();
   updateDriveStatus();
+  if (currentSection === "tradingCalendarSection" && !$("tradingCalendarSection")?.classList.contains("hidden")) renderTradingCalendar();
 }
 
 /* ==========================================
@@ -6722,6 +7040,7 @@ function setupTopbarAndAccountNavigation(){
 }
 
 function setupTradeBookNavigation(){
+  setupTradingCalendarInteractions();
   // Bind navigation independently from Firebase/auth initialization. This keeps
   // the app navigable even if an optional startup service fails.
   const bind = (selector, handler) => {
