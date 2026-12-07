@@ -1,0 +1,27 @@
+TradeBook v22 – Corporate Actions refinement
+============================================
+
+Included
+--------
+1. Corporate Actions is available inside Swing Trading and Long Term Trading only. It is placed between Journal and Period Overview. Intraday is unchanged.
+2. The Corporate Actions page contains only Stock Split, Bonus Shares, Dividend, and Symbol Change. No Indian Bank Corporate Actions panel or action has been added.
+3. Each action type opens its own page with an Add Action button and action history.
+4. Add Action starts with Voucher Number selection. The selected trade's currently configured Journal fields, custom fields, and attachment summary are loaded from the existing trade.
+5. Action-specific inputs are shown below the original trade details. Action Date is used (not Ex-Date).
+6. Saving stores a separate Corporate Action record and shows “Action Saved Successfully”. Original trades and manual P/L are not rewritten.
+7. Journal preserves its existing dynamic columns and adds a CA button inside the existing Actions cell for Swing and Long Term only. View, Edit, and Delete remain in place.
+8. CA opens Before / After details when an action exists. A voucher without an action shows “No Corporate Action Recorded”. Both screens retain the existing Home navigation and provide Back navigation.
+9. Corporate Actions are listed in Period Overview for the selected date range.
+10. Corporate Action data is included in Google Drive backup and full restore.
+
+Data safety
+-----------
+- Existing TradeLedgerDB stores and records are preserved. The only schema change is an additive corporateActions object store.
+- Original trades, manual Trade Result, original charges, and historical P/L remain unchanged. Adjustments are stored separately and linked to the trade ID.
+- Existing configured standard fields, custom fields, attachments, Journal columns, and View/Edit/Delete actions are retained.
+- Corporate Actions state is cleared when the signed-in data context is locked/switched and reset after restore to prevent stale records from remaining visible.
+- Older backups without a corporateActions array remain restorable.
+
+Important
+---------
+This is a manual record and review workflow. It does not fetch official exchange action data or automatically modify the original Journal trade/P&L. Verify the issuer's official ratio, date, eligibility, and price treatment before recording an action.

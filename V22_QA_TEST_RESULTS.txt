@@ -1,0 +1,33 @@
+TradeBook v22 – QA checks
+========================
+
+Completed static checks
+-----------------------
+- app.js JavaScript syntax: passed (node --check).
+- service-worker.js JavaScript syntax: passed (node --check).
+- index.html parser check: passed.
+- Duplicate HTML IDs: none found.
+- style.css parser check: passed (0 CSS parse errors).
+- Corporate Actions nav: present in Swing and Long Term only; not added to Intraday.
+- Corporate Actions list: only Stock Split, Bonus Shares, Dividend, and Symbol Change.
+- Indian Bank Corporate Actions panel/action: not present.
+- Journal renderer: retains the existing dynamic configured standard/custom columns and Attachments, with CA appended inside the existing Actions cell for Swing/Long Term only.
+- Existing View, Edit, Delete controls remain in the Actions cell.
+- Before/After and No Corporate Action detail states are implemented.
+- corporateActions IndexedDB store is added additively; existing trades, fields, and reports stores are not deleted or recreated.
+- Google Drive backup payload, backup validation, and full restore include Corporate Action records; old backups without the new array remain supported.
+- Account lock/switch clears in-memory Corporate Action state; restore resets the detail page state.
+
+Not verified in this environment
+--------------------------------
+- Full authenticated browser interaction, live Firebase login, and migration against the user's real IndexedDB database were not run. The available Chromium environment blocked local app navigation.
+- Live exchange data and issuer-specific corporate action rules were not tested; all action inputs remain user-entered.
+
+Before replacing the live app
+-----------------------------
+1. Create a fresh Google Drive or local JSON backup.
+2. Deploy the contents of this ZIP to the same GitHub Pages repository.
+3. Sign in with the same account and verify existing Journal rows and Field Manager settings.
+4. Test with a test Swing/Long Term voucher: save an action, open Journal → Actions → CA → Before/After.
+5. Open a voucher with no action and confirm the No Corporate Action Recorded page.
+6. Verify Google Drive backup and restore after creating test action data.

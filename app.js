@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261207-drive-backup-v20";
+const TRADELEDGER_BUILD = "20261208-corporate-actions-v22";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -193,6 +193,7 @@ const DRIVE_CONNECTION_KEY = "TradeLedgerDriveConnection";
 const REPORTS_KEY = "TradeLedgerReports";
 const REPORT_SETTINGS_KEY = "TradeLedgerReportSettings";
 const BROKER_DATA_KEY = "TradeLedgerBrokerTransactions";
+const CORPORATE_ACTIONS_STORE = "corporateActions";
 
 // Google Drive OAuth is handled by the authenticated Cloudflare Worker.
 // Keep the OAuth client secret and refresh-token encryption key off the client.
@@ -207,6 +208,8 @@ let forgotOtpTimerHandle = null;
 let db = null;
 let trades = [];
 let fields = [];
+let corporateActions = [];
+let corporateActionPageState = {mode:null,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type"};
 let currentMode = "intraday";
 let currentSection = "dashboardSection";
 let editingTradeId = null;
@@ -412,12 +415,15 @@ function createMissingStores(database) {
   if (!database.objectStoreNames.contains("reports")) {
     database.createObjectStore("reports",{keyPath:"id"});
   }
+  if (!database.objectStoreNames.contains(CORPORATE_ACTIONS_STORE)) {
+    database.createObjectStore(CORPORATE_ACTIONS_STORE,{keyPath:"id"});
+  }
 }
 
 async function openDatabase() {
   databaseReady = false;
   const first = await requestResult(indexedDB.open(activeDatabaseName));
-  const required = ["trades","fields","reports"];
+  const required = ["trades","fields","reports",CORPORATE_ACTIONS_STORE];
   const missing = required.some(name => !first.objectStoreNames.contains(name));
 
   if (!missing) {
@@ -489,6 +495,7 @@ async function deleteFromStore(storeName,id) {
 async function loadDatabaseData() {
   trades = await getAllFromStore("trades");
   fields = await getAllFromStore("fields");
+  corporateActions = await getAllFromStore(CORPORATE_ACTIONS_STORE);
   ensureModeFieldSettings();
   reportData = readJSON(REPORTS_KEY,{});
   reportSettings = readJSON(REPORT_SETTINGS_KEY,{});
@@ -1259,6 +1266,7 @@ function showSection(sectionId) {
     calculateTrade();
   }
   if (sectionId === "tradeJournalSection") renderJournal();
+  if (sectionId === "swingCorporateActionsSection" || sectionId === "longtermCorporateActionsSection") renderCorporateActionPage();
   if (sectionId === "periodOverviewSection") renderPeriodOverview();
   if (sectionId === "graphChartSection") {
     graphMode = ["intraday","swing","longterm"].includes(currentMode) ? currentMode : "intraday";
@@ -1708,14 +1716,23 @@ function editTrade(id) {
 }
 
 async function removeTrade(id) {
-  const trade = trades.find(item => item.id === id);
+  const trade = trades.find(item => String(item.id) === String(id));
   if (!trade) return;
-  if (!confirm("Delete trade " + (trade.stockName || "") + "?")) return;
+  const linkedActions = corporateActions.filter(item => String(item.tradeId) === String(id));
+  const message = "Delete trade " + (trade.stockName || "") + "?" +
+    (linkedActions.length ? ` This will also remove ${linkedActions.length} linked Corporate Action record(s).` : "");
+  if (!confirm(message)) return;
 
   try {
-    await deleteFromStore("trades",id);
-    trades = trades.filter(item => item.id !== id);
-    showToast("Trade deleted.");
+    await waitForDatabase();
+    const transaction = db.transaction(["trades",CORPORATE_ACTIONS_STORE],"readwrite");
+    const done = transactionComplete(transaction);
+    transaction.objectStore("trades").delete(id);
+    linkedActions.forEach(item => transaction.objectStore(CORPORATE_ACTIONS_STORE).delete(item.id));
+    await done;
+    trades = trades.filter(item => String(item.id) !== String(id));
+    corporateActions = corporateActions.filter(item => String(item.tradeId) !== String(id));
+    showToast("Trade and linked Corporate Action records deleted.");
     await renderEverything();
   } catch(error) {
     showToast("Delete failed: " + error.message);
@@ -2018,9 +2035,434 @@ function renderJournal() {
       <button class="small-btn" data-view-trade="${safeText(trade.id)}">View</button>
       <button class="small-btn" data-edit-trade="${safeText(trade.id)}">Edit</button>
       <button class="small-btn" data-delete-trade="${safeText(trade.id)}">Delete</button>
+      ${["swing","longterm"].includes(currentMode) ? `<button class="small-btn ca-journal-action ${getCorporateActionsForTrade(trade.id).length ? "ca-has-action" : "ca-no-action"}" data-ca-trade="${safeText(trade.id)}" title="Corporate Action">CA</button>` : ""}
     </div></td>
   </tr>`).join("");
 }
+
+/* ==========================================
+   CORPORATE ACTIONS (SWING + LONG TERM ONLY)
+   Kept in a separate IndexedDB store. Original
+   trade rows and their manually-entered P/L are
+   never overwritten by a corporate action.
+========================================== */
+
+const CORPORATE_ACTION_TYPES = [
+  {key:"Stock Split", title:"Stock Split", subtitle:"Increase or consolidate the number of shares", icon:"⇄", tone:"green", example:"Example: 1 : 2"},
+  {key:"Bonus Shares", title:"Bonus Shares", subtitle:"Free additional shares issued by the company", icon:"✚", tone:"gold", example:"Example: 1 : 1"},
+  {key:"Dividend", title:"Dividend", subtitle:"Cash dividend received per eligible share", icon:"₹", tone:"blue", example:"Example: ₹28 / share"},
+  {key:"Symbol Change", title:"Symbol Change", subtitle:"Change in the stock trading symbol or name", icon:"↻", tone:"purple", example:"Example: ABC → ABCX"}
+];
+
+function corporateActionSectionId(mode = currentMode) {
+  return mode === "longterm" ? "longtermCorporateActionsSection" : "swingCorporateActionsSection";
+}
+function corporateActionContentId(mode = currentMode) {
+  return mode === "longterm" ? "longtermCorporateActionsContent" : "swingCorporateActionsContent";
+}
+function getCorporateActionsForMode(mode = currentMode) {
+  return corporateActions.filter(item => item.mode === mode);
+}
+function getCorporateActionsForTrade(tradeId) {
+  return corporateActions.filter(item => String(item.tradeId) === String(tradeId))
+    .sort((a,b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+}
+function corporateVoucherText(trade) {
+  const voucher = String(trade?.voucherNumber || "").trim() || "No Voucher Number";
+  const stock = String(trade?.stockName || "Unknown Stock").trim();
+  const date = String(trade?.date || "").slice(0,10);
+  return `${voucher} – ${stock}${date ? ` (${date})` : ""}`;
+}
+function corporateActionTypeMeta(type) {
+  return CORPORATE_ACTION_TYPES.find(item => item.key === type) || CORPORATE_ACTION_TYPES[0];
+}
+function formatCorporateDate(value) {
+  if (!value) return "—";
+  const raw = String(value).slice(0,10);
+  const parts = raw.split("-");
+  return parts.length === 3 ? `${parts[2]} ${new Date(`${raw}T00:00:00`).toLocaleString("en-IN",{month:"short"})} ${parts[0]}` : safeText(raw);
+}
+function corporateRatioFactor(ratio, kind) {
+  const match = String(ratio || "").trim().match(/^(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)$/);
+  if (!match) return 0;
+  const oldUnits = Number(match[1]), newUnits = Number(match[2]);
+  if (!(oldUnits > 0) || !(newUnits > 0)) return 0;
+  return kind === "Bonus Shares" ? (oldUnits + newUnits) / oldUnits : newUnits / oldUnits;
+}
+function getCorporateTradeRemainingQty(trade) {
+  return Math.max(0, numberValue(trade?.buyQty) - numberValue(trade?.sellQty));
+}
+function getCorporateTradeSnapshot(trade) {
+  const fields = getAllJournalFields().map(field => ({
+    key:field.key,
+    label:field.label,
+    value:formatJournalValue(field,trade)
+  }));
+  fields.push({key:"attachments",label:"Attachments",value:attachmentSummary(trade)});
+  return fields;
+}
+function corporateSnapshotTable(rows) {
+  if (!Array.isArray(rows) || !rows.length) return `<p class="muted-text">No journal fields available.</p>`;
+  return `<div class="ca-snapshot-grid">${rows.map(row => `
+    <div class="ca-snapshot-item"><span>${safeText(row.label)}</span><strong>${safeText(row.value || "—")}</strong></div>
+  `).join("")}</div>`;
+}
+function corporateOriginalTradeCard(trade) {
+  const fields = getCorporateTradeSnapshot(trade);
+  return `
+    <details class="ca-original-details" open>
+      <summary>Original Trade Details <span>(Auto-filled from Journal · ${fields.length} fields)</span></summary>
+      ${corporateSnapshotTable(fields)}
+    </details>
+  `;
+}
+function corporateActionHistoryList(type) {
+  const history = getCorporateActionsForMode().filter(item => !type || item.type === type);
+  if (!history.length) return `<div class="ca-empty-state">No ${type ? safeText(type.toLowerCase()) : "corporate"} actions recorded yet.</div>`;
+  return `<div class="ca-history-list">${history.map(item => {
+    const meta = corporateActionTypeMeta(item.type);
+    return `<button type="button" class="ca-history-row" data-ca-open-record="${safeText(item.id)}">
+      <span class="ca-type-icon ${meta.tone}">${meta.icon}</span>
+      <span class="ca-history-main"><strong>${safeText(item.stockName || "Stock")} · ${safeText(item.voucherNumber || "No Voucher")}</strong><small>${safeText(item.type)} ${item.details?.ratio ? `· ${safeText(item.details.ratio)}` : ""} · ${safeText(formatCorporateDate(item.date))}</small></span>
+      <span class="ca-row-arrow">›</span>
+    </button>`;
+  }).join("")}</div>`;
+}
+function renderCorporateActionHome() {
+  return `
+    <div class="ca-page-head"><div><h2>Corporate Actions</h2><p>Record company actions and review their effect on existing trades.</p></div></div>
+    <div class="ca-type-grid">${CORPORATE_ACTION_TYPES.map(item => `
+      <button type="button" class="ca-type-card ${item.tone}" data-ca-type="${safeText(item.key)}">
+        <span class="ca-type-icon ${item.tone}">${item.icon}</span><span class="ca-type-copy"><strong>${safeText(item.title)}</strong><small>${safeText(item.subtitle)}</small><em>${safeText(item.example)}</em></span><span class="ca-row-arrow">›</span>
+      </button>`).join("")}</div>
+    <div class="ca-panel"><div class="ca-panel-head"><h3>Recent Actions</h3><span>${getCorporateActionsForMode().length} recorded</span></div>${corporateActionHistoryList("")}</div>
+  `;
+}
+function renderCorporateActionTypePage(type) {
+  const meta = corporateActionTypeMeta(type);
+  return `
+    <div class="ca-page-head"><div><h2>${safeText(meta.title)}</h2><p>${safeText(meta.subtitle)}.</p></div><button type="button" class="secondary-btn" data-ca-back-home>← Corporate Actions</button></div>
+    <button type="button" class="primary-btn ca-add-action-btn" data-ca-add-action="${safeText(type)}">＋ Add Action</button>
+    <div class="ca-panel ca-help-panel"><strong>${safeText(meta.title)}</strong><span>${safeText(meta.example)}</span></div>
+    <div class="ca-panel"><div class="ca-panel-head"><h3>Recent ${safeText(meta.title)} Actions</h3></div>${corporateActionHistoryList(type)}</div>
+  `;
+}
+function renderCorporateActionForm(type, selectedTrade) {
+  const meta = corporateActionTypeMeta(type);
+  const modeTrades = getVisibleTrades().slice().sort((a,b) => String(b.date || "").localeCompare(String(a.date || "")));
+  const options = modeTrades.map(trade => `<option value="${safeText(trade.id)}" ${selectedTrade && String(trade.id) === String(selectedTrade.id) ? "selected" : ""}>${safeText(corporateVoucherText(trade))}</option>`).join("");
+  const details = selectedTrade ? corporateOriginalTradeCard(selectedTrade) : `<div class="ca-select-prompt">Select a Voucher Number to load all original Journal details automatically.</div>`;
+  let actionFields = `<label>Action Date *<input id="caActionDate" type="date" value="${localDateInputValue()}" required></label>`;
+  const beforeQty = selectedTrade ? getCorporateTradeRemainingQty(selectedTrade) : 0;
+  if (type === "Stock Split" || type === "Bonus Shares") {
+    const placeholder = type === "Stock Split" ? "1:2" : "1:1";
+    const ratio = type === "Stock Split" ? "1:2" : "1:1";
+    const factor = corporateRatioFactor(ratio,type);
+    const qtyAfter = beforeQty * factor;
+    const priceAfter = selectedTrade ? numberValue(selectedTrade.buyPrice) / (factor || 1) : 0;
+    actionFields += `
+      <label>${type === "Stock Split" ? "Split Ratio" : "Bonus Ratio"} *<input id="caRatio" type="text" value="${ratio}" placeholder="${placeholder}" required></label>
+      <label>Quantity Before<input id="caQuantityBefore" value="${beforeQty}" readonly></label>
+      <label>Quantity After *<input id="caQuantityAfter" type="number" min="0" step="any" value="${qtyAfter}" required></label>
+      <label>Buy Price Before<input id="caPriceBefore" value="${selectedTrade ? money(selectedTrade.buyPrice) : "₹0.00"}" readonly></label>
+      <label>Adjusted Buy Price *<input id="caAdjustedBuyPrice" type="number" min="0" step="any" value="${priceAfter.toFixed(2)}" required></label>
+      <label>Current Market Price<input id="caMarketPrice" type="number" min="0" step="any" placeholder="Enter current market price"></label>
+      <label>Current Holding Value<input id="caHoldingValue" value="₹0.00" readonly></label>
+      <div class="ca-calculated-summary" id="caCalculatedSummary"><span>Adjusted Buy Value</span><strong id="caAdjustedBuyValue">₹0.00</strong><span>Allocated Buy Charges</span><strong id="caAllocatedBuyCharges">₹0.00</strong><span>Remaining Investment</span><strong id="caTotalInvestment">₹0.00</strong></div>
+    `;
+  } else if (type === "Dividend") {
+    actionFields += `
+      <label>Dividend Per Share (₹) *<input id="caDividendPerShare" type="number" min="0" step="any" placeholder="e.g. 28.00" required></label>
+      <label>Eligible Quantity<input id="caEligibleQty" type="number" min="0" step="any" value="${beforeQty}" readonly></label>
+      <label>Dividend Amount (₹)<input id="caDividendAmount" value="₹0.00" readonly></label>
+      <div class="ca-note-line">Dividend is recorded as cash income. Original trade quantity and buy price remain unchanged.</div>
+    `;
+  } else {
+    actionFields += `
+      <label>Old Symbol<input id="caOldSymbol" value="${safeText(selectedTrade?.stockName || "")}" readonly></label>
+      <label>New Symbol *<input id="caNewSymbol" type="text" placeholder="Enter new trading symbol" required></label>
+      <label>New Company Name (Optional)<input id="caNewCompanyName" type="text" placeholder="Enter new name"></label>
+      <div class="ca-note-line">Symbol change updates the reference shown in this Corporate Action record. The original Journal trade remains unchanged for audit history.</div>
+    `;
+  }
+  return `
+    <div class="ca-page-head"><div><h2>Add ${safeText(type)} Action</h2><p>Choose the original trade first. Its existing Journal data will load below.</p></div><button type="button" class="secondary-btn" data-ca-back-type>← Back</button></div>
+    <form id="corporateActionForm" class="ca-form">
+      <div class="ca-panel ca-voucher-panel">
+        <label>Voucher Number *<select id="caVoucherSelect" required><option value="">Select Voucher Number</option>${options}</select></label>
+        ${modeTrades.length ? "" : `<p class="ca-error-note">No trades found in ${currentMode === "swing" ? "Swing Trading" : "Long Term Trading"}. Add a trade first.</p>`}
+      </div>
+      ${details}
+      ${selectedTrade ? `<div class="ca-panel"><h3>New ${safeText(type)} Details</h3><div class="ca-form-grid">${actionFields}<label class="ca-full-field">Notes (Optional)<textarea id="caActionNotes" rows="2" placeholder="Add a note about this action"></textarea></label></div></div>` : ""}
+      <div class="ca-form-actions"><button type="button" class="secondary-btn" data-ca-reset>Reset</button><button type="submit" class="primary-btn" ${selectedTrade ? "" : "disabled"}>✓ Save Action</button></div>
+    </form>
+  `;
+}
+function renderCorporateActionSuccess(action) {
+  return `
+    <div class="ca-success-screen"><div class="ca-success-mark">✓</div><h2>Action Saved Successfully</h2>
+      <p>${safeText(action.type)} has been saved for Voucher Number <strong>${safeText(action.voucherNumber || "—")}</strong>.</p>
+      <div class="ca-panel ca-success-details"><div><span>Stock</span><strong>${safeText(action.stockName || "—")}</strong></div><div><span>Action Date</span><strong>${safeText(formatCorporateDate(action.date))}</strong></div><div><span>Action Type</span><strong>${safeText(action.type)}</strong></div></div>
+      <button type="button" class="primary-btn" data-ca-view-journal="${safeText(action.tradeId)}">View in Journal</button>
+      <button type="button" class="secondary-btn" data-ca-back-home>Back to Corporate Actions</button>
+    </div>
+  `;
+}
+function renderCorporateActionDetail(trade, action) {
+  if (!action) {
+    return `
+      <div class="ca-page-head"><div><h2>Corporate Action Details</h2><p>Voucher: ${safeText(corporateVoucherText(trade))}</p></div><button type="button" class="secondary-btn ca-top-back-btn" data-ca-return>← Back</button></div>
+      <div class="ca-no-action-card"><div class="ca-no-action-icon">—</div><h3>No Corporate Action Recorded</h3><p>No stock split, bonus shares, dividend, or symbol change has been recorded for this voucher.</p></div>
+    `;
+  }
+  const mode = corporateActionTypeMeta(action.type);
+  const all = getCorporateActionsForTrade(trade.id);
+  const current = corporateActionPageState.actionId ? all.find(item => item.id === corporateActionPageState.actionId) || action : action;
+  const before = corporateActionPageState.beforeAfter !== "after";
+  const selector = all.length > 1 ? `<label class="ca-action-selector">Corporate Action<select id="caDetailActionSelect">${all.map(item => `<option value="${safeText(item.id)}" ${item.id === current.id ? "selected" : ""}>${safeText(item.type)} · ${safeText(formatCorporateDate(item.date))}</option>`).join("")}</select></label>` : "";
+  const details = current.details || {};
+  let mainContent = "";
+  if (before) {
+    mainContent = `<div class="ca-panel"><h3>Before – Original Journal Details</h3>${corporateSnapshotTable(current.beforeSnapshot || [])}</div>`;
+  } else {
+    let adjustedRows = [];
+    if (current.type === "Stock Split" || current.type === "Bonus Shares") {
+      adjustedRows = [
+        ["Quantity Before", details.quantityBefore],
+        ["Quantity After", details.quantityAfter],
+        ["Original Buy Price", money(details.buyPriceBefore)],
+        ["Adjusted Buy Price", money(details.adjustedBuyPrice)],
+        ["Ratio", details.ratio],
+        ["Current Market Price", details.marketPrice ? money(details.marketPrice) : "—"],
+        ["Current Holding Value", details.holdingValue ? money(details.holdingValue) : "—"],
+        ["Adjusted Buy Value", money(details.adjustedBuyValue)],
+        ["Allocated Buy Charges", money(details.allocatedBuyCharges)],
+        ["Total Trade Charges (unchanged)", money(details.totalCharges)],
+        ["Remaining Investment", money(details.totalInvestment)]
+      ];
+    } else if (current.type === "Dividend") {
+      adjustedRows = [["Eligible Quantity",details.eligibleQty],["Dividend Per Share",money(details.dividendPerShare)],["Dividend Income",money(details.dividendAmount)],["Original Trade Quantity","Unchanged"],["Original Buy Price","Unchanged"]];
+    } else {
+      adjustedRows = [["Old Symbol",details.oldSymbol],["New Symbol",details.newSymbol],["New Company Name",details.newCompanyName || "—"]];
+    }
+    mainContent = `<div class="ca-panel"><h3>After – Corporate Action Result</h3>${corporateSnapshotTable(adjustedRows.map(([label,value]) => ({label,value:String(value ?? "—")})))}</div>
+      <details class="ca-original-details"><summary>Original Journal Fields (kept unchanged for audit)</summary>${corporateSnapshotTable(current.beforeSnapshot || [])}</details>`;
+  }
+  return `
+    <div class="ca-page-head"><div><h2>Corporate Action – ${safeText(current.voucherNumber || "Voucher")}</h2><p>${safeText(current.stockName || trade.stockName || "")} · ${safeText(current.type)} · ${safeText(formatCorporateDate(current.date))}</p></div><div class="ca-detail-actions"><span class="ca-applied-badge">CA Applied</span><button type="button" class="secondary-btn ca-top-back-btn" data-ca-return>← Back</button></div></div>
+    ${selector}
+    <div class="ca-before-after"><button type="button" class="${before ? "active" : ""}" data-ca-before-after="before">Before (Original)</button><button type="button" class="${!before ? "active" : ""}" data-ca-before-after="after">After (Adjusted)</button></div>
+    ${mainContent}
+    <div class="ca-info-note">Corporate Action details are stored separately. Original Journal data, manual Trade Result, charges and historical P/L are not overwritten.</div>
+  `;
+}
+function renderCorporateActionPage() {
+  if (!(["swing","longterm"].includes(currentMode))) return;
+  const content = $(corporateActionContentId());
+  if (!content) return;
+  const state = corporateActionPageState;
+  if (state.mode !== currentMode) {
+    corporateActionPageState = {mode:currentMode,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
+  }
+  const current = corporateActionPageState;
+  if (current.screen === "home") content.innerHTML = renderCorporateActionHome();
+  else if (current.screen === "type") content.innerHTML = renderCorporateActionTypePage(current.type);
+  else if (current.screen === "form") {
+    const trade = current.tradeId ? trades.find(item => String(item.id) === String(current.tradeId)) : null;
+    content.innerHTML = renderCorporateActionForm(current.type,trade);
+  } else if (current.screen === "success") {
+    const action = corporateActions.find(item => String(item.id) === String(current.actionId));
+    content.innerHTML = action ? renderCorporateActionSuccess(action) : renderCorporateActionHome();
+  } else if (current.screen === "detail") {
+    const trade = trades.find(item => String(item.id) === String(current.tradeId));
+    const tradeActions = getCorporateActionsForTrade(current.tradeId);
+    const action = (current.actionId ? tradeActions.find(item => String(item.id) === String(current.actionId)) : null) || tradeActions[0] || null;
+    content.innerHTML = trade ? renderCorporateActionDetail(trade,action) : `<div class="ca-empty-state">Trade not found.</div><button type="button" class="secondary-btn" data-ca-return>← Back</button>`;
+  }
+}
+function openCorporateActionSection(screen = "home") {
+  const sectionId = corporateActionSectionId();
+  corporateActionPageState = {mode:currentMode,screen,type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
+  showSection(sectionId);
+  renderCorporateActionPage();
+}
+function openCorporateActionForTrade(tradeId) {
+  corporateActionPageState = {mode:currentMode,screen:"detail",type:"Stock Split",tradeId:String(tradeId),actionId:null,origin:"journal",beforeAfter:"before"};
+  showSection(corporateActionSectionId());
+  renderCorporateActionPage();
+}
+function calculateCorporateActionFormPreview() {
+  const trade = trades.find(item => String(item.id) === String(corporateActionPageState.tradeId));
+  const type = corporateActionPageState.type;
+  if (!trade) return;
+  if (type === "Stock Split" || type === "Bonus Shares") {
+    const ratio = $("caRatio")?.value || "";
+    const factor = corporateRatioFactor(ratio,type);
+    const quantityBefore = getCorporateTradeRemainingQty(trade);
+    const quantityAfter = factor > 0 ? quantityBefore * factor : 0;
+    const adjustedPrice = factor > 0 ? numberValue(trade.buyPrice) / factor : 0;
+    const qty = $("caQuantityAfter");
+    const price = $("caAdjustedBuyPrice");
+    if (qty && qty.dataset.manual !== "1") qty.value = quantityAfter ? String(Number(quantityAfter.toFixed(6))) : "";
+    if (price && price.dataset.manual !== "1") price.value = adjustedPrice ? adjustedPrice.toFixed(2) : "";
+    const currentQty = numberValue(qty?.value);
+    const currentPrice = numberValue(price?.value);
+    const market = numberValue($("caMarketPrice")?.value);
+    const totalBuy = currentQty * currentPrice;
+    const originalBuyQty = numberValue(trade.buyQty);
+    const allocatedBuyCharges = originalBuyQty > 0 ? numberValue(trade.totalBuyCharges) * (quantityBefore / originalBuyQty) : 0;
+    if ($("caHoldingValue")) $("caHoldingValue").value = market > 0 ? money(currentQty * market) : "—";
+    if ($("caAdjustedBuyValue")) $("caAdjustedBuyValue").textContent = money(totalBuy);
+    if ($("caAllocatedBuyCharges")) $("caAllocatedBuyCharges").textContent = money(allocatedBuyCharges);
+    if ($("caTotalInvestment")) $("caTotalInvestment").textContent = money(totalBuy + allocatedBuyCharges);
+  } else if (type === "Dividend") {
+    const qty = numberValue($("caEligibleQty")?.value);
+    const perShare = numberValue($("caDividendPerShare")?.value);
+    if ($("caDividendAmount")) $("caDividendAmount").value = money(qty * perShare);
+  }
+}
+async function saveCorporateAction(event) {
+  event.preventDefault();
+  const form = $("corporateActionForm");
+  if (!form) return;
+  const tradeId = $("caVoucherSelect")?.value;
+  const trade = trades.find(item => String(item.id) === String(tradeId));
+  if (!trade) { showToast("Select a valid Voucher Number."); return; }
+  const type = corporateActionPageState.type;
+  const date = $("caActionDate")?.value || "";
+  if (!date) { showToast("Select the Corporate Action date."); return; }
+  const beforeSnapshot = getCorporateTradeSnapshot(trade);
+  const details = {stockNameBefore:trade.stockName || "", totalCharges:numberValue(trade.totalCharges)};
+  if (type === "Stock Split" || type === "Bonus Shares") {
+    const ratio = $("caRatio")?.value.trim() || "";
+    const factor = corporateRatioFactor(ratio,type);
+    const quantityBefore = getCorporateTradeRemainingQty(trade);
+    const quantityAfter = numberValue($("caQuantityAfter")?.value);
+    const adjustedBuyPrice = numberValue($("caAdjustedBuyPrice")?.value);
+    const marketPrice = numberValue($("caMarketPrice")?.value);
+    if (!(factor > 0) || !/^[0-9.]+\s*:\s*[0-9.]+$/.test(ratio)) { showToast("Enter a valid ratio, for example 1:2."); return; }
+    if (!(quantityBefore > 0) || !(quantityAfter > 0) || !(adjustedBuyPrice > 0)) { showToast("Quantity and adjusted buy price must be greater than zero."); return; }
+    details.ratio = ratio;
+    details.factor = factor;
+    details.quantityBefore = quantityBefore;
+    details.quantityAfter = quantityAfter;
+    details.buyPriceBefore = numberValue(trade.buyPrice);
+    details.adjustedBuyPrice = adjustedBuyPrice;
+    details.marketPrice = marketPrice;
+    details.holdingValue = marketPrice > 0 ? quantityAfter * marketPrice : 0;
+    details.adjustedBuyValue = quantityAfter * adjustedBuyPrice;
+    const originalBuyQty = numberValue(trade.buyQty);
+    details.allocatedBuyCharges = originalBuyQty > 0 ? numberValue(trade.totalBuyCharges) * (quantityBefore / originalBuyQty) : 0;
+    details.totalBuyValue = details.adjustedBuyValue + details.allocatedBuyCharges;
+    details.totalInvestment = details.totalBuyValue;
+  } else if (type === "Dividend") {
+    const perShare = numberValue($("caDividendPerShare")?.value);
+    const eligibleQty = numberValue($("caEligibleQty")?.value);
+    if (!(perShare > 0) || !(eligibleQty > 0)) { showToast("Enter a valid dividend per share."); return; }
+    details.dividendPerShare = perShare;
+    details.eligibleQty = eligibleQty;
+    details.dividendAmount = perShare * eligibleQty;
+  } else {
+    const newSymbol = String($("caNewSymbol")?.value || "").trim().toUpperCase();
+    if (!newSymbol) { showToast("Enter the new trading symbol."); return; }
+    details.oldSymbol = String(trade.stockName || "");
+    details.newSymbol = newSymbol;
+    details.newCompanyName = String($("caNewCompanyName")?.value || "").trim();
+  }
+  const action = {
+    id:makeId(),
+    tradeId:String(trade.id),
+    mode:currentMode,
+    voucherNumber:String(trade.voucherNumber || ""),
+    stockName:String(trade.stockName || ""),
+    type,
+    date,
+    details,
+    notes:String($("caActionNotes")?.value || "").trim(),
+    beforeSnapshot,
+    createdAt:new Date().toISOString()
+  };
+  try {
+    await putIntoStore(CORPORATE_ACTIONS_STORE,action);
+    corporateActions.push(action);
+    corporateActionPageState.screen = "success";
+    corporateActionPageState.actionId = action.id;
+    renderCorporateActionPage();
+    showToast("Action Saved Successfully.");
+  } catch (error) {
+    console.error("Corporate Action save failed:",error);
+    showToast("Unable to save Corporate Action: " + error.message);
+  }
+}
+function handleCorporateActionClick(event) {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return false;
+  const typeButton = target.closest("[data-ca-type]");
+  if (typeButton) {
+    corporateActionPageState = {...corporateActionPageState,mode:currentMode,screen:"type",type:typeButton.dataset.caType,tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
+    renderCorporateActionPage(); return true;
+  }
+  const addButton = target.closest("[data-ca-add-action]");
+  if (addButton) {
+    corporateActionPageState = {...corporateActionPageState,screen:"form",type:addButton.dataset.caAddAction,tradeId:null,actionId:null};
+    renderCorporateActionPage(); return true;
+  }
+  const backHome = target.closest("[data-ca-back-home]");
+  if (backHome) { corporateActionPageState = {...corporateActionPageState,screen:"home",tradeId:null,actionId:null}; renderCorporateActionPage(); return true; }
+  const backType = target.closest("[data-ca-back-type]");
+  if (backType) { corporateActionPageState.screen="type"; corporateActionPageState.tradeId=null; renderCorporateActionPage(); return true; }
+  const reset = target.closest("[data-ca-reset]");
+  if (reset) { corporateActionPageState.tradeId=null; renderCorporateActionPage(); return true; }
+  const beforeAfter = target.closest("[data-ca-before-after]");
+  if (beforeAfter) { corporateActionPageState.beforeAfter=beforeAfter.dataset.caBeforeAfter; renderCorporateActionPage(); return true; }
+  const returnButton = target.closest("[data-ca-return]");
+  if (returnButton) {
+    if (corporateActionPageState.origin === "journal") { showSection("tradeJournalSection"); }
+    else { corporateActionPageState.screen="type"; renderCorporateActionPage(); }
+    return true;
+  }
+  const viewJournal = target.closest("[data-ca-view-journal]");
+  if (viewJournal) { showSection("tradeJournalSection"); return true; }
+  const historyButton = target.closest("[data-ca-open-record]");
+  if (historyButton) {
+    const action = corporateActions.find(item => item.id === historyButton.dataset.caOpenRecord);
+    if (!action) return true;
+    corporateActionPageState = {mode:currentMode,screen:"detail",type:action.type,tradeId:String(action.tradeId),actionId:action.id,origin:"type",beforeAfter:"before"};
+    renderCorporateActionPage(); return true;
+  }
+  return false;
+}
+function setupCorporateActionFormEvents() {
+  document.addEventListener("submit",event => {
+    if (event.target?.id === "corporateActionForm") saveCorporateAction(event);
+  });
+  document.addEventListener("input",event => {
+    const id = event.target?.id || "";
+    if (id === "caQuantityAfter" || id === "caAdjustedBuyPrice") event.target.dataset.manual="1";
+    if (["caRatio","caQuantityAfter","caAdjustedBuyPrice","caMarketPrice","caDividendPerShare"].includes(id)) calculateCorporateActionFormPreview();
+  });
+  document.addEventListener("change",event => {
+    const id = event.target?.id || "";
+    if (id === "caVoucherSelect") {
+      corporateActionPageState.tradeId=event.target.value || null;
+      renderCorporateActionPage();
+    } else if (id === "caDetailActionSelect") {
+      corporateActionPageState.actionId=event.target.value;
+      renderCorporateActionPage();
+    } else if (id === "caRatio") {
+      const qty = $("caQuantityAfter"), price = $("caAdjustedBuyPrice");
+      if (qty) delete qty.dataset.manual;
+      if (price) delete price.dataset.manual;
+      calculateCorporateActionFormPreview();
+    }
+  });
+  document.addEventListener("click",event => {
+    if (handleCorporateActionClick(event)) return;
+    const caButton = event.target instanceof Element ? event.target.closest("[data-ca-trade]") : null;
+    if (caButton) { openCorporateActionForTrade(caButton.dataset.caTrade); return; }
+  });
+}
+
 
 /* ==========================================
    DASHBOARD - EXACTLY 8 METRICS
@@ -2085,6 +2527,14 @@ function renderPeriodOverview() {
   if ($("periodMessage")) {
     $("periodMessage").textContent =
       filtered.length + " trades in selected period.";
+  }
+  const actionContainer = $("periodCorporateActions");
+  const actionPanel = actionContainer?.closest(".ca-period-panel");
+  if (actionPanel) actionPanel.classList.toggle("hidden", !["swing","longterm"].includes(currentMode));
+  if (actionContainer && ["swing","longterm"].includes(currentMode)) {
+    const actions = getCorporateActionsForMode().filter(item => (!start || item.date >= start) && (!end || item.date <= end))
+      .sort((a,b) => String(b.date || "").localeCompare(String(a.date || "")));
+    actionContainer.innerHTML = actions.length ? `<div class="table-wrap"><table class="ca-period-table"><thead><tr><th>Date</th><th>Voucher Number</th><th>Stock</th><th>Action</th><th>Details</th></tr></thead><tbody>${actions.map(item => `<tr><td>${safeText(formatCorporateDate(item.date))}</td><td>${safeText(item.voucherNumber || "—")}</td><td>${safeText(item.stockName || "—")}</td><td>${safeText(item.type)}</td><td>${safeText(item.details?.ratio || item.details?.newSymbol || (item.details?.dividendAmount ? money(item.details.dividendAmount) : "—"))}</td></tr>`).join("")}</tbody></table></div>` : `<div class="ca-empty-state">No Corporate Actions recorded in this period.</div>`;
   }
 }
 
@@ -4893,10 +5343,11 @@ async function createDriveBackupData() {
 
   return {
     app:"TradeBook",
-    version:8,
+    version:9,
     backupDate:new Date().toISOString(),
     trades,
     fields,
+    corporateActions,
     // Keep the active-mode settings for older restore code and also include
     // the complete mode map so Intraday, Swing and Long Term settings survive.
     columnSettings:getFieldSettings(),
@@ -4909,7 +5360,8 @@ async function createDriveBackupData() {
       reportStorage:"IndexedDB + localStorage",
       fieldSettingsStorage:"All trading modes",
       tradeModes:["intraday","swing","longterm"],
-      includesTradeAttachments:true
+      includesTradeAttachments:true,
+      includesCorporateActions:true
     }
   };
 }
@@ -4948,6 +5400,9 @@ function validateBackup(data) {
        Array.isArray(data.legacyFieldSettings))) {
     throw new Error("Invalid legacy field settings.");
   }
+  if (data.corporateActions !== undefined && !Array.isArray(data.corporateActions)) {
+    throw new Error("Invalid corporate actions list.");
+  }
 
   data.trades.forEach((trade,index) => {
     if (!trade || typeof trade !== "object" || trade.id == null) {
@@ -4958,6 +5413,12 @@ function validateBackup(data) {
   data.fields.forEach((field,index) => {
     if (!field || typeof field !== "object" || field.id == null) {
       throw new Error("Invalid custom field at row " + (index + 1));
+    }
+  });
+
+  (data.corporateActions || []).forEach((item,index) => {
+    if (!item || typeof item !== "object" || item.id == null || item.tradeId == null || !item.type) {
+      throw new Error("Invalid corporate action at row " + (index + 1));
     }
   });
 
@@ -5060,7 +5521,7 @@ async function applyFullBackupToDatabase(data) {
   validateBackup(data);
   await waitForDatabase();
 
-  const requiredStores = ["trades","fields","reports"];
+  const requiredStores = ["trades","fields","reports",CORPORATE_ACTIONS_STORE];
 
   for (const name of requiredStores) {
     if (!db.objectStoreNames.contains(name)) {
@@ -5070,6 +5531,7 @@ async function applyFullBackupToDatabase(data) {
 
   const backupTrades = data.trades;
   const backupFields = data.fields;
+  const backupCorporateActions = Array.isArray(data.corporateActions) ? data.corporateActions : [];
 
   const restoredReports = data.reports || {
     daily:[],weekly:[],monthly:[],yearly:[]
@@ -5097,6 +5559,11 @@ async function applyFullBackupToDatabase(data) {
       [{id:"main-reports",data:restoredReports,settings:restoredSettings}],
       "reports"
     );
+    validateStoreRecords(
+      checkTransaction.objectStore(CORPORATE_ACTIONS_STORE),
+      backupCorporateActions,
+      CORPORATE_ACTIONS_STORE
+    );
     await checkDone;
   } catch(error) {
     try { checkTransaction.abort(); } catch(ignore) {}
@@ -5110,10 +5577,12 @@ async function applyFullBackupToDatabase(data) {
   const tradeStore = transaction.objectStore("trades");
   const fieldStore = transaction.objectStore("fields");
   const reportStore = transaction.objectStore("reports");
+  const corporateActionStore = transaction.objectStore(CORPORATE_ACTIONS_STORE);
 
   tradeStore.clear();
   fieldStore.clear();
   reportStore.clear();
+  corporateActionStore.clear();
 
   backupTrades.forEach(record => putRestoreRecord(tradeStore,record));
   backupFields.forEach(record => putRestoreRecord(fieldStore,record));
@@ -5124,11 +5593,14 @@ async function applyFullBackupToDatabase(data) {
     settings:restoredSettings,
     updatedAt:new Date().toISOString()
   });
+  backupCorporateActions.forEach(record => putRestoreRecord(corporateActionStore,record));
 
   await done;
 
   trades = backupTrades;
   fields = backupFields;
+  corporateActions = backupCorporateActions;
+  corporateActionPageState={mode:currentMode,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
   reportData = restoredReports;
   reportSettings = restoredSettings;
   brokerData = restoredBroker;
@@ -5967,12 +6439,16 @@ function setupEventListeners() {
       // showSection() so returning to Dashboard hides Add Trade, Journal,
       // Period Overview, Reports and Field Manager.
       const sectionId = button.dataset.section || button.dataset.modeDashboard;
+      if (sectionId === corporateActionSectionId()) {
+        corporateActionPageState = {mode:currentMode,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
+      }
       if (sectionId) showSection(sectionId);
     });
   });
 
   setupPWAInstall();
   setupGraphControls();
+  setupCorporateActionFormEvents();
 
   document.querySelectorAll(".report-tab").forEach(button => {
     button.addEventListener("click",() => {
@@ -6469,7 +6945,9 @@ async function ensureTradeBookStarted(user=auth?.currentUser){
     if(db){ try{db.close();}catch(e){} db=null; }
     databaseReady=false;
     databaseReadyPromise=null;
-    trades=[]; fields=[]; reportData={}; reportSettings={};
+    trades=[]; fields=[]; corporateActions=[];
+    corporateActionPageState={mode:null,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
+    reportData={}; reportSettings={};
     brokerData={headings:['Date','Amount Received','Amount Paid'],rows:[],widths:[120,120,120],rowHeights:{},cells:{},columnStyles:{},defaultStyle:{}};
     setAccountDataContext(nextUid);
     tradeBookActiveDataUid=nextUid;
@@ -6517,7 +6995,9 @@ function lockTradeBookDataContext(){
   activeStorageUid=null;
   legacyDataOwnerUid=null;
   activeDatabaseName=DB_NAME;
-  trades=[]; fields=[]; reportData={}; reportSettings={};
+  trades=[]; fields=[]; corporateActions=[];
+  corporateActionPageState={mode:null,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
+  reportData={}; reportSettings={};
 }
 
 async function refreshVerifiedUser(){
