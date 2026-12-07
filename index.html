@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TradeBook">
-  <link rel="manifest" href="manifest.json?v=20261206-trading-calendar-v18">
+  <link rel="manifest" href="manifest.json?v=20261207-drive-backup-v19">
   <script>
     // Capture the browser install event before the larger application scripts load.
     // app.js consumes this saved event from the TradeBook Install App button.
@@ -25,11 +25,10 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261206-trading-calendar-v18">
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <link rel="stylesheet" href="style.css?v=20261207-drive-backup-v19">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
-  <script src="firebase-config.js?v=20261206-trading-calendar-v18"></script>
+  <script src="firebase-config.js?v=20261207-drive-backup-v19"></script>
 
 </head>
 <body>
@@ -831,9 +830,45 @@
 
     <section id="backupWorkspace" class="workspace hidden">
       <div class="section-heading"><div><h2>Google Drive Backup</h2><p>Securely back up and restore your TradeBook data</p></div></div>
-      <div class="panel backup-panel"><div class="drive-status-row"><div><h3>Google Drive Connection</h3><p id="driveStatus" class="muted-text">Not connected</p></div><div class="button-group"><button id="connectDriveBtn" class="primary-btn">Connect Google Drive</button><button id="disconnectDriveBtn" class="secondary-btn" disabled>Disconnect</button></div></div>
-        <div class="divider"></div><h3>Backup</h3><p class="muted-text">Save all trades, custom fields, report tables and settings to your Google Drive backup file.</p><button id="driveBackupBtn" class="primary-btn" disabled>Backup to Drive</button>
-        <div class="divider"></div><h3>Restore</h3><p class="muted-text">Restore replaces the current TradeBook data with the data in your Drive backup.</p><label>Restore Method<input type="text" value="Full Restore" readonly></label><button id="restoreDriveBackupBtn" class="danger-btn" disabled>Restore from Google Drive</button><p id="driveBackupInfo" class="muted-text"></p><div id="driveMessage" class="message-area"></div><div id="driveBackupList"></div>
+      <div class="drive-backup-layout">
+        <section class="drive-connect-card" aria-labelledby="driveConnectTitle">
+          <div class="drive-connect-brand"><div class="drive-logo-mark" aria-hidden="true">▲</div><div><h3 id="driveConnectTitle">Connect to Google Drive</h3><p class="muted-text">Connect your Google account securely. TradeBook stores the connection on its secure backup service.</p></div></div>
+          <div class="drive-connection-state">
+            <span id="driveConnectionBadge" class="drive-status-badge disconnected">Not Connected</span>
+            <p id="driveStatus" class="muted-text">Google Drive is not connected.</p>
+          </div>
+          <div class="button-group drive-connect-actions">
+            <button id="connectDriveBtn" class="primary-btn" type="button">Connect Google Drive</button>
+            <button id="disconnectDriveBtn" class="secondary-btn" type="button" disabled>Disconnect</button>
+          </div>
+          <div class="drive-security-note"><strong>What is this?</strong><span>Sign in to Google and approve TradeBook Backup. Your Google refresh token is encrypted and stored in the Drive Worker, not in this browser.</span></div>
+        </section>
+
+        <div class="drive-action-grid">
+          <section class="drive-action-card" aria-labelledby="driveBackupTitle">
+            <div class="drive-action-heading"><span class="drive-action-icon backup-icon" aria-hidden="true">☁</span><div><h3 id="driveBackupTitle">Backup</h3><p class="muted-text">Save trades, custom fields, reports, Broker Sheet data and settings.</p></div></div>
+            <button id="driveBackupBtn" class="primary-btn drive-main-action" type="button" disabled>Backup to Google Drive</button>
+            <div id="driveBackupProgress" class="drive-progress hidden" aria-live="polite">
+              <div class="drive-progress-heading"><span id="driveBackupProgressText">Preparing backup...</span><strong id="driveBackupProgressPercent">Working</strong></div>
+              <div class="drive-progress-track"><span id="driveBackupProgressFill" class="drive-progress-fill indeterminate"></span></div>
+            </div>
+          </section>
+
+          <section class="drive-action-card" aria-labelledby="driveRestoreTitle">
+            <div class="drive-action-heading"><span class="drive-action-icon restore-icon" aria-hidden="true">↓</span><div><h3 id="driveRestoreTitle">Restore</h3><p class="muted-text">Choose a backup and restore its data to this TradeBook account.</p></div></div>
+            <label class="drive-select-label" for="driveBackupSelect">Select backup file</label>
+            <select id="driveBackupSelect" disabled><option value="">Connect Google Drive to load backups</option></select>
+            <div class="button-group drive-restore-actions">
+              <button id="refreshDriveBackupsBtn" class="secondary-btn" type="button" disabled>Refresh List</button>
+              <button id="restoreDriveBackupBtn" class="primary-btn" type="button" disabled>Restore Now</button>
+            </div>
+            <div id="driveRestoreProgress" class="drive-progress hidden" aria-live="polite">
+              <div class="drive-progress-heading"><span id="driveRestoreProgressText">Preparing restore...</span><strong id="driveRestoreProgressPercent">Working</strong></div>
+              <div class="drive-progress-track"><span id="driveRestoreProgressFill" class="drive-progress-fill indeterminate"></span></div>
+            </div>
+          </section>
+        </div>
+        <div class="drive-bottom-info"><p id="driveBackupInfo" class="muted-text">No Google Drive backup is available yet.</p><div id="driveBackupList"></div><p id="driveMessage" class="message-area" role="status" aria-live="polite"></p></div>
       </div>
     </section>
 
@@ -857,7 +892,7 @@
   <div id="viewModal" class="modal hidden"><div class="modal-card large-modal"><div class="modal-heading"><h2>Trade Details</h2><button type="button" id="closeViewBtn" class="icon-btn">×</button></div><div id="viewTradeContent"></div></div></div>
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
-  <script src="app.js?v=20261206-trading-calendar-v18"></script>
+  <script src="app.js?v=20261207-drive-backup-v19"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1022,7 +1057,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261206-trading-calendar-v18", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261207-drive-backup-v19", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }

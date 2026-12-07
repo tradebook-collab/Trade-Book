@@ -2500,3 +2500,47 @@ body.calendar-top-level-active .app-container {
 
 .calendar-home-option .home-option-icon { color: #37df86 !important; }
 .calendar-home-option { border-color: #316b78; }
+
+
+/* ==========================================
+   GOOGLE DRIVE BACKUP WORKSPACE (v19)
+========================================== */
+.drive-backup-layout{display:grid;gap:16px;max-width:1050px;margin:0 auto}
+.drive-connect-card,.drive-action-card{min-width:0;padding:18px;background:linear-gradient(145deg,#101d31,#0d192a);border:1px solid #29425f;border-radius:15px;box-shadow:0 10px 28px #02081755}
+.drive-connect-brand,.drive-action-heading{display:flex;align-items:center;gap:13px;min-width:0}
+.drive-connect-brand h3,.drive-action-heading h3{margin:0 0 5px;font-size:17px}
+.drive-connect-brand p,.drive-action-heading p{margin:0;line-height:1.45}
+.drive-logo-mark{width:54px;height:54px;flex:0 0 54px;display:grid;place-items:center;border-radius:14px;color:#65c8ff;font-size:37px;background:#102d47;border:1px solid #2a5b80;text-shadow:0 0 15px #20a8ff77}
+.drive-connection-state{margin:17px 0;padding:15px;border:1px solid var(--border);border-radius:12px;background:#081426}
+.drive-status-badge{display:inline-flex;align-items:center;padding:5px 10px;margin-bottom:8px;border-radius:20px;font-size:12px;font-weight:700}
+.drive-status-badge.disconnected{color:#d9e5f3;background:#263449;border:1px solid #43566e}
+.drive-status-badge.connected{color:#a7f3c0;background:#063b2b;border:1px solid #16834b}
+.drive-connection-state p{overflow-wrap:anywhere}
+.drive-connect-actions{align-items:stretch}
+.drive-connect-actions button{min-width:135px}
+.drive-security-note{display:flex;flex-direction:column;gap:5px;margin-top:17px;padding:13px;border:1px solid #334862;border-radius:10px;background:#14253a;color:var(--muted);line-height:1.45}
+.drive-security-note strong{color:var(--text)}
+.drive-action-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.drive-action-card{display:flex;flex-direction:column;gap:15px}
+.drive-action-heading{align-items:flex-start}
+.drive-action-icon{width:43px;height:43px;flex:0 0 43px;display:grid;place-items:center;border:1px solid #245377;border-radius:11px;background:#102b43;color:#54c8ff;font-size:25px;font-weight:700}
+.drive-action-icon.restore-icon{color:#7dd3fc;font-size:34px}
+.drive-main-action{width:100%;min-height:46px;font-size:15px}
+.drive-select-label{margin-bottom:-8px;color:var(--muted);font-size:12px}
+.drive-restore-actions{display:flex;gap:9px}
+.drive-restore-actions button{flex:1;min-width:0}
+.drive-progress{padding:12px;border:1px solid #2a4968;border-radius:10px;background:#081629}
+.drive-progress-heading{display:flex;justify-content:space-between;gap:10px;margin-bottom:9px;color:#c8d6e7;font-size:12px}
+.drive-progress-heading span{min-width:0;overflow-wrap:anywhere}
+.drive-progress-heading strong{flex:0 0 auto;color:#69dc97;font-size:13px}
+.drive-progress-track{height:11px;overflow:hidden;border:1px solid #49617b;border-radius:20px;background:#1c2b3e}
+.drive-progress-fill{display:block;height:100%;width:0;border-radius:20px;background:linear-gradient(90deg,#12c76a,#5deb85);transition:width .15s ease}
+.drive-progress-fill.indeterminate{width:36%;animation:driveProgressMove 1.2s ease-in-out infinite alternate}
+@keyframes driveProgressMove{from{transform:translateX(0)}to{transform:translateX(175%)}}
+.drive-bottom-info{padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+.drive-bottom-info>p:first-child{line-height:1.5;overflow-wrap:anywhere}
+.drive-file-summary{display:flex;flex-direction:column;gap:4px;margin-top:10px;padding:10px;border-radius:8px;background:#0b1728;border:1px solid var(--border);overflow-wrap:anywhere}
+.drive-file-summary strong{font-size:13px;color:#dceafe}
+.drive-file-summary span{font-size:12px;color:var(--muted)}
+.message-area.success{color:#71e49a}.message-area.error{color:#ff9292}
+@media(max-width:680px){.drive-action-grid{grid-template-columns:1fr}.drive-connect-card,.drive-action-card{padding:14px}.drive-connect-brand h3,.drive-action-heading h3{font-size:16px}.drive-restore-actions{flex-direction:column}.drive-restore-actions button{width:100%}}

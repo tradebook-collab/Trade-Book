@@ -1,6 +1,6 @@
-/* TradeBook PWA Service Worker - Trading Calendar release v18 */
-const CACHE_NAME = "tradebook-pwa-v18";
-const BUILD = "20261206-trading-calendar-v18";
+/* TradeBook PWA Service Worker - Google Drive Backup release v19 */
+const CACHE_NAME = "tradebook-pwa-v19";
+const BUILD = "20261207-drive-backup-v19";
 const APP_SHELL = [
   "./",
   "./index.html",

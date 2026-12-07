@@ -1,0 +1,37 @@
+TradeBook v19 QA Notes
+=====================
+
+Automated checks run in this build environment:
+- Node.js syntax check: app.js - PASS
+- Node.js syntax check: worker.js (existing OTP worker) - PASS
+- Node.js syntax check: tradebook-drive-worker.js - PASS
+- Node.js syntax check: service-worker.js - PASS
+- Backup UI element IDs referenced by app.js were checked against index.html.
+- Existing worker.js and firebase-config.js were preserved from the input ZIP.
+
+Not run (requires the user's accounts / external services):
+- Cloudflare deployment of tradebook-drive-worker.js.
+- Google OAuth consent and callback on the configured Google Cloud project.
+- Firebase ID-token verification against the live Firebase project.
+- Real Google Drive upload / restore / disconnect / account-delete end-to-end tests.
+- PWA install/cache testing on the user's Android device.
+
+Before using real trading data:
+1. Deploy the Drive Worker and verify /health.
+2. Test with a small TradeBook account dataset first.
+3. Make a separate local backup before trying Restore.
+4. Confirm the dated file appears in the Google Drive "TradeLedger Backups" folder.
+
+Additional mocked Worker integration tests:
+- /health route and response: PASS.
+- Authenticated /api/drive/connect creates PKCE state in KV and returns Google auth URL: PASS.
+- OAuth callback exchanges mocked authorization code and stores an encrypted refresh token: PASS.
+- /api/drive/status reports the stored connection: PASS.
+- /api/drive/backup uses resumable upload and returns a dated backup file: PASS.
+- /api/drive/backups lists the uploaded backup: PASS.
+- /api/drive/restore checks ownership and returns validated backup JSON: PASS.
+- /api/drive/disconnect removes the user's KV connection: PASS.
+
+These tests used mocked Google/Firebase HTTP responses. They do not prove the
+user's actual Cloudflare secrets, Google OAuth consent configuration, Firebase
+project settings, or live Google Drive account are configured correctly.

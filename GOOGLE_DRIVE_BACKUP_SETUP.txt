@@ -1,0 +1,105 @@
+TRADEBOOK v19 - GOOGLE DRIVE BACKUP SETUP
+========================================
+
+IMPORTANT: There are TWO different Cloudflare Workers.
+
+1) worker.js
+   This is the existing TradeBook OTP / Brevo Worker. Keep it unchanged.
+
+2) tradebook-drive-worker.js
+   This is the Google Drive Backup Worker. Deploy this file to the Cloudflare
+   Worker named: tradebook-drive
+   Do NOT paste this file over the OTP Worker.
+
+APP / WORKER URLS
+-----------------
+TradeBook app:
+https://tradebook-collab.github.io/Trade-Book/
+
+Google Drive Worker:
+https://tradebook-drive.tradebook2009.workers.dev
+
+Google OAuth redirect URI (must match exactly in Google Cloud OAuth Client):
+https://tradebook-drive.tradebook2009.workers.dev/oauth/callback
+
+Cloudflare Worker variables (plain text)
+-----------------------------------------
+GOOGLE_CLIENT_ID       = OAuth 2.0 Client ID (Web application) from the
+                         Google Cloud project used for TradeBook Backup.
+GOOGLE_REDIRECT_URI    = https://tradebook-drive.tradebook2009.workers.dev/oauth/callback
+FIREBASE_PROJECT_ID    = trade-book-aee0a
+                         This is the projectId from this ZIP's firebase-config.js.
+                         It is NOT the Google Cloud OAuth project ID.
+FIREBASE_WEB_API_KEY   = Copy the apiKey value from firebase-config.js exactly.
+APP_RETURN_URL         = https://tradebook-collab.github.io/Trade-Book/
+ALLOWED_ORIGIN         = https://tradebook-collab.github.io
+
+Cloudflare Worker secrets
+-------------------------
+GOOGLE_CLIENT_SECRET   = OAuth client secret. Keep it in Cloudflare Secrets only.
+TOKEN_ENCRYPTION_KEY   = Base64 encoding of exactly 32 random bytes. Keep it in
+                         Cloudflare Secrets only. Do not paste it into this file,
+                         GitHub, the app, or a chat message.
+
+Cloudflare KV binding
+---------------------
+Variable name: DRIVE_KV
+Namespace:     TRADEBOOK_DRIVE_KV (the namespace you created)
+
+Google Cloud OAuth client
+-------------------------
+Application type: Web application
+Authorized JavaScript origin:
+https://tradebook-collab.github.io
+Authorized redirect URI:
+https://tradebook-drive.tradebook2009.workers.dev/oauth/callback
+
+The Google Drive Worker uses the OAuth Authorization Code + PKCE redirect flow.
+It does NOT use the six-character/device-code flow shown in the UI concept. The
+app therefore opens Google's real authorization/consent page; it does not show
+or invent a verification code.
+
+BACKUP BEHAVIOUR
+----------------
+- Each successful backup creates a new dated JSON file in the Google Drive
+  folder named "TradeLedger Backups".
+- The Restore dropdown lists available dated TradeBook backups, newest first.
+- The previous legacy file "TradeLedger-Backup.json" remains restorable if it
+  exists in the folder and is visible to this same OAuth application.
+- Backup contains Trades (including their embedded attachments), Custom Fields,
+  Intraday/Swing/Long Term field settings, report data/settings, and Broker Sheet
+  data/settings.
+- Restore replaces the current account's Trades, Custom Fields and Reports in
+  IndexedDB and restores Broker Sheet/column/report settings. Make a safety
+  backup before restoring over important current data.
+- Disconnect removes the stored encrypted Google refresh token from Worker KV.
+  Existing backup files are NOT deleted from the user's Google Drive.
+- Account deletion calls /api/drive/account-delete before Firebase account
+  deletion, removing the app's stored Drive connection. Existing files remain
+  in the user's Google Drive.
+- Worker request size limit: 40 MB. Large attachments may need to be reduced.
+
+DEPLOY / TEST ORDER
+-------------------
+1. In Cloudflare, open the tradebook-drive Worker.
+2. Replace its code with tradebook-drive-worker.js from this ZIP and Deploy.
+3. Confirm DRIVE_KV binding, variables and secrets above are present.
+4. In Google Cloud OAuth Client, confirm the redirect URI matches exactly.
+5. Open the app, sign in, and open Home > Backup.
+6. Tap Connect Google Drive. Complete Google's consent screen; TradeBook should
+   return and show Connected with the Google account email.
+7. Create a small test trade (and a custom field if possible), then tap Backup.
+8. Confirm a dated JSON file appears in Google Drive > TradeLedger Backups.
+9. Refresh the backup list, select the new file, and test Restore only after
+   confirming that overwriting current local data is intended.
+10. Test Disconnect and reconnect.
+
+GOOGLE OAUTH PUBLISHING / VERIFICATION
+--------------------------------------
+Publishing status being "In production" does not itself mean Google's branding
+or data-access verification is complete. Google may still show an unverified-app
+warning or require verification before broad public use. Complete the items shown
+in Google Auth Platform > Verification centre when ready.
+
+NEVER put GOOGLE_CLIENT_SECRET or TOKEN_ENCRYPTION_KEY in app.js, HTML, CSS,
+GitHub, or a public repository.

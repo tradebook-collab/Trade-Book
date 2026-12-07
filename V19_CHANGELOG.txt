@@ -1,0 +1,31 @@
+TradeBook v19 - Google Drive Backup Integration
+===============================================
+
+Updated:
+- Replaced browser-side Google Identity Services token handling with Firebase
+  ID-token authenticated requests to the tradebook-drive Cloudflare Worker.
+- Added server-backed Connect, Status, Backup, Backup List, Restore, Disconnect
+  and Account Delete cleanup calls.
+- Reworked Backup UI to include connection status, connected Google email,
+  Backup action, upload progress, restore file selector, refresh list, restore
+  progress, last-backup date/name/size and status messages.
+- Backup and Restore progress uses actual browser-to-Worker transfer progress;
+  while the Worker is saving to Google Drive / applying IndexedDB restore, the
+  UI shows an indeterminate working state rather than a fabricated percentage.
+- Added dated backup files and resumable Google Drive upload in the separate
+  tradebook-drive-worker.js.
+- Account deletion now requests removal of the user's encrypted Drive token from
+  Worker KV before Firebase account deletion. If cleanup fails, deletion stops.
+- Bumped app/service-worker cache version to 20261207-drive-backup-v19.
+
+Preserved:
+- Existing IndexedDB database name/schema and stores.
+- Existing TradeBook OTP/Brevo worker.js (not modified).
+- Existing Firebase configuration and account-scoped storage model.
+- Existing app sections and trading/report/broker/calendar code outside the
+  Backup integration and account-delete cleanup hook.
+
+Important deployment note:
+- Deploy tradebook-drive-worker.js to the separate Cloudflare Worker named
+  tradebook-drive. Do not replace the ZIP's worker.js, which is used for OTP.
+- Review GOOGLE_DRIVE_BACKUP_SETUP.txt before deploying.

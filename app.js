@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261206-trading-calendar-v18";
+const TRADELEDGER_BUILD = "20261207-drive-backup-v19";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -194,12 +194,10 @@ const REPORTS_KEY = "TradeLedgerReports";
 const REPORT_SETTINGS_KEY = "TradeLedgerReportSettings";
 const BROKER_DATA_KEY = "TradeLedgerBrokerTransactions";
 
-const GOOGLE_CLIENT_ID =
-  "1085762739616-cbkh2us7v8arnkijb0bbr2dumtqcrn8k.apps.googleusercontent.com";
-
-const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
-const DRIVE_FOLDER_NAME = "TradeLedger Backups";
-const DRIVE_BACKUP_NAME = "TradeLedger-Backup.json";
+// Google Drive OAuth is handled by the authenticated Cloudflare Worker.
+// Keep the OAuth client secret and refresh-token encryption key off the client.
+const DRIVE_WORKER_URL = "https://tradebook-drive.tradebook2009.workers.dev";
+const DRIVE_BACKUP_MAX_BYTES = 40 * 1024 * 1024;
 const GMAIL_SEND_SCOPE = "https://www.googleapis.com/auth/gmail.send";
 let gmailTokenClient = null;
 let gmailAccessToken = null;
@@ -238,14 +236,9 @@ let calendarSelectedDay = "";
 let calendarSelectedYearMonth = new Date().getMonth() + 1;
 let calendarInitialized = false;
 
-let driveAccessToken = null;
-let driveAccessTokenUid = null;
-let driveTokenClient = null;
-let driveTokenClientUid = null;
-let driveFolderId = null;
 let driveBackupFileId = null;
-let drivePendingResolve = null;
-let drivePendingReject = null;
+let driveBackupFiles = [];
+let driveRequestInProgress = false;
 
 let eventsInitialized = false;
 let databaseReady = false;
@@ -4577,289 +4570,301 @@ function toggleReportFormatting(property) {
 }
 
 /* ==========================================
-   GOOGLE DRIVE CONNECTION
+   GOOGLE DRIVE CONNECTION - CLOUDFLARE WORKER
 ========================================== */
 
-
 function getDriveConnection() {
-  return readJSON(DRIVE_CONNECTION_KEY,null);
+  return readJSON(DRIVE_CONNECTION_KEY, null);
 }
 
 function saveDriveConnection(data) {
-  writeJSON(DRIVE_CONNECTION_KEY,data);
+  writeJSON(DRIVE_CONNECTION_KEY, data);
+}
+
+function showDriveMessage(message, isError = false) {
+  const element = $("driveMessage");
+  if (!element) return;
+  element.textContent = message;
+  element.classList.toggle("error", Boolean(isError));
+  element.classList.toggle("success", !isError);
+}
+
+function currentDriveUser() {
+  const user = auth?.currentUser;
+  if (!user || !activeStorageUid || user.uid !== activeStorageUid) {
+    throw new Error("Sign in to your TradeBook account before using Google Drive.");
+  }
+  return user;
+}
+
+// All Drive access is server-side. The browser sends only a Firebase ID token;
+// Google refresh tokens and OAuth client secrets remain encrypted in Worker KV.
+async function driveWorkerRequest(path, options = {}) {
+  const user = currentDriveUser();
+  const idToken = await user.getIdToken();
+  const method = String(options.method || "GET").toUpperCase();
+  const hasBody = options.body !== undefined && options.body !== null;
+  const payload = hasBody
+    ? (typeof options.body === "string" ? options.body : JSON.stringify(options.body))
+    : null;
+
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open(method, DRIVE_WORKER_URL + path, true);
+    xhr.timeout = 300000;
+    xhr.setRequestHeader("Authorization", "Bearer " + idToken);
+    if (hasBody) xhr.setRequestHeader("Content-Type", "application/json");
+
+    if (typeof options.onUploadProgress === "function") {
+      xhr.upload.onprogress = event => {
+        if (event.lengthComputable) options.onUploadProgress(event.loaded, event.total);
+      };
+    }
+    if (typeof options.onUploadComplete === "function") {
+      xhr.upload.onload = options.onUploadComplete;
+    }
+    if (typeof options.onDownloadProgress === "function") {
+      xhr.onprogress = event => {
+        if (event.lengthComputable) options.onDownloadProgress(event.loaded, event.total);
+      };
+    }
+
+    xhr.onload = () => {
+      let data = {};
+      try { data = xhr.responseText ? JSON.parse(xhr.responseText) : {}; }
+      catch (_) { return reject(new Error("The Drive Worker returned an unreadable response.")); }
+      if (xhr.status < 200 || xhr.status >= 300 || data?.ok === false) {
+        return reject(new Error(data?.error || "Google Drive request failed (HTTP " + xhr.status + ")."));
+      }
+      resolve(data);
+    };
+    xhr.onerror = () => reject(new Error("Could not reach the Google Drive service. Check your internet connection."));
+    xhr.ontimeout = () => reject(new Error("Google Drive request timed out. Please try again."));
+    xhr.onabort = () => reject(new Error("Google Drive request was cancelled."));
+    xhr.send(payload);
+  });
+}
+
+function formatDriveDate(value) {
+  if (!value) return "Date unavailable";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? "Date unavailable" : date.toLocaleString();
+}
+
+function formatDriveSize(value) {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes <= 0) return "Size unavailable";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / (1024 * 1024)).toFixed(2) + " MB";
+}
+
+function renderDriveBackupFiles() {
+  const select = $("driveBackupSelect");
+  const list = $("driveBackupList");
+  if (select) {
+    const previous = select.value || driveBackupFileId || "";
+    select.innerHTML = "";
+    if (!driveBackupFiles.length) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "No backup found in Google Drive";
+      select.appendChild(option);
+    } else {
+      driveBackupFiles.forEach(file => {
+        const option = document.createElement("option");
+        option.value = file.id;
+        option.textContent = `${file.name} — ${formatDriveDate(file.modifiedTime)}`;
+        select.appendChild(option);
+      });
+      if (driveBackupFiles.some(file => file.id === previous)) select.value = previous;
+      else select.selectedIndex = 0;
+      driveBackupFileId = select.value || null;
+    }
+    select.disabled = !driveBackupFiles.length || !getDriveConnection()?.connected;
+  }
+  if (list) {
+    list.innerHTML = "";
+    if (driveBackupFiles.length) {
+      const latest = driveBackupFiles[0];
+      const row = document.createElement("div");
+      row.className = "drive-file-summary";
+      const name = document.createElement("strong");
+      name.textContent = latest.name;
+      const details = document.createElement("span");
+      details.textContent = `${formatDriveDate(latest.modifiedTime)} · ${formatDriveSize(latest.size)}`;
+      row.append(name, details);
+      list.appendChild(row);
+      if ($("driveBackupInfo")) {
+        $("driveBackupInfo").textContent = `Latest backup: ${formatDriveDate(latest.modifiedTime)} · ${latest.name} · ${formatDriveSize(latest.size)}`;
+      }
+    } else if ($("driveBackupInfo")) {
+      $("driveBackupInfo").textContent = "No Google Drive backup is available yet.";
+    }
+  }
+  updateDriveStatus();
 }
 
 function updateDriveStatus() {
   const saved = getDriveConnection();
-  const connected = Boolean(saved?.connected);
-
+  const statusUnavailable = Boolean(saved?.statusUnavailable);
+  const connected = Boolean(saved?.connected) && !statusUnavailable;
   if ($("driveStatus")) {
-    $("driveStatus").textContent = connected
-      ? "Connected to Google Drive"
-      : "Not connected";
+    $("driveStatus").textContent = statusUnavailable
+      ? "Could not verify the Google Drive connection. Check your internet and retry."
+      : connected
+        ? `Connected${saved.googleEmail ? " · " + saved.googleEmail : " to Google Drive"}`
+        : "Google Drive is not connected.";
   }
-
+  if ($("driveConnectionBadge")) {
+    $("driveConnectionBadge").textContent = statusUnavailable ? "Status Unavailable" : connected ? "Connected" : "Not Connected";
+    $("driveConnectionBadge").classList.toggle("connected", connected);
+    $("driveConnectionBadge").classList.toggle("disconnected", !connected);
+  }
   if ($("connectDriveBtn")) {
-    $("connectDriveBtn").disabled = false;
-    $("connectDriveBtn").textContent = connected
-      ? "Reconnect Google Drive"
-      : "Connect Google Drive";
+    $("connectDriveBtn").disabled = driveRequestInProgress;
+    $("connectDriveBtn").textContent = connected ? "Reconnect Google Drive" : "Connect Google Drive";
   }
-
-  if ($("disconnectDriveBtn")) {
-    $("disconnectDriveBtn").disabled = !connected;
-  }
-  if ($("driveBackupBtn")) {
-    $("driveBackupBtn").disabled = !connected;
-  }
+  if ($("disconnectDriveBtn")) $("disconnectDriveBtn").disabled = !connected || driveRequestInProgress;
+  if ($("driveBackupBtn")) $("driveBackupBtn").disabled = !connected || driveRequestInProgress;
+  if ($("refreshDriveBackupsBtn")) $("refreshDriveBackupsBtn").disabled = !connected || driveRequestInProgress;
   if ($("restoreDriveBackupBtn")) {
-    $("restoreDriveBackupBtn").disabled = !connected;
+    $("restoreDriveBackupBtn").disabled = !connected || !driveBackupFiles.length || driveRequestInProgress;
   }
-
-  driveFolderId = connected ? saved.folderId || null : null;
-  driveBackupFileId = connected ? saved.backupFileId || null : null;
+  if ($("driveBackupSelect")) {
+    $("driveBackupSelect").disabled = !connected || !driveBackupFiles.length || driveRequestInProgress;
+  }
 }
 
-function showDriveMessage(message,isError = false) {
-  const element = $("driveMessage");
-  if (!element) return;
-  element.textContent = message;
-  element.style.color = isError ? "#ef4444" : "#22c55e";
+function setDriveProgress(kind, message, percent = null) {
+  const root = $(kind === "backup" ? "driveBackupProgress" : "driveRestoreProgress");
+  const text = $(kind === "backup" ? "driveBackupProgressText" : "driveRestoreProgressText");
+  const label = $(kind === "backup" ? "driveBackupProgressPercent" : "driveRestoreProgressPercent");
+  const fill = $(kind === "backup" ? "driveBackupProgressFill" : "driveRestoreProgressFill");
+  if (!root) return;
+  root.classList.remove("hidden");
+  if (text) text.textContent = message;
+  if (fill) {
+    fill.classList.toggle("indeterminate", percent === null);
+    fill.style.width = percent === null ? "36%" : `${Math.max(0, Math.min(100, percent))}%`;
+  }
+  if (label) label.textContent = percent === null ? "Working" : `${Math.round(percent)}%`;
 }
 
-/* ==========================================
-   GOOGLE OAUTH - GIS TOKEN CLIENT
-========================================== */
+function hideDriveProgress(kind) {
+  const root = $(kind === "backup" ? "driveBackupProgress" : "driveRestoreProgress");
+  if (root) root.classList.add("hidden");
+}
 
-function initializeDriveTokenClient() {
-  if (!window.google?.accounts?.oauth2) {
-    showDriveMessage("Google Identity Services is unavailable.",true);
+async function loadDriveBackups(options = {}) {
+  try {
+    const result = await driveWorkerRequest("/api/drive/backups");
+    driveBackupFiles = Array.isArray(result.files) ? result.files.slice() : [];
+    driveBackupFiles.sort((a, b) => new Date(b.modifiedTime || 0) - new Date(a.modifiedTime || 0));
+    renderDriveBackupFiles();
+    return driveBackupFiles;
+  } catch (error) {
+    if (!options.quiet) showDriveMessage(error.message, true);
+    throw error;
+  }
+}
+
+async function refreshDriveConnectionStatus(options = {}) {
+  try {
+    const result = await driveWorkerRequest("/api/drive/status");
+    const old = getDriveConnection() || {};
+    saveDriveConnection({
+      connected: Boolean(result.connected),
+      statusUnavailable: false,
+      googleEmail: result.googleEmail || null,
+      connectedAt: result.connectedAt || old.connectedAt || null,
+      lastBackupAt: old.lastBackupAt || null
+    });
+    if (!result.connected) {
+      driveBackupFiles = [];
+      driveBackupFileId = null;
+      renderDriveBackupFiles();
+    } else {
+      await loadDriveBackups({ quiet: true });
+    }
+    updateDriveStatus();
+    return Boolean(result.connected);
+  } catch (error) {
+    const old = getDriveConnection() || {};
+    saveDriveConnection({ ...old, statusUnavailable: true });
+    driveBackupFiles = [];
+    renderDriveBackupFiles();
+    if (!options.quiet) showDriveMessage(error.message, true);
+    updateDriveStatus();
     return false;
   }
-
-  const ownerUid = activeStorageUid;
-  if (!ownerUid) {
-    showDriveMessage("Sign in to a TradeBook account before connecting Google Drive.",true);
-    return false;
-  }
-  if (driveTokenClient && driveTokenClientUid === ownerUid) return true;
-
-  driveTokenClient = google.accounts.oauth2.initTokenClient({
-    client_id:GOOGLE_CLIENT_ID,
-    scope:DRIVE_SCOPE,
-
-    callback:response => {
-      // OAuth callbacks can arrive after logout/account switching. Never let a
-      // token requested by one Firebase UID become active for another UID.
-      if (activeStorageUid !== ownerUid || driveTokenClientUid !== ownerUid) return;
-      if (response.error || !response.access_token) {
-        const error = new Error(
-          response.error || "Google authorization failed."
-        );
-
-        drivePendingReject?.(error);
-        drivePendingResolve = null;
-        drivePendingReject = null;
-        const detail = response.error_description || response.error || "Google authorization failed.";
-        showDriveMessage("Google authorization failed: " + detail,true);
-        return;
-      }
-
-      driveAccessToken = response.access_token;
-      driveAccessTokenUid = ownerUid;
-      drivePendingResolve?.(driveAccessToken);
-      drivePendingResolve = null;
-      drivePendingReject = null;
-    }
-  });
-  driveTokenClientUid = ownerUid;
-
-  return true;
-}
-
-function requestDriveToken(promptValue) {
-  if (!initializeDriveTokenClient()) {
-    return Promise.reject(
-      new Error("Google Identity Services unavailable.")
-    );
-  }
-
-  return new Promise((resolve,reject) => {
-    drivePendingResolve = resolve;
-    drivePendingReject = reject;
-
-    try {
-      driveTokenClient.requestAccessToken({prompt:promptValue});
-    } catch(error) {
-      drivePendingResolve = null;
-      drivePendingReject = null;
-      reject(error);
-    }
-  });
 }
 
 async function connectGoogleDrive() {
+  if (driveRequestInProgress) return;
+  driveRequestInProgress = true;
+  updateDriveStatus();
+  showDriveMessage("Preparing secure Google authorization...");
   try {
-    showDriveMessage("Opening Google authorization...");
-    await requestDriveToken("consent");
-    await finishDriveConnection();
-  } catch(error) {
-    showDriveMessage("Google Drive connection failed: " + error.message,true);
-  }
-}
-
-async function refreshDriveToken() {
-  if (driveAccessToken && driveAccessTokenUid === activeStorageUid) return driveAccessToken;
-  driveAccessToken = null;
-  driveAccessTokenUid = null;
-
-  try {
-    return await requestDriveToken("");
-  } catch(error) {
-    throw new Error(
-      "Drive session expired. Tap Reconnect Google Drive and authorize again."
-    );
-  }
-}
-
-function getDriveHeaders() {
-  if (!driveAccessToken || !activeStorageUid || driveAccessTokenUid !== activeStorageUid) {
-    throw new Error("Google Drive session expired for this account. Reconnect Google Drive.");
-  }
-  return {Authorization:"Bearer " + driveAccessToken};
-}
-
-/* ==========================================
-   DRIVE API REQUESTS
-========================================== */
-
-async function driveRequest(url,options = {}) {
-  const response = await fetch(url,{
-    ...options,
-    headers:{
-      ...getDriveHeaders(),
-      ...(options.headers || {})
+    const result = await driveWorkerRequest("/api/drive/connect", { method: "POST", body: {} });
+    const authorizationUrl = new URL(result.authorizationUrl || "");
+    if (authorizationUrl.protocol !== "https:" || authorizationUrl.hostname !== "accounts.google.com") {
+      throw new Error("The Drive Worker returned an invalid Google authorization URL.");
     }
-  });
-
-  if (response.status === 401) {
-    driveAccessToken = null;
-    driveAccessTokenUid = null;
-    throw new Error("Google Drive session expired. Reconnect Google Drive.");
+    showDriveMessage("Opening Google authorization. Sign in and approve TradeBook Backup.");
+    window.location.assign(authorizationUrl.toString());
+  } catch (error) {
+    driveRequestInProgress = false;
+    showDriveMessage("Google Drive connection failed: " + error.message, true);
+    updateDriveStatus();
   }
-
-  if (!response.ok) {
-    const detail = await response.text();
-    throw new Error("Google Drive error " + response.status + ": " + detail);
-  }
-
-  if (response.status === 204) return null;
-
-  const text = await response.text();
-  return text ? JSON.parse(text) : null;
 }
 
-async function findDriveFolder() {
-  const query = encodeURIComponent(
-    "name='" + DRIVE_FOLDER_NAME +
-    "' and mimeType='application/vnd.google-apps.folder' and trashed=false"
-  );
-
-  const result = await driveRequest(
-    "https://www.googleapis.com/drive/v3/files?q=" +
-    query + "&fields=files(id,name,mimeType)"
-  );
-
-  return result.files?.[0] || null;
-}
-
-async function createDriveFolder() {
-  return driveRequest("https://www.googleapis.com/drive/v3/files",{
-    method:"POST",
-    headers:{"Content-Type":"application/json"},
-    body:JSON.stringify({
-      name:DRIVE_FOLDER_NAME,
-      mimeType:"application/vnd.google-apps.folder"
-    })
-  });
-}
-
-async function findDriveBackupFile(folderId) {
-  const query = encodeURIComponent(
-    "'" + folderId + "' in parents and name='" +
-    DRIVE_BACKUP_NAME + "' and trashed=false"
-  );
-
-  const result = await driveRequest(
-    "https://www.googleapis.com/drive/v3/files?q=" +
-    query + "&fields=files(id,name,mimeType,modifiedTime)"
-  );
-
-  return result.files?.[0] || null;
-}
-
-async function ensureDriveFolder() {
-  let folder = driveFolderId ? {id:driveFolderId} : null;
-  if (!folder) folder = await findDriveFolder();
-  if (!folder) folder = await createDriveFolder();
-
-  driveFolderId = folder.id;
-  return folder.id;
-}
-
-async function ensureDriveBackupFile() {
-  const folderId = await ensureDriveFolder();
-  const file = await findDriveBackupFile(folderId);
-  driveBackupFileId = file?.id || null;
-  return file;
-}
-
-async function finishDriveConnection() {
-  showDriveMessage("Checking Google Drive...");
-
-  const folderId = await ensureDriveFolder();
-  const file = await findDriveBackupFile(folderId);
-
-  driveFolderId = folderId;
-  driveBackupFileId = file?.id || null;
-
-  saveDriveConnection({
-    connected:true,
-    folderId,
-    backupFileId:driveBackupFileId,
-    connectedAt:new Date().toISOString()
-  });
-
+async function disconnectGoogleDrive() {
+  if (driveRequestInProgress) return;
+  if (!confirm("Disconnect Google Drive from this TradeBook account? Your existing backup files will remain in your Google Drive.")) return;
+  driveRequestInProgress = true;
   updateDriveStatus();
-  showDriveMessage("Google Drive connected successfully.");
+  try {
+    await driveWorkerRequest("/api/drive/disconnect", { method: "POST", body: {} });
+    saveDriveConnection({ connected: false, statusUnavailable: false, googleEmail: null, connectedAt: null, lastBackupAt: null });
+    driveBackupFiles = [];
+    driveBackupFileId = null;
+    renderDriveBackupFiles();
+    showDriveMessage("Google Drive disconnected. Existing backup files remain in your Google Drive.");
+  } catch (error) {
+    showDriveMessage(error.message, true);
+  } finally {
+    driveRequestInProgress = false;
+    updateDriveStatus();
+  }
 }
 
-/* ==========================================
-   DISCONNECT GOOGLE DRIVE
-========================================== */
-
-function disconnectGoogleDrive() {
-  if (!confirm("Disconnect Google Drive from this browser?")) return;
-
-  const token = driveAccessTokenUid === activeStorageUid ? driveAccessToken : null;
-
-  driveAccessToken = null;
-  driveAccessTokenUid = null;
-  driveFolderId = null;
-  driveBackupFileId = null;
-  driveTokenClient = null;
-  driveTokenClientUid = null;
-  drivePendingResolve = null;
-  drivePendingReject = null;
-
-  localStorage.removeItem(accountStorageKey(DRIVE_CONNECTION_KEY));
-
-  if (token && window.google?.accounts?.oauth2) {
-    google.accounts.oauth2.revoke(token,() => {});
-  }
-
+async function refreshDriveBackups() {
+  if (driveRequestInProgress) return;
+  driveRequestInProgress = true;
   updateDriveStatus();
-  showDriveMessage("Google Drive disconnected.");
+  showDriveMessage("Refreshing Google Drive backup list...");
+  try {
+    await loadDriveBackups();
+    showDriveMessage("Google Drive backup list updated.");
+  } catch (error) {
+    showDriveMessage(error.message, true);
+  } finally {
+    driveRequestInProgress = false;
+    updateDriveStatus();
+  }
+}
+
+function clearDriveLinkBeforeAccountDeletion(user) {
+  if (!user) return Promise.reject(new Error("Please sign in again before deleting your account."));
+  return driveWorkerRequest("/api/drive/account-delete", { method: "POST", body: {} }).then(() => {
+    if (activeStorageUid === user.uid) {
+      localStorage.removeItem(accountStorageKey(DRIVE_CONNECTION_KEY));
+    }
+    driveBackupFiles = [];
+    driveBackupFileId = null;
+  });
 }
 
 /* ==========================================
@@ -4872,17 +4877,23 @@ async function createDriveBackupData() {
 
   return {
     app:"TradeBook",
-    version:7,
+    version:8,
     backupDate:new Date().toISOString(),
     trades,
     fields,
+    // Keep the active-mode settings for older restore code and also include
+    // the complete mode map so Intraday, Swing and Long Term settings survive.
     columnSettings:getFieldSettings(),
+    modeFieldSettings:readJSON(MODE_SETTINGS_KEY,{}),
+    legacyFieldSettings:readJSON(SETTINGS_KEY,{}),
     reports:reportData,
     reportSettings,
     brokerData,
     metadata:{
       reportStorage:"IndexedDB + localStorage",
-      tradeModes:["intraday","swing","longterm"]
+      fieldSettingsStorage:"All trading modes",
+      tradeModes:["intraday","swing","longterm"],
+      includesTradeAttachments:true
     }
   };
 }
@@ -4911,6 +4922,16 @@ function validateBackup(data) {
        Array.isArray(data.reportSettings))) {
     throw new Error("Invalid report settings.");
   }
+  if (data.modeFieldSettings !== undefined &&
+      (!data.modeFieldSettings || typeof data.modeFieldSettings !== "object" ||
+       Array.isArray(data.modeFieldSettings))) {
+    throw new Error("Invalid trading-mode field settings.");
+  }
+  if (data.legacyFieldSettings !== undefined &&
+      (!data.legacyFieldSettings || typeof data.legacyFieldSettings !== "object" ||
+       Array.isArray(data.legacyFieldSettings))) {
+    throw new Error("Invalid legacy field settings.");
+  }
 
   data.trades.forEach((trade,index) => {
     if (!trade || typeof trade !== "object" || trade.id == null) {
@@ -4928,147 +4949,56 @@ function validateBackup(data) {
 }
 
 /* ==========================================
-   RESUMABLE DRIVE UPLOAD
-========================================== */
-
-async function startDriveResumableUpload(fileId,folderId,jsonText) {
-  const metadata = fileId
-    ? {name:DRIVE_BACKUP_NAME}
-    : {name:DRIVE_BACKUP_NAME,parents:[folderId]};
-
-  const startUrl = fileId
-    ? "https://www.googleapis.com/upload/drive/v3/files/" +
-      fileId + "?uploadType=resumable"
-    : "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable";
-
-  const startResponse = await fetch(startUrl,{
-    method:fileId ? "PATCH" : "POST",
-    headers:{
-      ...getDriveHeaders(),
-      "Content-Type":"application/json; charset=UTF-8",
-      "X-Upload-Content-Type":"application/json"
-    },
-    body:JSON.stringify(metadata)
-  });
-
-  if (startResponse.status === 401) {
-    driveAccessToken = null;
-    driveAccessTokenUid = null;
-    throw new Error("Drive session expired. Reconnect Google Drive.");
-  }
-
-  if (!startResponse.ok) {
-    throw new Error(
-      "Could not start Google Drive upload: " +
-      await startResponse.text()
-    );
-  }
-
-  const uploadUrl = startResponse.headers.get("Location");
-  if (!uploadUrl) {
-    throw new Error("Google Drive upload session URL is missing.");
-  }
-
-  const uploadResponse = await fetch(uploadUrl,{
-    method:"PUT",
-    headers:{
-      ...getDriveHeaders(),
-      "Content-Type":"application/json"
-    },
-    body:new Blob([jsonText],{type:"application/json"})
-  });
-
-  if (uploadResponse.status === 401) {
-    driveAccessToken = null;
-    driveAccessTokenUid = null;
-    throw new Error("Drive session expired. Reconnect Google Drive.");
-  }
-
-  if (!uploadResponse.ok) {
-    throw new Error(
-      "Backup upload failed: HTTP " +
-      uploadResponse.status + " " +
-      await uploadResponse.text()
-    );
-  }
-
-  return uploadResponse.json();
-}
-
-/* ==========================================
-   BACKUP TO GOOGLE DRIVE
+   BACKUP TO GOOGLE DRIVE - WORKER UPLOAD
 ========================================== */
 
 async function backupToGoogleDrive() {
+  if (driveRequestInProgress) return;
+  driveRequestInProgress = true;
+  updateDriveStatus();
+  setDriveProgress("backup", "Preparing your TradeBook data...");
+  showDriveMessage("Preparing backup...");
   try {
-    showDriveMessage("Preparing backup...");
-    await refreshDriveToken();
-
-    const folderId = await ensureDriveFolder();
-    const existingFile = await findDriveBackupFile(folderId);
     const backup = await createDriveBackupData();
-    const jsonText = JSON.stringify(backup,null,2);
-
-    const result = await startDriveResumableUpload(
-      existingFile?.id || null,
-      folderId,
-      jsonText
-    );
-
-    driveBackupFileId = result.id;
-    const oldConnection = getDriveConnection();
-
-    saveDriveConnection({
-      connected:true,
-      folderId,
-      backupFileId:driveBackupFileId,
-      connectedAt:oldConnection?.connectedAt || new Date().toISOString()
-    });
-
-    if ($("driveBackupInfo")) {
-      $("driveBackupInfo").textContent =
-        "Last backup: " + new Date().toLocaleString();
+    const jsonText = JSON.stringify(backup);
+    const bytes = new TextEncoder().encode(jsonText).byteLength;
+    if (!jsonText || bytes > DRIVE_BACKUP_MAX_BYTES) {
+      throw new Error("Backup is larger than the 40 MB limit supported by the Drive Worker. Reduce attachment sizes and try again.");
     }
 
-    updateDriveStatus();
-    showDriveMessage("Backup completed successfully.");
+    setDriveProgress("backup", "Sending backup data to the secure service...", 0);
+    const result = await driveWorkerRequest("/api/drive/backup", {
+      method: "POST",
+      body: jsonText,
+      onUploadProgress: (loaded, total) => {
+        const percent = total > 0 ? Math.min(100, (loaded / total) * 100) : null;
+        setDriveProgress("backup", "Sending backup data to the secure service...", percent);
+      },
+      onUploadComplete: () => setDriveProgress("backup", "Saving backup in Google Drive...")
+    });
+
+    const file = result.file || {};
+    driveBackupFileId = file.id || null;
+    const old = getDriveConnection() || {};
+    saveDriveConnection({
+      ...old,
+      connected: true,
+      lastBackupAt: file.modifiedTime || new Date().toISOString(),
+      backupFileId: driveBackupFileId,
+      backupFileName: file.name || "TradeLedger-Backup.json"
+    });
+    setDriveProgress("backup", "Backup saved successfully.", 100);
+    await loadDriveBackups({ quiet: true }).catch(() => {});
+    showDriveMessage(`Backup completed successfully${file.name ? `: ${file.name}` : ""}.`);
     showToast("Google Drive backup completed.");
-
-  } catch(error) {
-    console.error(error);
-    showDriveMessage(error.message,true);
+  } catch (error) {
+    console.error("Google Drive backup failed:", error);
+    showDriveMessage(error.message, true);
+    setDriveProgress("backup", "Backup failed.");
+  } finally {
+    driveRequestInProgress = false;
+    updateDriveStatus();
   }
-}
-
-/* ==========================================
-   DOWNLOAD DRIVE BACKUP
-========================================== */
-
-async function downloadDriveBackup() {
-  await refreshDriveToken();
-
-  const file = await ensureDriveBackupFile();
-  if (!file) {
-    throw new Error("TradeBook-Backup.json was not found in Google Drive.");
-  }
-
-  const response = await fetch(
-    "https://www.googleapis.com/drive/v3/files/" +
-    file.id + "?alt=media",
-    {headers:getDriveHeaders()}
-  );
-
-  if (response.status === 401) {
-    driveAccessToken = null;
-    driveAccessTokenUid = null;
-    throw new Error("Google Drive session expired. Reconnect Google Drive.");
-  }
-
-  if (!response.ok) {
-    throw new Error("Could not download backup from Google Drive.");
-  }
-
-  return {file,data:await response.json()};
 }
 
 /* ==========================================
@@ -5131,6 +5061,8 @@ async function applyFullBackupToDatabase(data) {
 
   const restoredSettings = data.reportSettings || {};
   const restoredColumnSettings = data.columnSettings || {};
+  const restoredModeSettings = data.modeFieldSettings || null;
+  const restoredLegacyFieldSettings = data.legacyFieldSettings || {};
   const restoredBroker = data.brokerData || {headings:["Date","Amount Received","Amount Paid"],rows:[],widths:[120,170,150],rowHeights:{},cells:{},columnStyles:{},defaultStyle:{},merges:[]};
   restoredBroker.merges=Array.isArray(restoredBroker.merges)?restoredBroker.merges:[];
 
@@ -5197,32 +5129,65 @@ async function applyFullBackupToDatabase(data) {
   }
   writeJSON(BROKER_DATA_KEY, brokerData);
 
-  saveFieldSettings(restoredColumnSettings);
+  if (restoredModeSettings) {
+    const completeModeSettings = {};
+    ["intraday","swing","longterm"].forEach(mode => {
+      const value = restoredModeSettings[mode];
+      completeModeSettings[mode] = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    });
+    writeJSON(MODE_SETTINGS_KEY, completeModeSettings);
+    writeJSON(SETTINGS_KEY, restoredLegacyFieldSettings);
+  } else {
+    // Compatibility with older v18 backups that stored only the active mode.
+    saveFieldSettings(restoredColumnSettings);
+  }
   saveReportsLocally();
 
   await renderEverything();
 }
 
 async function restoreFromGoogleDrive() {
+  if (driveRequestInProgress) return;
+  const select = $("driveBackupSelect");
+  const fileId = String(select?.value || "").trim();
+  const selectedFile = driveBackupFiles.find(file => file.id === fileId);
+  if (!fileId || !selectedFile) {
+    showDriveMessage("Select a backup file from Google Drive first.", true);
+    return;
+  }
   if (!confirm(
-    "Full Restore will replace current Trades, Fields and Reports " +
-    "with the Google Drive backup. Continue?"
+    `Restore ${selectedFile.name}? This replaces the current Trades, Custom Fields, Reports and Broker Sheet data in this TradeBook account. Continue?`
   )) return;
 
+  driveRequestInProgress = true;
+  updateDriveStatus();
+  setDriveProgress("restore", "Downloading the selected backup...", 0);
+  showDriveMessage("Downloading backup from Google Drive...");
   try {
-    showDriveMessage("Downloading backup...");
-    const {data} = await downloadDriveBackup();
-
+    const result = await driveWorkerRequest("/api/drive/restore", {
+      method: "POST",
+      body: { fileId },
+      onDownloadProgress: (loaded, total) => {
+        const percent = total > 0 ? Math.min(100, (loaded / total) * 100) : null;
+        setDriveProgress("restore", "Downloading the selected backup...", percent);
+      }
+    });
+    const data = result.backup;
     validateBackup(data);
-    showDriveMessage("Validating backup...");
-
+    setDriveProgress("restore", "Validating backup and restoring TradeBook data...");
+    showDriveMessage("Backup downloaded. Restoring your TradeBook data...");
     await applyFullBackupToDatabase(data);
-
-    showDriveMessage("Full Restore completed successfully.");
+    setDriveProgress("restore", "Restore completed successfully.", 100);
+    showDriveMessage(`Restore completed successfully: ${selectedFile.name}`);
     showToast("TradeBook restored from Google Drive.");
-  } catch(error) {
-    console.error(error);
-    showDriveMessage(error.message,true);
+    await refreshDriveBackups().catch(() => {});
+  } catch (error) {
+    console.error("Google Drive restore failed:", error);
+    setDriveProgress("restore", "Restore failed.");
+    showDriveMessage(error.message, true);
+  } finally {
+    driveRequestInProgress = false;
+    updateDriveStatus();
   }
 }
 
@@ -6046,10 +6011,15 @@ function setupEventListeners() {
   $("chartImages")?.addEventListener("change",handleAttachmentChange);
   $("contractNote")?.addEventListener("change",handleAttachmentChange);
 
-  $("connectDriveBtn")?.addEventListener("click",connectGoogleDrive);
-  $("disconnectDriveBtn")?.addEventListener("click",disconnectGoogleDrive);
-  $("driveBackupBtn")?.addEventListener("click",backupToGoogleDrive);
-  $("restoreDriveBackupBtn")?.addEventListener("click",restoreFromGoogleDrive);
+  $("connectDriveBtn")?.addEventListener("click", connectGoogleDrive);
+  $("disconnectDriveBtn")?.addEventListener("click", disconnectGoogleDrive);
+  $("driveBackupBtn")?.addEventListener("click", backupToGoogleDrive);
+  $("refreshDriveBackupsBtn")?.addEventListener("click", refreshDriveBackups);
+  $("restoreDriveBackupBtn")?.addEventListener("click", restoreFromGoogleDrive);
+  $("driveBackupSelect")?.addEventListener("change", event => {
+    driveBackupFileId = event.target.value || null;
+    updateDriveStatus();
+  });
 
   $("reportAddRowBtn")?.addEventListener("click",addReportRow);
   $("reportInsertRowBtn")?.addEventListener("click",() => {
@@ -6290,6 +6260,16 @@ async function startApp() {
 
     await databaseReadyPromise;
 
+    const driveCallbackReturned = new URLSearchParams(window.location.search).get("drive") === "connected";
+    await refreshDriveConnectionStatus({ quiet: true });
+    if (driveCallbackReturned) {
+      const cleanUrl = new URL(window.location.href);
+      cleanUrl.searchParams.delete("drive");
+      window.history.replaceState({}, document.title, cleanUrl.pathname + cleanUrl.search + cleanUrl.hash);
+      if (getDriveConnection()?.connected) showToast("Google Drive connected successfully.");
+      else showDriveMessage("Google authorization returned, but the connection could not be confirmed. Try connecting again.", true);
+    }
+
     if ($("tradeDate") && !$("tradeDate").value) {
       $("tradeDate").value = localDateInputValue();
     }
@@ -6507,22 +6487,14 @@ async function ensureTradeBookStarted(user=auth?.currentUser){
 
 function lockTradeBookDataContext(){
   if(db){try{db.close();}catch(e){} db=null;}
-  // Never carry an OAuth bearer token or pending callback from one Firebase
-  // account into another. The saved folder IDs remain UID-scoped in storage.
-  driveAccessToken=null;
-  driveAccessTokenUid=null;
-  driveTokenClient=null;
-  driveTokenClientUid=null;
-  driveFolderId=null;
+  // Never carry another account's visible Drive state into the next account.
   driveBackupFileId=null;
-  const pendingDriveReject=drivePendingReject;
-  drivePendingResolve=null;
-  drivePendingReject=null;
+  driveBackupFiles=[];
+  driveRequestInProgress=false;
   // Gmail OAuth state is currently unused, but clear it here as a guard
   // against future mail features accidentally reusing another account token.
   gmailAccessToken=null;
   gmailTokenClient=null;
-  if(pendingDriveReject) pendingDriveReject(new Error('TradeBook account changed. Reconnect Google Drive for this account.'));
   databaseReady=false;
   databaseReadyPromise=null;
   tradeBookActiveDataUid=null;
@@ -7606,6 +7578,9 @@ async function verifyDeleteAccountOtpAndDelete(){
 
     clearDeleteAccountOtpTimer();
     deleteAccountOtpIdToken='';
+    // Remove the encrypted Google refresh-token record before deleting Firebase.
+    // If this call fails, stop account deletion so a live Drive token is not orphaned.
+    await clearDriveLinkBeforeAccountDeletion(user);
     await user.delete();
 
     resetDeleteAccountFlow();
@@ -7625,6 +7600,7 @@ async function verifyDeleteAccountOtpAndDelete(){
 async function permanentlyDeleteTradeBookAccount(){
   const user=auth.currentUser;
   if(!user) return;
+  await clearDriveLinkBeforeAccountDeletion(user);
   await user.delete();
   $('emailActionModal')?.classList.add('hidden');
   $('deleteAccountModal')?.classList.add('hidden');
