@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261207-drive-backup-v19";
+const TRADELEDGER_BUILD = "20261207-drive-backup-v20";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -4740,15 +4740,31 @@ function setDriveProgress(kind, message, percent = null) {
   const root = $(kind === "backup" ? "driveBackupProgress" : "driveRestoreProgress");
   const text = $(kind === "backup" ? "driveBackupProgressText" : "driveRestoreProgressText");
   const label = $(kind === "backup" ? "driveBackupProgressPercent" : "driveRestoreProgressPercent");
+  const track = root?.querySelector(".drive-progress-track");
   const fill = $(kind === "backup" ? "driveBackupProgressFill" : "driveRestoreProgressFill");
   if (!root) return;
-  root.classList.remove("hidden");
+  root.classList.remove("hidden", "completed", "failed");
   if (text) text.textContent = message;
+  if (label) label.classList.remove("hidden");
+  if (track) track.classList.remove("hidden");
   if (fill) {
     fill.classList.toggle("indeterminate", percent === null);
     fill.style.width = percent === null ? "36%" : `${Math.max(0, Math.min(100, percent))}%`;
   }
   if (label) label.textContent = percent === null ? "Working" : `${Math.round(percent)}%`;
+}
+
+function finishDriveProgress(kind, message, state = "completed") {
+  const root = $(kind === "backup" ? "driveBackupProgress" : "driveRestoreProgress");
+  const text = $(kind === "backup" ? "driveBackupProgressText" : "driveRestoreProgressText");
+  const label = $(kind === "backup" ? "driveBackupProgressPercent" : "driveRestoreProgressPercent");
+  const track = root?.querySelector(".drive-progress-track");
+  if (!root) return;
+  root.classList.remove("hidden", "completed", "failed");
+  root.classList.add(state === "failed" ? "failed" : "completed");
+  if (text) text.textContent = message;
+  if (label) label.classList.add("hidden");
+  if (track) track.classList.add("hidden");
 }
 
 function hideDriveProgress(kind) {
@@ -4987,14 +5003,14 @@ async function backupToGoogleDrive() {
       backupFileId: driveBackupFileId,
       backupFileName: file.name || "TradeLedger-Backup.json"
     });
-    setDriveProgress("backup", "Backup saved successfully.", 100);
+    finishDriveProgress("backup", "Backup Completed");
     await loadDriveBackups({ quiet: true }).catch(() => {});
     showDriveMessage(`Backup completed successfully${file.name ? `: ${file.name}` : ""}.`);
     showToast("Google Drive backup completed.");
   } catch (error) {
     console.error("Google Drive backup failed:", error);
     showDriveMessage(error.message, true);
-    setDriveProgress("backup", "Backup failed.");
+    finishDriveProgress("backup", "Backup Failed", "failed");
   } finally {
     driveRequestInProgress = false;
     updateDriveStatus();
@@ -5177,13 +5193,13 @@ async function restoreFromGoogleDrive() {
     setDriveProgress("restore", "Validating backup and restoring TradeBook data...");
     showDriveMessage("Backup downloaded. Restoring your TradeBook data...");
     await applyFullBackupToDatabase(data);
-    setDriveProgress("restore", "Restore completed successfully.", 100);
+    finishDriveProgress("restore", "Restore Completed");
     showDriveMessage(`Restore completed successfully: ${selectedFile.name}`);
     showToast("TradeBook restored from Google Drive.");
     await refreshDriveBackups().catch(() => {});
   } catch (error) {
     console.error("Google Drive restore failed:", error);
-    setDriveProgress("restore", "Restore failed.");
+    finishDriveProgress("restore", "Restore Failed", "failed");
     showDriveMessage(error.message, true);
   } finally {
     driveRequestInProgress = false;

@@ -2536,6 +2536,7 @@ body.calendar-top-level-active .app-container {
 .drive-progress-track{height:11px;overflow:hidden;border:1px solid #49617b;border-radius:20px;background:#1c2b3e}
 .drive-progress-fill{display:block;height:100%;width:0;border-radius:20px;background:linear-gradient(90deg,#12c76a,#5deb85);transition:width .15s ease}
 .drive-progress-fill.indeterminate{width:36%;animation:driveProgressMove 1.2s ease-in-out infinite alternate}
+.drive-progress.completed{border-color:#1f8a55;background:#09251b}.drive-progress.completed .drive-progress-heading{color:#72e6a0;font-weight:700}.drive-progress.failed{border-color:#a64a55;background:#2a1118}.drive-progress.failed .drive-progress-heading{color:#ff9aa5;font-weight:700}
 @keyframes driveProgressMove{from{transform:translateX(0)}to{transform:translateX(175%)}}
 .drive-bottom-info{padding:14px 16px;border:1px solid var(--border);border-radius:12px;background:var(--panel)}
 .drive-bottom-info>p:first-child{line-height:1.5;overflow-wrap:anywhere}

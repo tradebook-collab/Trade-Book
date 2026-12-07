@@ -535,13 +535,16 @@ async function handleApi(request, env) {
       if (new TextEncoder().encode(raw).byteLength > MAX_BACKUP_BYTES) {
         return jsonResponse(request, env, { ok: false, error: "The selected backup is larger than the supported restore size." }, 413);
       }
-      let backup;
-      try { backup = JSON.parse(raw); }
-      catch (_) { return jsonResponse(request, env, { ok: false, error: "The selected Drive file is not valid TradeBook JSON." }, 422); }
-      if (!backup || typeof backup !== "object" || Array.isArray(backup) || backup.app !== "TradeBook" || !Array.isArray(backup.trades) || !Array.isArray(backup.fields)) {
+      let backupData;
+      try {
+        backupData = JSON.parse(raw);
+      } catch (_) {
+        return jsonResponse(request, env, { ok: false, error: "The selected Drive file is not valid TradeBook JSON." }, 422);
+      }
+      if (!backupData || typeof backupData !== "object" || Array.isArray(backupData) || backupData.app !== "TradeBook" || !Array.isArray(backupData.trades) || !Array.isArray(backupData.fields)) {
         return jsonResponse(request, env, { ok: false, error: "Invalid TradeBook backup file." }, 422);
       }
-      return jsonResponse(request, env, { ok: true, backup });
+      return jsonResponse(request, env, { ok: true, backup: backupData });
     }
 
     return jsonResponse(request, env, { ok: false, error: "Route not found." }, 404);

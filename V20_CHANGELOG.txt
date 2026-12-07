@@ -1,0 +1,26 @@
+TradeBook v20 - Google Drive Backup/Restore UI and Restore Error Fixes
+====================================================================
+
+Changes:
+- Successful backup now ends with a clear “Backup Completed” status; the 100%
+  percentage and progress bar are hidden after completion.
+- Successful restore now ends with “Restore Completed”; the 100% percentage and
+  progress bar are hidden after completion.
+- Failed operations show a terminal Failed state instead of the misleading
+  “Working” label and indeterminate progress animation.
+- Hardened the Drive Worker restore JSON parsing/response to use the explicit
+  backupData variable and return it as the `backup` response property.
+- Bumped app asset and service-worker cache version to v20.
+
+Preserved:
+- IndexedDB database name/schema and existing stores.
+- Existing OTP/Brevo worker.js and Firebase configuration.
+- Other TradeBook sections and features.
+
+Important:
+- Deploy tradebook-drive-worker.js to the separate Cloudflare Worker named
+  tradebook-drive. Do not replace the OTP worker.js.
+- Deploy the app files to GitHub Pages.
+- End-to-end restore must be tested with a small test account and a safety
+  backup first; this environment cannot access the user's live Firebase or
+  Google Drive accounts.
