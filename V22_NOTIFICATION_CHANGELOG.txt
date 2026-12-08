@@ -1,0 +1,18 @@
+TradeBook v22 - Notification-only update
+
+Added only the browser/PWA push notification integration:
+- Firebase Messaging compat SDK 10.14.1
+- VAPID + deployed Notification Worker configuration file
+- Notification permission / registration / unregister controls
+- Existing service-worker.js extended for FCM background messages
+- Foreground notification handling and local recent notification list
+
+Preserved from v22:
+- Existing TradeBook app features and UI outside the Notifications page
+- Existing Firebase Authentication configuration and OTP flow
+- Existing IndexedDB database name, stores, and data logic
+- Existing Corporate Actions features
+- Existing Google Drive backup files and Worker
+- Existing manifest, icons, verify page, and other assets
+
+No live FCM delivery is claimed until the Web Push public VAPID key is entered, files are deployed, users grant permission, and a real send test succeeds.

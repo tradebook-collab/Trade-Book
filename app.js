@@ -700,6 +700,7 @@ function setTradingMode(mode) {
     $("notificationsPage")?.classList.remove("hidden");
     document.body.classList.remove("tradebook-home-active", "graph-top-level-active", "calendar-top-level-active");
     currentSection = "notificationsPage";
+    initializeTradeBookNotificationPage();
     return;
   }
 
@@ -7424,6 +7425,228 @@ function showFirebaseResetSent(email){
   $('authResetMessage').textContent = `Password reset email sent to ${email}. Open it and follow the TradeBook reset page.`;
 }
 
+
+/* ==========================================
+   TRADEBOOK PUSH NOTIFICATIONS (FCM)
+   This module is isolated from the trading database and existing auth flows.
+   Notification settings/history use localStorage only; IndexedDB is untouched.
+========================================== */
+const TRADEBOOK_FCM_VAPID_PUBLIC_KEY = String(window.TRADEBOOK_FCM_CONFIG?.vapidPublicKey || '').trim();
+const TRADEBOOK_FCM_API_BASE = String(window.TRADEBOOK_FCM_CONFIG?.apiBaseUrl || '').trim().replace(/\/$/, '');
+const TRADEBOOK_FCM_HISTORY_KEY = 'TradeBookNotificationHistory';
+
+function tradeBookNotificationHistory(){
+  try {
+    const value = JSON.parse(localStorage.getItem(TRADEBOOK_FCM_HISTORY_KEY) || '[]');
+    return Array.isArray(value) ? value : [];
+  } catch(error) {
+    console.warn('Could not read TradeBook notification history:', error);
+    return [];
+  }
+}
+
+function renderTradeBookNotificationHistory(){
+  const host = $('notificationHistoryList');
+  if(!host) return;
+  const list = tradeBookNotificationHistory();
+  if(!list.length){
+    host.innerHTML = '<div class="notification-empty">No notifications received while the app was open.</div>';
+    return;
+  }
+  host.innerHTML = list.map(item => {
+    const date = new Date(item.receivedAt);
+    const dateText = Number.isNaN(date.getTime()) ? '' : date.toLocaleString();
+    return `<article class="notification-history-item ${item.read ? '' : 'unread'}">\
+      <div><strong>${escapeHtml(item.title || 'TradeBook Notification')}</strong>\
+      <p>${escapeHtml(item.body || '')}</p><small>${escapeHtml(dateText)}</small></div>\
+      <button type="button" class="text-btn" data-notification-read="${escapeHtml(item.id || '')}">${item.read ? 'Read' : 'Mark Read'}</button></article>`;
+  }).join('');
+  host.querySelectorAll('[data-notification-read]').forEach(button => {
+    button.addEventListener('click', () => {
+      const id = button.dataset.notificationRead;
+      const updated = tradeBookNotificationHistory().map(item => item.id === id ? {...item, read:true} : item);
+      try { localStorage.setItem(TRADEBOOK_FCM_HISTORY_KEY, JSON.stringify(updated)); }
+      catch(error) { console.warn('Could not update notification history:', error); }
+      renderTradeBookNotificationHistory();
+    });
+  });
+}
+
+function saveTradeBookNotification(item){
+  try {
+    const list = tradeBookNotificationHistory();
+    list.unshift({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2,8)}`,
+      title: String(item.title || 'TradeBook Notification').slice(0,100),
+      body: String(item.body || '').slice(0,1000),
+      url: String(item.url || TRADEBOOK_APP_URL),
+      receivedAt: new Date().toISOString(),
+      read: false
+    });
+    localStorage.setItem(TRADEBOOK_FCM_HISTORY_KEY, JSON.stringify(list.slice(0,100)));
+    renderTradeBookNotificationHistory();
+  } catch(error) {
+    console.warn('Could not save TradeBook notification history:', error);
+  }
+}
+
+function setTradeBookFcmStatus(message, isError=false){
+  const element = $('fcmPermissionStatus');
+  if(element){
+    element.textContent = message;
+    element.classList.toggle('fcm-status-error', Boolean(isError));
+  }
+}
+
+function bindTradeBookForegroundMessaging(){
+  const user = auth?.currentUser;
+  if(!user || !window.firebase?.messaging || window.__tradeBookFcmForegroundBound) return;
+  if(typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+  if(!localStorage.getItem(`TradeBookFCMToken:${user.uid}`)) return;
+  try {
+    const messaging = firebase.messaging();
+    window.__tradeBookFcmForegroundBound = true;
+    window.__tradeBookFcmUnsubscribe = messaging.onMessage(async payload => {
+      const notification = payload?.notification || {};
+      const data = payload?.data || {};
+      const title = notification.title || data.title || 'TradeBook Notification';
+      const body = notification.body || data.body || 'You have a new TradeBook update.';
+      const targetUrl = data.url || TRADEBOOK_APP_URL;
+      saveTradeBookNotification({title, body, url:targetUrl});
+      try {
+        const registration = await navigator.serviceWorker.ready;
+        await registration.showNotification(title, {
+          body,
+          icon: './icon-192.png',
+          badge: './favicon-64.png',
+          tag: 'tradebook-foreground-notification',
+          data: { url: targetUrl, tradeBookLocal: true }
+        });
+      } catch(error) {
+        console.warn('Could not display foreground push notification:', error);
+      }
+    });
+  } catch(error) {
+    window.__tradeBookFcmForegroundBound = false;
+    console.warn('Could not attach foreground FCM listener:', error);
+  }
+}
+
+async function enableTradeBookPushNotifications(){
+  const user = auth?.currentUser;
+  if(!user){ setTradeBookFcmStatus('Please sign in to TradeBook first.', true); return; }
+  if(user.emailVerified !== true){ setTradeBookFcmStatus('Verify your TradeBook email before enabling notifications.', true); return; }
+  if(!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)){
+    setTradeBookFcmStatus('Push notifications are not supported by this browser.', true);
+    return;
+  }
+  if(!window.firebase?.messaging){ setTradeBookFcmStatus('Firebase Messaging did not load. Check your connection and reload.', true); return; }
+  if(!TRADEBOOK_FCM_VAPID_PUBLIC_KEY || TRADEBOOK_FCM_VAPID_PUBLIC_KEY.includes('PASTE_')){
+    setTradeBookFcmStatus('Setup required: add the Firebase Web Push public VAPID key in fcm-config.js.', true);
+    return;
+  }
+  if(!TRADEBOOK_FCM_API_BASE || !/^https:\/\//i.test(TRADEBOOK_FCM_API_BASE)){
+    setTradeBookFcmStatus('The notification Worker URL is missing or invalid in fcm-config.js.', true);
+    return;
+  }
+
+  const button = $('enablePushNotificationsBtn');
+  if(button){ button.disabled = true; button.textContent = 'Enabling...'; }
+  try {
+    // Ask permission immediately inside the user's button click before any async setup.
+    const permission = await Notification.requestPermission();
+    if(permission !== 'granted') throw new Error('Notification permission was not granted. Enable it in browser settings.');
+
+    const supported = typeof firebase.messaging.isSupported === 'function'
+      ? await firebase.messaging.isSupported()
+      : true;
+    if(!supported) throw new Error('Firebase Cloud Messaging is not supported by this browser.');
+
+    const registration = await navigator.serviceWorker.ready;
+    const messaging = firebase.messaging();
+    const token = await messaging.getToken({
+      vapidKey: TRADEBOOK_FCM_VAPID_PUBLIC_KEY,
+      serviceWorkerRegistration: registration
+    });
+    if(!token) throw new Error('Firebase did not return an FCM device token.');
+
+    const idToken = await user.getIdToken(true);
+    const response = await fetch(`${TRADEBOOK_FCM_API_BASE}/register`, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ idToken, fcmToken: token, platform: /android/i.test(navigator.userAgent) ? 'android-pwa-or-web' : 'web' })
+    });
+    const result = await response.json().catch(() => ({}));
+    if(!response.ok || result.success !== true){
+      throw new Error(result.message || result.error || `Notification registration failed (${response.status}).`);
+    }
+
+    localStorage.setItem(`TradeBookFCMToken:${user.uid}`, token);
+    bindTradeBookForegroundMessaging();
+    setTradeBookFcmStatus('Notifications enabled. This device is registered with TradeBook.');
+  } catch(error) {
+    console.error('TradeBook notification enable failed:', error);
+    setTradeBookFcmStatus(error.message || 'Could not enable notifications.', true);
+  } finally {
+    if(button){ button.disabled = false; button.textContent = 'Enable Notifications'; }
+  }
+}
+
+async function disableTradeBookPushNotifications(){
+  const user = auth?.currentUser;
+  if(!user){ setTradeBookFcmStatus('Please sign in to TradeBook first.', true); return; }
+  const key = `TradeBookFCMToken:${user.uid}`;
+  const existingToken = localStorage.getItem(key) || '';
+  const button = $('disablePushNotificationsBtn');
+  if(button){ button.disabled = true; button.textContent = 'Turning Off...'; }
+  try {
+    if(existingToken && TRADEBOOK_FCM_API_BASE){
+      const idToken = await user.getIdToken(true);
+      const response = await fetch(`${TRADEBOOK_FCM_API_BASE}/unregister`, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({idToken, fcmToken:existingToken})
+      });
+      const result = await response.json().catch(() => ({}));
+      if(!response.ok || result.success !== true){
+        throw new Error(result.message || result.error || `Could not unregister this device (${response.status}).`);
+      }
+    }
+    if(window.__tradeBookFcmUnsubscribe){
+      try { window.__tradeBookFcmUnsubscribe(); } catch(error) { console.warn('Could not detach FCM foreground listener:', error); }
+      window.__tradeBookFcmUnsubscribe = null;
+    }
+    if(window.firebase?.messaging){
+      const supported = typeof firebase.messaging.isSupported === 'function'
+        ? await firebase.messaging.isSupported()
+        : true;
+      if(supported) await firebase.messaging().deleteToken();
+    }
+    localStorage.removeItem(key);
+    window.__tradeBookFcmForegroundBound = false;
+    setTradeBookFcmStatus('Push notifications have been turned off for this device. Browser permission can be changed in browser settings.');
+  } catch(error) {
+    console.error('TradeBook notification disable failed:', error);
+    setTradeBookFcmStatus(error.message || 'Could not turn off notifications. Please retry.', true);
+  } finally {
+    if(button){ button.disabled = false; button.textContent = 'Turn Off on This Device'; }
+  }
+}
+
+function initializeTradeBookNotificationPage(){
+  renderTradeBookNotificationHistory();
+  const user = auth?.currentUser;
+  const enabled = Boolean(user && localStorage.getItem(`TradeBookFCMToken:${user.uid}`));
+  if(typeof Notification !== 'undefined' && Notification.permission === 'denied'){
+    setTradeBookFcmStatus('Notifications are blocked in browser settings. Allow them in site settings to continue.', true);
+  } else if(enabled){
+    setTradeBookFcmStatus('This device is registered for TradeBook notifications.');
+    bindTradeBookForegroundMessaging();
+  } else {
+    setTradeBookFcmStatus('Notifications are not enabled on this device.');
+  }
+}
+
 function setupTopbarAndAccountNavigation(){
   if(window.__tradeBookTopbarAccountBound) return;
   window.__tradeBookTopbarAccountBound = true;
@@ -7436,6 +7659,12 @@ function setupTopbarAndAccountNavigation(){
   $("notificationsBackBtn")?.addEventListener("click", (event) => {
     event.preventDefault();
     showTradeBookHome();
+  });
+  $("enablePushNotificationsBtn")?.addEventListener("click", enableTradeBookPushNotifications);
+  $("disablePushNotificationsBtn")?.addEventListener("click", disableTradeBookPushNotifications);
+  $("clearNotificationHistoryBtn")?.addEventListener("click", () => {
+    try { localStorage.removeItem(TRADEBOOK_FCM_HISTORY_KEY); } catch(error) { console.warn(error); }
+    renderTradeBookNotificationHistory();
   });
 
   $("newTradeBtn")?.addEventListener("click", (event) => {
@@ -7673,6 +7902,7 @@ async function setupTradeBookAuth(){
         if(auth?.currentUser?.uid !== user.uid) return;
         syncAccountUI(user);
         closeAuthGate();
+        bindTradeBookForegroundMessaging();
       }catch(error){
         console.error('Account data initialization failed:',error);
         if(auth?.currentUser?.uid === user.uid){

@@ -1,0 +1,36 @@
+TRADEBOOK v22 - NOTIFICATION-ONLY UPDATE
+
+What changed
+- Added Firebase Cloud Messaging support for the existing TradeBook website / Android-installed PWA.
+- Added Enable Notifications / Turn Off controls on the existing Notifications page.
+- Added foreground notification handling and a small local recent-notifications list.
+- Extended the existing service-worker.js; no second service worker is created.
+- Added fcm-config.js. The deployed Worker URL is already set to:
+  https://tradebook-notification.tradebook2009.workers.dev
+
+ONE REQUIRED VALUE BEFORE DEPLOYMENT
+1. Open Firebase Console > Project settings > Cloud Messaging > Web Push certificates.
+2. Copy the PUBLIC key (VAPID public key). Do not copy any private key or service-account JSON.
+3. Open fcm-config.js and replace only the text:
+   PASTE_YOUR_FIREBASE_WEB_PUSH_PUBLIC_VAPID_KEY_HERE
+   with the public VAPID key. Keep the quote marks.
+
+DEPLOYMENT
+1. Keep a copy of the current v22 ZIP and confirm your existing backup is current.
+2. Upload the contents of this ZIP to the same GitHub Pages repository / Trade-Book site, replacing the app files.
+3. Do not delete or rename the existing Firebase config, verify.html, worker.js, or tradebook-drive-worker.js. They are included unchanged.
+4. Open the TradeBook website, sign in, open Notifications, and tap Enable Notifications.
+5. Allow browser notifications when prompted. The page should report that this device is registered.
+6. The earlier Notification Center preview package used a placeholder Worker URL. If you have not changed that URL yet, deploy the companion TradeBook_Notification_Center_Ready.zip to the existing tradebook-notification-center static site. It points to the live Worker URL.
+7. Use Notification Center to send a test to this account only. Test All Users only after the single-user test succeeds.
+
+DATA PRESERVATION
+- No IndexedDB schema, database name, object store, trade data, backup code, OTP code, or Google Drive Worker is modified.
+- Notification settings and the recent foreground message list use separate localStorage keys.
+- The service worker cache name is bumped so the updated app shell can be fetched; it deletes only old cache entries beginning with tradebook-pwa-.
+
+LIMITATIONS / TEST NOTES
+- Push notifications require HTTPS, a supported browser, internet access, and permission.
+- This ZIP targets the TradeBook GitHub Pages website and its installed Android PWA in Chrome. It does not add native Firebase Messaging to a separately compiled Android APK.
+- The recent list records notifications received while TradeBook is open; background notification delivery is handled by the service worker / FCM and is not retroactively added to that local list.
+- Real FCM delivery must be verified after the public VAPID key is filled in and this ZIP is deployed.

@@ -2644,3 +2644,23 @@ body.calendar-top-level-active .app-container {
 .ca-detail-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap}
 .ca-top-back-btn{min-height:36px;padding:7px 12px;white-space:nowrap}
 @media(max-width:700px){.ca-detail-actions{width:100%;justify-content:space-between}.ca-top-back-btn{margin-left:auto}}
+
+
+/* TradeBook push-notification UI (isolated addition) */
+.notification-settings-card{max-width:760px;margin-bottom:22px;align-items:flex-start;}
+.notification-settings-content{min-width:0;flex:1;}
+.fcm-status{margin:12px 0!important;padding:10px 12px;border-radius:10px;background:rgba(30,167,255,.09);border:1px solid rgba(30,167,255,.22);font-size:14px;line-height:1.45;}
+.fcm-status.fcm-status-error{background:rgba(255,177,70,.09);border-color:rgba(255,177,70,.35);}
+.notification-settings-content button{margin:8px 8px 0 0;}
+.notification-history-section{max-width:760px;margin-top:24px;}
+.notification-history-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;}
+.notification-history-heading h3{margin:0;font-size:20px;}
+.notification-history-note{color:var(--muted);font-size:12px;margin:8px 0 0;}
+.notification-history-list{display:grid;gap:10px;margin-top:12px;}
+.notification-history-item{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:14px;background:var(--panel);border:1px solid var(--border);border-radius:12px;}
+.notification-history-item.unread{border-color:rgba(30,167,255,.55);}
+.notification-history-item p{margin:6px 0;color:var(--muted);overflow-wrap:anywhere;}
+.notification-history-item small,.notification-footnote{color:var(--muted);font-size:12px;}
+.notification-empty{padding:22px;text-align:center;color:var(--muted);background:var(--panel);border:1px dashed var(--border);border-radius:12px;}
+.notification-footnote{max-width:760px;margin-top:18px;line-height:1.5;}
+@media(max-width:600px){.notification-history-item{flex-direction:column}.notification-history-heading{align-items:flex-start}}
