@@ -1,36 +1,48 @@
-TRADEBOOK v22 - NOTIFICATION-ONLY UPDATE
+TRADEBOOK v23 - NOTIFICATION INBOX UPDATE
 
-What changed
-- Added Firebase Cloud Messaging support for the existing TradeBook website / Android-installed PWA.
-- Added Enable Notifications / Turn Off controls on the existing Notifications page.
-- Added foreground notification handling and a small local recent-notifications list.
-- Extended the existing service-worker.js; no second service worker is created.
-- Added fcm-config.js. The deployed Worker URL is already set to:
-  https://tradebook-notification.tradebook2009.workers.dev
+WHAT CHANGED
+- New Notifications page with one ON/OFF switch.
+- All / Unread / Read message filters and unread markers.
+- Clicking a message opens its Notification Detail page with title, complete message, received date/time, and optional Open Link action.
+- Push messages received while TradeBook is closed are saved by the existing service worker into a separate notification inbox database.
+- Tapping an Android/browser push opens TradeBook at that message's detail page.
+- Notification records are scoped by Firebase UID; broadcast notices are visible to every signed-in account on that device.
+- TradeBookDB, trade records, report data, OTP, and Google Drive app files remain unchanged.
 
-ONE REQUIRED VALUE BEFORE DEPLOYMENT
+BEFORE DEPLOYMENT - CHECK THE PUBLIC VAPID KEY
 1. Open Firebase Console > Project settings > Cloud Messaging > Web Push certificates.
-2. Copy the PUBLIC key (VAPID public key). Do not copy any private key or service-account JSON.
-3. Open fcm-config.js and replace only the text:
-   PASTE_YOUR_FIREBASE_WEB_PUSH_PUBLIC_VAPID_KEY_HERE
-   with the public VAPID key. Keep the quote marks.
+2. Copy the PUBLIC Web Push/VAPID key only.
+3. Open fcm-config.js and replace PASTE_YOUR_FIREBASE_WEB_PUSH_PUBLIC_VAPID_KEY_HERE with that public key. Keep the quote marks.
+4. Do not paste a private VAPID key or service-account JSON into the website files.
 
-DEPLOYMENT
-1. Keep a copy of the current v22 ZIP and confirm your existing backup is current.
-2. Upload the contents of this ZIP to the same GitHub Pages repository / Trade-Book site, replacing the app files.
-3. Do not delete or rename the existing Firebase config, verify.html, worker.js, or tradebook-drive-worker.js. They are included unchanged.
-4. Open the TradeBook website, sign in, open Notifications, and tap Enable Notifications.
-5. Allow browser notifications when prompted. The page should report that this device is registered.
-6. The earlier Notification Center preview package used a placeholder Worker URL. If you have not changed that URL yet, deploy the companion TradeBook_Notification_Center_Ready.zip to the existing tradebook-notification-center static site. It points to the live Worker URL.
-7. Use Notification Center to send a test to this account only. Test All Users only after the single-user test succeeds.
+DEPLOY THE TRADEBOOK WEBSITE
+1. Keep a backup of the currently deployed files and confirm your TradeBook data backup is current.
+2. Upload the contents of the TradeBook_v23_Notification_Inbox folder to the existing GitHub Pages Trade-Book repository, replacing the matching app files.
+3. Do not remove or rename firebase-config.js, fcm-config.js, verify.html, worker.js, or tradebook-drive-worker.js.
+4. Keep your real VAPID public key in fcm-config.js; this package retains the VAPID placeholder from the uploaded source ZIP because that source did not contain the actual key.
+5. Open TradeBook, sign in, open Notifications, and confirm the new page loads.
+
+DEPLOY THE COMPANION NOTIFICATION WORKER - REQUIRED FOR MULTI-ACCOUNT FIX
+1. Open Cloudflare Dashboard > Workers & Pages > tradebook-notification.
+2. Open Edit code.
+3. Replace that Worker code with Cloudflare_Notification_Worker/tradebook-notification-worker.js from this ZIP, then Deploy.
+4. Do not deploy this file to tradebook-otp, tradebook-drive, or tradebook-notification-center.
+5. Keep existing Cloudflare secrets FIREBASE_SERVICE_ACCOUNT_JSON and ADMIN_UIDS unchanged. No service-account JSON or secret value is included in this ZIP.
+6. After deploying, sign in to each TradeBook account on the device. For any account already marked ON from the older build, switch Notifications OFF once and then ON again, so the device registration is re-saved using the account-specific Worker key. Repeat for each account that should be listed in Notification Center.
+7. In Notification Center, press Load Users. It should list each account that has an active device registration.
+
+IMPORTANT BEHAVIOUR
+- The same physical FCM token can be stored under more than one Firebase UID. A targeted send is saved under the selected user's UID. All Users sends are stored as a shared broadcast entry on each receiving device.
+- Turning notifications OFF unregisters only the signed-in account's UID + token association. The browser's FCM token is intentionally not deleted, because another TradeBook account on the same device may still use it.
+- The optional link is shown inside Notification Detail only when the sender supplied a valid HTTPS URL. Tapping Open Link opens that link.
+- The Cloudflare Worker stores each successful send in Firestore collection notificationMessages and exposes GET /notifications for the signed-in account. This allows the inbox to load the account's server-side message history, not only messages seen while the app was open.
+- Firestore security rules can remain deny-by-default; the Worker uses its configured service account for server-side history access.
 
 DATA PRESERVATION
-- No IndexedDB schema, database name, object store, trade data, backup code, OTP code, or Google Drive Worker is modified.
-- Notification settings and the recent foreground message list use separate localStorage keys.
-- The service worker cache name is bumped so the updated app shell can be fetched; it deletes only old cache entries beginning with tradebook-pwa-.
+- TradeBookDB name and its existing trading object stores are not modified, cleared, or migrated by this notification update.
+- Notifications use the separate TradeBookNotificationInboxDB database.
+- OTP worker.js and Google Drive tradebook-drive-worker.js in the TradeBook app folder are retained unchanged.
+- The companion notification Worker is a separate file and does not affect OTP or Drive Workers.
 
-LIMITATIONS / TEST NOTES
-- Push notifications require HTTPS, a supported browser, internet access, and permission.
-- This ZIP targets the TradeBook GitHub Pages website and its installed Android PWA in Chrome. It does not add native Firebase Messaging to a separately compiled Android APK.
-- The recent list records notifications received while TradeBook is open; background notification delivery is handled by the service worker / FCM and is not retroactively added to that local list.
-- Real FCM delivery must be verified after the public VAPID key is filled in and this ZIP is deployed.
+LIVE TESTS STILL REQUIRED
+This package has been statically checked, but real Firebase/FCM delivery, browser permission prompts, Android PWA background delivery, Firestore migration, and Notification Center sends must be tested after both deployments. The package does not claim those live integrations have been verified in this environment.

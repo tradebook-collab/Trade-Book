@@ -1,25 +1,26 @@
-TradeBook v22 Notification-only update - QA results
+TradeBook v23 Notification Inbox - QA results
 
-PASSED (local/static checks)
-- app.js JavaScript syntax: node --check
-- service-worker.js JavaScript syntax: node --check
-- index.html parsed; no duplicate element IDs
-- CSS brace balance: 0
-- ZIP integrity: passed
-- Existing v22 source files not changed by notification update: 19 of 23 files retained byte-for-byte
-- IndexedDB database name and schema code retained from v22; no database migration, deletion, or clear added
-- Existing OTP/Brevo Worker source and Google Drive Worker source retained byte-for-byte
-- Notification API base URL set to https://tradebook-notification.tradebook2009.workers.dev
+PASSED - LOCAL / STATIC CHECKS
+- app.js parses with Node.js syntax check.
+- service-worker.js parses with Node.js syntax check.
+- Existing worker.js (OTP) and tradebook-drive-worker.js parse with Node.js syntax checks.
+- Companion tradebook-notification-worker.js parses with Node.js syntax check.
+- index.html parsed successfully; no duplicate IDs.
+- Notification page contains the list, detail, switch, filters, and link controls.
+- CSS brace counts are balanced.
+- ZIP integrity check passed.
+- TradeBookDB and its existing trading data code were not changed by this notification patch.
+- Existing OTP worker.js and Google Drive worker source were retained byte-for-byte.
 
-OWNER CONFIGURATION / LIVE TEST STILL REQUIRED
-- Replace the VAPID public-key placeholder in fcm-config.js with the project's Firebase Web Push public key
-- Deploy the contents of this ZIP to the existing TradeBook GitHub Pages repository
-- Register the browser/PWA device using the Notifications page
-- Confirm Firestore device registration succeeds
-- Publish the companion Notification Center Worker-URL fix if the earlier preview site still contains its placeholder
-- Send one single-user test push, then test background delivery and Android PWA delivery
+REQUIRES OWNER DEPLOYMENT / LIVE TEST
+- Insert the actual Firebase Web Push public VAPID key into fcm-config.js. Uploaded source ZIP had the placeholder.
+- Deploy the contents of TradeBook_v23_Notification_Inbox to the existing GitHub Pages repository.
+- Deploy the companion Worker file only to Cloudflare Worker tradebook-notification; retain FIREBASE_SERVICE_ACCOUNT_JSON and ADMIN_UIDS secrets.
+- Re-register each desired account once by toggling notifications OFF then ON after Worker deployment.
+- Confirm Notification Center Load Users lists each account.
+- Test targeted notification, All Users broadcast, optional link opening, foreground delivery, background delivery, and Android PWA delivery.
 
 NOT CLAIMED AS TESTED
-- No live FCM notification was sent during this package build
-- No real Android device/browser permission prompt was exercised in this build environment
-- Notification history list stores messages received while the app is open; background delivery is displayed by FCM but is not backfilled into that list
+- No live Firebase/FCM request was issued from this environment.
+- No physical Android device/browser permission prompt was exercised.
+- Firestore legacy-device migration was statically reviewed but not run against the user's live project.

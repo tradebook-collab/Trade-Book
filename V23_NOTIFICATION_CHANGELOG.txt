@@ -1,0 +1,21 @@
+TradeBook v23 Notification Inbox Update
+
+Notification UI
+- Replaced the separate Enable / Turn Off buttons with one accessible ON/OFF switch.
+- Added All / Unread / Read filters, unread indicators, and Mark all as read.
+- Added a Notification Detail view showing title, complete message, received date/time, and an optional HTTPS link with an Open Link action. The link area is hidden when the sender did not include a valid link.
+- Added Previous / Next navigation between notification details.
+
+Notification storage and delivery
+- Added a dedicated TradeBookNotificationInboxDB IndexedDB database and notifications object store.
+- Foreground and background push messages are saved to the inbox, partitioned by recipient Firebase UID; broadcast messages use a shared * inbox record.
+- Push taps open TradeBook to the relevant notification detail page.
+- Kept TradeBookDB and all trading/account data stores unchanged.
+- Kept the existing OTP and Google Drive worker files in the app folder unchanged.
+
+Companion Cloudflare Worker
+- Included a separate Cloudflare_Notification_Worker/tradebook-notification-worker.js.
+- Device registrations are now keyed by SHA-256(uid + ':' + FCM token), so two TradeBook accounts on one browser/device no longer overwrite each other's registration.
+- Existing legacy hash(token) records are migrated to the account-specific key on next registration.
+- Targeted messages include targetUid; All Users sends are tagged as a shared broadcast inbox item.
+- This companion file must be deployed only to the existing tradebook-notification Worker, not to tradebook-otp or tradebook-drive.

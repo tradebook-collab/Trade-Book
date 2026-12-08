@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TradeBook">
-  <link rel="manifest" href="manifest.json?v=20261208-notification-v22.1">
+  <link rel="manifest" href="manifest.json?v=20261208-notification-v23.0">
   <script>
     // Capture the browser install event before the larger application scripts load.
     // app.js consumes this saved event from the TradeBook Install App button.
@@ -25,12 +25,12 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261208-notification-v22.1">
+  <link rel="stylesheet" href="style.css?v=20261208-notification-v23.0">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
-  <script src="firebase-config.js?v=20261208-notification-v22.1"></script>
-  <script src="fcm-config.js?v=20261208-notification-v22.1"></script>
+  <script src="firebase-config.js?v=20261208-notification-v23.0"></script>
+  <script src="fcm-config.js?v=20261208-notification-v23.0"></script>
 
 </head>
 <body>
@@ -425,26 +425,50 @@
   </section>
 
   <section id="notificationsPage" class="notifications-page hidden">
-    <div class="notifications-header">
-      <button id="notificationsBackBtn" class="icon-btn" type="button" aria-label="Back">‹</button>
-      <div><h2>Notifications</h2><p>TradeBook updates</p></div>
-    </div>
-    <div class="notification-card notification-settings-card">
-      <div class="notification-icon">🔔</div>
-      <div class="notification-settings-content">
-        <h3>Push Notifications</h3>
-        <p>Enable notifications on this website or your installed Android PWA to receive TradeBook updates.</p>
-        <p id="fcmPermissionStatus" class="fcm-status" role="status" aria-live="polite">Notifications are not enabled on this device.</p>
-        <button id="enablePushNotificationsBtn" class="primary-btn" type="button">Enable Notifications</button>
-        <button id="disablePushNotificationsBtn" class="secondary-btn" type="button">Turn Off on This Device</button>
+    <section id="notificationListView" class="notification-view">
+      <div class="notifications-header">
+        <button id="notificationsBackBtn" class="icon-btn notification-back" type="button" aria-label="Back to Home">‹</button>
+        <div><h2>Notifications</h2><p>Manage your TradeBook notifications</p></div>
       </div>
-    </div>
-    <section class="notification-history-section">
-      <div class="notification-history-heading"><h3>Recent Notifications</h3><button id="clearNotificationHistoryBtn" class="text-btn" type="button">Clear History</button></div>
-      <p class="notification-history-note">This list records notifications received while TradeBook is open on this device.</p>
-      <div id="notificationHistoryList" class="notification-history-list"><div class="notification-empty">No notifications received while the app was open.</div></div>
+      <div class="notification-card notification-settings-card notification-settings-modern">
+        <div class="notification-icon notification-icon-modern" aria-hidden="true">🔔</div>
+        <div class="notification-settings-content">
+          <div class="notification-settings-row">
+            <div><h3>Notifications</h3><p>Receive updates, alerts and important messages from TradeBook.</p></div>
+            <button id="notificationsToggle" class="notification-switch" type="button" role="switch" aria-checked="false" aria-label="Turn notifications on or off"><span></span></button>
+          </div>
+          <p id="fcmPermissionStatus" class="fcm-status" role="status" aria-live="polite">Notifications are not enabled on this device.</p>
+        </div>
+      </div>
+
+      <section class="notification-history-section">
+        <div class="notification-history-heading"><h3>Your Notifications</h3><button id="markAllNotificationsReadBtn" class="text-btn" type="button">✓ Mark all as read</button></div>
+        <div class="notification-filter-row" role="group" aria-label="Filter notifications">
+          <button class="notification-filter active" data-notification-filter="all" type="button">All <span id="notificationAllCount">(0)</span></button>
+          <button class="notification-filter" data-notification-filter="unread" type="button">Unread <span id="notificationUnreadCount">(0)</span></button>
+          <button class="notification-filter" data-notification-filter="read" type="button">Read <span id="notificationReadCount">(0)</span></button>
+        </div>
+        <div id="notificationHistoryList" class="notification-history-list"><div class="notification-empty">No notifications yet.</div></div>
+      </section>
+      <p class="notification-footnote">Push notifications require browser permission and an internet connection. You can change permission later in your browser settings.</p>
     </section>
-    <p class="notification-footnote">Push notifications require browser permission and an internet connection. You can change permission later in your browser settings.</p>
+
+    <section id="notificationDetailView" class="notification-view hidden" aria-live="polite">
+      <div class="notification-detail-heading">
+        <button id="notificationDetailBackBtn" class="icon-btn notification-back" type="button" aria-label="Back to notifications">‹</button>
+        <div><h2>Notification Detail</h2><p>TradeBook message</p></div>
+      </div>
+      <article class="notification-detail-card">
+        <div class="notification-detail-meta"><span class="notification-detail-icon" aria-hidden="true">🔔</span><div><h3 id="notificationDetailTitle">Notification</h3><time id="notificationDetailTime"></time></div></div>
+        <div id="notificationDetailBody" class="notification-detail-body"></div>
+        <div id="notificationDetailLinkBox" class="notification-detail-link-box hidden">
+          <span class="notification-link-label">Link</span>
+          <a id="notificationDetailLink" href="#" target="_blank" rel="noopener noreferrer"></a>
+          <button id="notificationOpenLinkBtn" class="primary-btn notification-open-link" type="button">Open Link ↗</button>
+        </div>
+      </article>
+      <div class="notification-detail-navigation"><button id="notificationPreviousBtn" class="secondary-btn" type="button">‹ Previous</button><span id="notificationDetailPosition">1 of 1</span><button id="notificationNextBtn" class="secondary-btn" type="button">Next ›</button></div>
+    </section>
   </section>
 
   <main class="app-container">
@@ -906,7 +930,7 @@
   <div id="viewModal" class="modal hidden"><div class="modal-card large-modal"><div class="modal-heading"><h2>Trade Details</h2><button type="button" id="closeViewBtn" class="icon-btn">×</button></div><div id="viewTradeContent"></div></div></div>
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
-  <script src="app.js?v=20261208-notification-v22.1"></script>
+  <script src="app.js?v=20261208-notification-v23.0"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1071,7 +1095,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261208-notification-v22.1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261208-notification-v23.0", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }
