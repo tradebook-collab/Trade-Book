@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261209-trading-activity-v1";
+const TRADELEDGER_BUILD = "20261209-trade-history-recovery-v1";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -195,6 +195,7 @@ const REPORT_SETTINGS_KEY = "TradeLedgerReportSettings";
 const BROKER_DATA_KEY = "TradeLedgerBrokerTransactions";
 const CORPORATE_ACTIONS_STORE = "corporateActions";
 const TRADE_ACTIVITIES_STORE = "tradeActivities";
+const TRADE_HISTORY_STORE = "tradeHistory";
 
 // Google Drive OAuth is handled by the authenticated Cloudflare Worker.
 // Keep the OAuth client secret and refresh-token encryption key off the client.
@@ -211,6 +212,8 @@ let trades = [];
 let fields = [];
 let corporateActions = [];
 let tradeActivities = [];
+let tradeHistory = [];
+let tradeHistoryUiState = {tab:"all",page:"list",selectedId:null,search:""};
 let tradingActivityUiState = {mode:null,screen:"list",view:"all",listFilter:"all",tradeId:null,formType:"buy",editId:null};
 let tradeActivityDetailTradeId = null;
 let corporateActionPageState = {mode:null,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type"};
@@ -430,12 +433,15 @@ function createMissingStores(database) {
   if (!database.objectStoreNames.contains(TRADE_ACTIVITIES_STORE)) {
     database.createObjectStore(TRADE_ACTIVITIES_STORE,{keyPath:"id"});
   }
+  if (!database.objectStoreNames.contains(TRADE_HISTORY_STORE)) {
+    database.createObjectStore(TRADE_HISTORY_STORE,{keyPath:"id"});
+  }
 }
 
 async function openDatabase() {
   databaseReady = false;
   const first = await requestResult(indexedDB.open(activeDatabaseName));
-  const required = ["trades","fields","reports",CORPORATE_ACTIONS_STORE,TRADE_ACTIVITIES_STORE];
+  const required = ["trades","fields","reports",CORPORATE_ACTIONS_STORE,TRADE_ACTIVITIES_STORE,TRADE_HISTORY_STORE];
   const missing = required.some(name => !first.objectStoreNames.contains(name));
 
   if (!missing) {
@@ -509,6 +515,7 @@ async function loadDatabaseData() {
   fields = await getAllFromStore("fields");
   corporateActions = await getAllFromStore(CORPORATE_ACTIONS_STORE);
   tradeActivities = await getAllFromStore(TRADE_ACTIVITIES_STORE);
+  tradeHistory = await getAllFromStore(TRADE_HISTORY_STORE);
   ensureModeFieldSettings();
   reportData = readJSON(REPORTS_KEY,{});
   reportSettings = readJSON(REPORT_SETTINGS_KEY,{});
@@ -708,7 +715,28 @@ function syncTopbarNavigation(isHome){
 }
 function setTradingMode(mode) {
   hideTradeBookHome();
-  if (!["intraday","swing","longterm","graph","calendar","broker","backup","install","notifications"].includes(mode)) return;
+  if (!["intraday","swing","longterm","graph","calendar","broker","backup","install","notifications","history"].includes(mode)) return;
+
+  if (mode === "history") {
+    document.querySelectorAll(".workspace").forEach(workspace => workspace.classList.add("hidden"));
+    $("graphChartSection")?.classList.add("hidden");
+    $("tradingCalendarSection")?.classList.add("hidden");
+    $("notificationsPage")?.classList.add("hidden");
+    const historyWorkspace = $("tradeHistoryWorkspace");
+    historyWorkspace?.classList.remove("hidden");
+    $("tradeHistoryListPage")?.classList.remove("hidden");
+    $("tradeHistoryListPage")?.classList.add("active");
+    $("tradeHistoryDetailPage")?.classList.add("hidden");
+    $("tradeHistoryDetailPage")?.classList.remove("active");
+    tradeHistoryUiState.page = "list";
+    tradeHistoryUiState.selectedId = null;
+    document.body.classList.remove("tradebook-home-active", "graph-top-level-active", "calendar-top-level-active");
+    currentSection = "tradeHistoryWorkspace";
+    syncTopbarNavigation(false);
+    renderTradeHistoryList();
+    purgeExpiredDeletedTradeHistory().then(() => renderTradeHistoryList()).catch(error => console.warn("Trade history expiry cleanup failed:",error));
+    return;
+  }
 
   if (mode === "notifications") {
     document.querySelectorAll(".workspace").forEach(w => w.classList.add("hidden"));
@@ -825,7 +853,7 @@ function setTradingMode(mode) {
     }
   });
 
-  ["intradayWorkspace","swingWorkspace","longtermWorkspace","brokerWorkspace","backupWorkspace","installWorkspace"].forEach(id => $(id)?.classList.add("hidden"));
+  ["intradayWorkspace","swingWorkspace","longtermWorkspace","brokerWorkspace","backupWorkspace","installWorkspace","tradeHistoryWorkspace"].forEach(id => $(id)?.classList.add("hidden"));
 
   if (mode === "broker") {
     $("brokerWorkspace")?.classList.remove("hidden");
@@ -1645,13 +1673,19 @@ async function saveTrade(event) {
   }
 
   try {
-    const index = trades.findIndex(item => item.id === trade.id);
+    const index = trades.findIndex(item => String(item.id) === String(trade.id));
+    const previousTrade = index >= 0 ? tradeHistoryClone(trades[index]) : null;
     if (index < 0) trade.createdAt = new Date().toISOString();
+    else if (previousTrade?.createdAt && !trade.createdAt) trade.createdAt = previousTrade.createdAt;
 
-    await putIntoStore("trades",trade);
+    const historyEntry = createTradeHistoryEntry(index >= 0 ? "modified" : "added", trade, {
+      before: previousTrade, after: tradeHistoryClone(trade)
+    });
+    await persistTradeWithHistory(trade,historyEntry);
 
     if (index >= 0) trades[index] = trade;
     else trades.push(trade);
+    tradeHistory.unshift(historyEntry);
 
     showToast(index >= 0 ? "Trade updated." : "Trade saved.");
     resetForm();
@@ -1741,27 +1775,424 @@ async function removeTrade(id) {
   const trade = trades.find(item => String(item.id) === String(id));
   if (!trade) return;
   const linkedActions = corporateActions.filter(item => String(item.tradeId) === String(id));
-  const message = "Delete trade " + (trade.stockName || "") + "?" +
-    (linkedActions.length ? ` This will also remove ${linkedActions.length} linked Corporate Action record(s).` : "");
+  const linkedActivities = tradeActivities.filter(item => String(item.tradeId) === String(id));
+  const message = `Move ${trade.stockName || "this trade"} to Deleted Trades? It can be recovered for 30 days. Linked Corporate Actions and Trading Activities will be saved with it.`;
   if (!confirm(message)) return;
 
   try {
     await waitForDatabase();
-    const linkedActivities = tradeActivities.filter(item => String(item.tradeId) === String(id));
-    const transaction = db.transaction(["trades",CORPORATE_ACTIONS_STORE,TRADE_ACTIVITIES_STORE],"readwrite");
+    const now = new Date().toISOString();
+    const historyEntry = createTradeHistoryEntry("deleted",trade,{
+      before:tradeHistoryClone(trade),
+      after:null,
+      linkedCorporateActions:tradeHistoryClone(linkedActions),
+      linkedTradeActivities:tradeHistoryClone(linkedActivities),
+      deletedAt:now,
+      expiresAt:new Date(Date.now()+30*24*60*60*1000).toISOString()
+    });
+    const stores = ["trades",CORPORATE_ACTIONS_STORE,TRADE_ACTIVITIES_STORE,TRADE_HISTORY_STORE];
+    const transaction = db.transaction(stores,"readwrite");
     const done = transactionComplete(transaction);
-    transaction.objectStore("trades").delete(id);
+    transaction.objectStore(TRADE_HISTORY_STORE).put(historyEntry);
+    transaction.objectStore("trades").delete(trade.id);
     linkedActions.forEach(item => transaction.objectStore(CORPORATE_ACTIONS_STORE).delete(item.id));
     linkedActivities.forEach(item => transaction.objectStore(TRADE_ACTIVITIES_STORE).delete(item.id));
     await done;
+
     trades = trades.filter(item => String(item.id) !== String(id));
     corporateActions = corporateActions.filter(item => String(item.tradeId) !== String(id));
     tradeActivities = tradeActivities.filter(item => String(item.tradeId) !== String(id));
-    showToast("Trade and linked Corporate Action / Trading Activity records deleted.");
+    tradeHistory.unshift(historyEntry);
+    showToast("Trade moved to Deleted Trades. It can be recovered for 30 days.");
     await renderEverything();
   } catch(error) {
+    console.error("Trade archive failed:",error);
     showToast("Delete failed: " + error.message);
   }
+}
+
+/* ==========================================
+   TRADE HISTORY & RECOVERY
+   Tracks Added / Modified / Deleted changes in the account-scoped
+   IndexedDB store. Deleted trade snapshots and linked records are held
+   for 30 days. Modifying or restoring history never changes manual Win/Loss.
+========================================== */
+
+function tradeHistoryClone(value) {
+  if (value === undefined || value === null) return value;
+  return JSON.parse(JSON.stringify(value));
+}
+
+function createTradeHistoryEntry(action,trade,details={}) {
+  const snapshot = trade || details.before || details.after || {};
+  const timestamp = details.timestamp || new Date().toISOString();
+  return {
+    id:makeId(),
+    action,
+    tradeId:String(snapshot.id ?? details.tradeId ?? ""),
+    mode:snapshot.mode || details.mode || "intraday",
+    stockName:snapshot.stockName || details.stockName || "Unknown Stock",
+    voucherNumber:snapshot.voucherNumber || details.voucherNumber || "",
+    timestamp,
+    before:details.before === undefined ? null : tradeHistoryClone(details.before),
+    after:details.after === undefined ? null : tradeHistoryClone(details.after),
+    linkedCorporateActions:tradeHistoryClone(details.linkedCorporateActions || []),
+    linkedTradeActivities:tradeHistoryClone(details.linkedTradeActivities || []),
+    deletedAt:details.deletedAt || null,
+    expiresAt:details.expiresAt || null,
+    sourceHistoryId:details.sourceHistoryId || null,
+    restoredAt:details.restoredAt || null,
+    recoveredAt:details.recoveredAt || null,
+    baseline: Boolean(details.baseline)
+  };
+}
+
+async function persistTradeWithHistory(trade,historyEntry) {
+  await waitForDatabase();
+  const transaction = db.transaction(["trades",TRADE_HISTORY_STORE],"readwrite");
+  const done = transactionComplete(transaction);
+  transaction.objectStore("trades").put(trade);
+  transaction.objectStore(TRADE_HISTORY_STORE).put(historyEntry);
+  await done;
+}
+
+async function ensureTradeHistoryBaselines() {
+  if (!db || !databaseReady || !Array.isArray(trades) || !Array.isArray(tradeHistory)) return;
+  const knownTradeIds = new Set(tradeHistory.map(item => String(item.tradeId)));
+  const now = new Date().toISOString();
+  const baselineEntries = trades
+    .filter(trade => trade?.id != null && !knownTradeIds.has(String(trade.id)))
+    .map(trade => createTradeHistoryEntry("baseline",trade,{after:tradeHistoryClone(trade),timestamp:now,baseline:true}));
+  if (!baselineEntries.length) return;
+  const transaction = db.transaction(TRADE_HISTORY_STORE,"readwrite");
+  const done = transactionComplete(transaction);
+  baselineEntries.forEach(entry => transaction.objectStore(TRADE_HISTORY_STORE).put(entry));
+  await done;
+  tradeHistory.push(...baselineEntries);
+}
+
+async function purgeExpiredDeletedTradeHistory() {
+  if (!db || !databaseReady || !Array.isArray(tradeHistory)) return 0;
+  const now = Date.now();
+  const expired = tradeHistory.filter(entry => {
+    if (entry.action !== "deleted" || entry.recoveredAt) return false;
+    const expiry = entry.expiresAt
+      ? Date.parse(entry.expiresAt)
+      : (Date.parse(entry.deletedAt || entry.timestamp || "") + 30*24*60*60*1000);
+    return Number.isFinite(expiry) && expiry <= now;
+  });
+  if (!expired.length) return 0;
+  const transaction = db.transaction(TRADE_HISTORY_STORE,"readwrite");
+  const done = transactionComplete(transaction);
+  expired.forEach(entry => transaction.objectStore(TRADE_HISTORY_STORE).delete(entry.id));
+  await done;
+  const ids = new Set(expired.map(entry => String(entry.id)));
+  tradeHistory = tradeHistory.filter(entry => !ids.has(String(entry.id)));
+  return expired.length;
+}
+
+function tradeHistoryModeLabel(mode) {
+  return mode === "swing" ? "Swing Trading" : mode === "longterm" ? "Long Term Trading" : "Intraday Trading";
+}
+
+function tradeHistoryActionInfo(entry) {
+  const action = entry?.action || "existing";
+  const values = {
+    added:{title:"Trade Added",short:"Added",symbol:"＋",className:"added"},
+    modified:{title:"Trade Modified",short:"Modified",symbol:"✎",className:"modified"},
+    deleted:{title:"Trade Deleted",short:"Deleted",symbol:"▣",className:"deleted"},
+    recovered:{title:"Trade Recovered",short:"Recovered",symbol:"↶",className:"recovered"},
+    restored:{title:"Previous Details Restored",short:"Restored",symbol:"↶",className:"restored"},
+    baseline:{title:"Existing Trade Snapshot",short:"Existing",symbol:"▤",className:"baseline"}
+  };
+  return values[action] || values.baseline;
+}
+
+function tradeHistoryDateLabel(value) {
+  if (!value) return "Date unavailable";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return date.toLocaleString("en-IN",{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+}
+
+function tradeHistoryVisibleEntries() {
+  const tab = tradeHistoryUiState.tab || "all";
+  const query = String(tradeHistoryUiState.search || "").trim().toLowerCase();
+  return [...tradeHistory]
+    .filter(entry => {
+      if (tab === "modified" && entry.action !== "modified") return false;
+      if (tab === "deleted" && (entry.action !== "deleted" || entry.recoveredAt)) return false;
+      if (entry.action === "deleted" && !entry.recoveredAt) {
+        const expiry = entry.expiresAt ? Date.parse(entry.expiresAt) : (Date.parse(entry.deletedAt || entry.timestamp || "") + 30*24*60*60*1000);
+        if (Number.isFinite(expiry) && expiry <= Date.now()) return false;
+      }
+      if (query) {
+        const searchable = [entry.stockName,entry.voucherNumber,entry.action,entry.mode,entry.timestamp,entry.tradeId]
+          .join(" ").toLowerCase();
+        if (!searchable.includes(query)) return false;
+      }
+      return true;
+    })
+    .sort((a,b) => String(b.timestamp || "").localeCompare(String(a.timestamp || "")));
+}
+
+function renderTradeHistoryList() {
+  const list = $("tradeHistoryList");
+  if (!list) return;
+  document.querySelectorAll("[data-history-tab]").forEach(button => {
+    const active = button.dataset.historyTab === tradeHistoryUiState.tab;
+    button.classList.toggle("active",active);
+    button.setAttribute("aria-selected",active ? "true" : "false");
+  });
+  const entries = tradeHistoryVisibleEntries();
+  if (!entries.length) {
+    const labels = {all:"No trade activity has been recorded yet.",modified:"No modified trades found.",deleted:"No deleted trades are waiting for recovery."};
+    list.innerHTML = `<div class="trade-history-empty">${safeText(labels[tradeHistoryUiState.tab] || labels.all)}</div>`;
+    return;
+  }
+  list.innerHTML = entries.map(entry => {
+    const info = tradeHistoryActionInfo(entry);
+    const subtitle = `${entry.stockName || "Unknown Stock"}${entry.voucherNumber ? `  |  ${entry.voucherNumber}` : ""}`;
+    const secondary = entry.action === "deleted" && !entry.recoveredAt
+      ? `Deleted ${tradeHistoryDateLabel(entry.deletedAt || entry.timestamp)} · Expires ${tradeHistoryDateLabel(entry.expiresAt).split(",").slice(0,2).join(",")}`
+      : tradeHistoryDateLabel(entry.timestamp);
+    const status = entry.action === "deleted" && entry.recoveredAt ? "Recovered" : (entry.action === "modified" && entry.restoredAt ? "Restored" : info.short);
+    return `<button class="trade-history-item ${info.className}" type="button" data-history-open="${safeText(entry.id)}">\n      <span class="trade-history-item-icon" aria-hidden="true">${info.symbol}</span>\n      <span class="trade-history-item-main"><strong>${safeText(info.title)}</strong><small>${safeText(subtitle)}</small><time>${safeText(secondary)}</time></span>\n      <span class="trade-history-item-status ${info.className}">${safeText(status)}</span><b class="trade-history-chevron" aria-hidden="true">›</b>\n    </button>`;
+  }).join("");
+}
+
+function tradeHistoryFieldValue(trade,key) {
+  if (!trade) return "—";
+  const value = key.split(".").reduce((current,part) => current?.[part],trade);
+  if (key === "attachments") return `${Array.isArray(value) ? value.length : 0} file(s)`;
+  if (value === undefined || value === null || value === "") return "—";
+  if (key === "tradeResult") {
+    const result = getManualTradeResult(trade);
+    return result === "unmarked" ? "Not selected" : result.charAt(0).toUpperCase()+result.slice(1);
+  }
+  if (["capital","buyPrice","sellPrice","buyCharge","extraBuyCharge","sellCharge","extraSellCharge","totalBuyCharges","totalSellCharges","totalBuyValue","totalSellValue","grossPL","totalCharges","netPL","buyStockValue","sellStockValue"].includes(key)) return money(value);
+  if (key === "mode") return tradeHistoryModeLabel(value);
+  if (key === "attachments") return `${Array.isArray(value) ? value.length : 0} file(s)`;
+  return String(value);
+}
+
+const TRADE_HISTORY_FIELDS = [
+  ["Trade Date","date"],["Exit Date","exitDate"],["Voucher Number","voucherNumber"],["Stock Name","stockName"],["Trading Type","mode"],["Trade Result","tradeResult"],
+  ["Capital","capital"],["Leverage","leverage"],["Strategy","strategy"],["Risk / Reward","riskReward"],
+  ["Buy Quantity","buyQty"],["Buy Price","buyPrice"],["Buy Charges","totalBuyCharges"],["Buy Value","totalBuyValue"],
+  ["Sell Quantity","sellQty"],["Sell Price","sellPrice"],["Sell Charges","totalSellCharges"],["Sell Value","totalSellValue"],
+  ["Gross P&L","grossPL"],["Total Charges","totalCharges"],["Net P&L","netPL"],["Notes","notes"],["Attachments","attachments"]
+];
+
+function renderTradeHistorySnapshot(trade) {
+  if (!trade) return `<div class="trade-history-no-snapshot">No saved trade snapshot is available.</div>`;
+  const rows = TRADE_HISTORY_FIELDS.map(([label,key]) => `<div class="trade-history-detail-row"><span>${safeText(label)}</span><strong>${safeText(tradeHistoryFieldValue(trade,key))}</strong></div>`).join("");
+  const custom = trade.customValues && Object.keys(trade.customValues).length
+    ? `<div class="trade-history-custom-values"><h4>Custom Fields</h4>${Object.entries(trade.customValues).map(([key,value]) => `<div class="trade-history-detail-row"><span>${safeText(fields.find(field => String(field.id)===String(key))?.name || fields.find(field => String(field.id)===String(key))?.label || key)}</span><strong>${safeText(value === "" || value == null ? "—" : value)}</strong></div>`).join("")}</div>` : "";
+  return `<div class="trade-history-snapshot-grid">${rows}</div>${custom}`;
+}
+
+function renderTradeHistoryComparison(before,after) {
+  if (!before || !after) return renderTradeHistorySnapshot(before || after);
+  const rows = TRADE_HISTORY_FIELDS.map(([label,key]) => {
+    const oldValue = tradeHistoryFieldValue(before,key);
+    const newValue = tradeHistoryFieldValue(after,key);
+    return `<tr><th>${safeText(label)}</th><td>${safeText(oldValue)}</td><td>${safeText(newValue)}</td></tr>`;
+  }).join("");
+  const beforeCustom = before.customValues || {}, afterCustom = after.customValues || {};
+  const customKeys = [...new Set([...Object.keys(beforeCustom),...Object.keys(afterCustom)])];
+  const customRows = customKeys.map(key => {
+    const label = fields.find(field => String(field.id)===String(key))?.name || fields.find(field => String(field.id)===String(key))?.label || key;
+    return `<tr><th>${safeText(label)}</th><td>${safeText(beforeCustom[key] ?? "—")}</td><td>${safeText(afterCustom[key] ?? "—")}</td></tr>`;
+  }).join("");
+  return `<div class="trade-history-compare-wrap"><table class="trade-history-compare"><thead><tr><th>Field</th><th>Original (Before)</th><th>Edited (After)</th></tr></thead><tbody>${rows}${customRows}</tbody></table></div>`;
+}
+
+function openTradeHistoryDetail(id) {
+  const entry = tradeHistory.find(item => String(item.id) === String(id));
+  if (!entry) { showToast("Trade history record not found."); return; }
+  tradeHistoryUiState.page = "detail";
+  tradeHistoryUiState.selectedId = String(id);
+  $("tradeHistoryListPage")?.classList.add("hidden");
+  $("tradeHistoryListPage")?.classList.remove("active");
+  $("tradeHistoryDetailPage")?.classList.remove("hidden");
+  $("tradeHistoryDetailPage")?.classList.add("active");
+  renderTradeHistoryDetail();
+}
+
+function renderTradeHistoryDetail() {
+  const entry = tradeHistory.find(item => String(item.id) === String(tradeHistoryUiState.selectedId));
+  const content = $("tradeHistoryDetailsContent");
+  const actions = $("tradeHistoryDetailsActions");
+  if (!entry || !content || !actions) return;
+  const info = tradeHistoryActionInfo(entry);
+  const recovered = entry.action === "deleted" && Boolean(entry.recoveredAt);
+  const restored = entry.action === "modified" && Boolean(entry.restoredAt);
+  const snapshot = entry.action === "deleted" ? entry.before : (entry.after || entry.before);
+  const mode = entry.mode || snapshot?.mode || "intraday";
+  $("tradeHistoryDetailSubtitle").textContent = `${entry.stockName || "Trade"}${entry.voucherNumber ? ` · ${entry.voucherNumber}` : ""}`;
+
+  let body = `<article class="trade-history-detail-card ${info.className}"><div class="trade-history-card-heading"><span class="trade-history-item-icon">${info.symbol}</span><div><h3>${safeText(info.title)}</h3><p>${safeText(tradeHistoryModeLabel(mode))} · ${safeText(tradeHistoryDateLabel(entry.timestamp))}</p></div><span class="trade-history-item-status ${info.className}">${safeText(recovered ? "Recovered" : restored ? "Restored" : info.short)}</span></div>`;
+  if (entry.action === "modified") {
+    body += `<div class="trade-history-comparison-section"><h4>Previous Values vs New Values</h4>${renderTradeHistoryComparison(entry.before,entry.after)}</div>`;
+    if (restored) body += `<p class="trade-history-inline-note">Original values were restored on ${safeText(tradeHistoryDateLabel(entry.restoredAt))}. This history record is retained.</p>`;
+  } else {
+    body += `<div class="trade-history-snapshot-section"><h4>${entry.action === "deleted" ? "Saved Trade Details Before Deletion" : entry.action === "added" ? "Trade Details When Added" : "Starting Trade Snapshot"}</h4>${renderTradeHistorySnapshot(snapshot)}</div>`;
+  }
+  if (entry.action === "deleted" && !recovered) {
+    body += `<div class="trade-history-retention-inline">Recoverable until ${safeText(tradeHistoryDateLabel(entry.expiresAt))}.</div>`;
+  }
+  if (entry.action === "deleted" && recovered) {
+    body += `<p class="trade-history-inline-note">This trade was recovered on ${safeText(tradeHistoryDateLabel(entry.recoveredAt))}.</p>`;
+  }
+  body += `</article>`;
+  content.innerHTML = body;
+
+  if (entry.action === "deleted" && !recovered) {
+    actions.innerHTML = `<button class="primary-btn trade-history-recover-btn" type="button" data-history-recover="${safeText(entry.id)}">↶ Recover Trade</button><button class="danger-btn trade-history-permanent-btn" type="button" data-history-permanent="${safeText(entry.id)}">▣ Permanently Delete</button><p class="trade-history-action-hint">Recovering restores the trade and its linked Corporate Actions / Trading Activities.</p>`;
+  } else if (entry.action === "modified" && !restored) {
+    const currentExists = trades.some(trade => String(trade.id) === String(entry.tradeId));
+    actions.innerHTML = `${currentExists ? `<button class="primary-btn trade-history-recover-btn" type="button" data-history-restore-previous="${safeText(entry.id)}">↶ Restore Previous Details</button>` : `<p class="trade-history-inline-note">This trade is not currently in the Journal. Recover the deleted trade first.</p>`}<button class="danger-btn trade-history-permanent-btn" type="button" data-history-permanent="${safeText(entry.id)}">▣ Permanently Delete History</button><p class="trade-history-action-hint">Restore Previous Details replaces the current Journal values with the saved Original (Before) values.</p>`;
+  } else if (entry.action === "modified" && restored) {
+    actions.innerHTML = `<p class="trade-history-inline-note">Previous details have already been restored. The history record remains available for review.</p><button class="danger-btn trade-history-permanent-btn" type="button" data-history-permanent="${safeText(entry.id)}">▣ Permanently Delete History</button>`;
+  } else {
+    actions.innerHTML = `<p class="trade-history-action-hint">This entry is kept as a read-only activity record.</p>`;
+  }
+}
+
+function showTradeHistoryList() {
+  tradeHistoryUiState.page = "list";
+  tradeHistoryUiState.selectedId = null;
+  $("tradeHistoryDetailPage")?.classList.add("hidden");
+  $("tradeHistoryDetailPage")?.classList.remove("active");
+  $("tradeHistoryListPage")?.classList.remove("hidden");
+  $("tradeHistoryListPage")?.classList.add("active");
+  renderTradeHistoryList();
+}
+
+async function recoverDeletedTradeHistory(id) {
+  const entry = tradeHistory.find(item => String(item.id) === String(id));
+  if (!entry || entry.action !== "deleted" || entry.recoveredAt) return;
+  const expiry = entry.expiresAt
+    ? Date.parse(entry.expiresAt)
+    : (Date.parse(entry.deletedAt || entry.timestamp || "") + 30*24*60*60*1000);
+  if (Number.isFinite(expiry) && expiry <= Date.now()) {
+    await purgeExpiredDeletedTradeHistory();
+    renderTradeHistoryList();
+    renderTradeHistoryDetail();
+    showToast("The 30-day recovery period has expired. This trade cannot be recovered.");
+    return;
+  }
+  if (trades.some(trade => String(trade.id) === String(entry.tradeId))) {
+    showToast("A trade with this record ID already exists in the Journal. No data was overwritten.");
+    return;
+  }
+  if (!confirm(`Recover ${entry.stockName || "this trade"} to the Journal? It will be restored with the saved details from before deletion.`)) return;
+  try {
+    const restoredTrade = tradeHistoryClone(entry.before);
+    if (!restoredTrade?.id) throw new Error("The saved trade snapshot is incomplete.");
+    const actions = Array.isArray(entry.linkedCorporateActions) ? entry.linkedCorporateActions : [];
+    const activities = Array.isArray(entry.linkedTradeActivities) ? entry.linkedTradeActivities : [];
+    const now = new Date().toISOString();
+    const recoveredEvent = createTradeHistoryEntry("recovered",restoredTrade,{before:null,after:restoredTrade,timestamp:now,sourceHistoryId:entry.id});
+    const updatedDeletedEntry = {...entry,recoveredAt:now};
+    const transaction = db.transaction(["trades",CORPORATE_ACTIONS_STORE,TRADE_ACTIVITIES_STORE,TRADE_HISTORY_STORE],"readwrite");
+    const done = transactionComplete(transaction);
+    transaction.objectStore("trades").put(restoredTrade);
+    actions.forEach(item => transaction.objectStore(CORPORATE_ACTIONS_STORE).put(item));
+    activities.forEach(item => transaction.objectStore(TRADE_ACTIVITIES_STORE).put(item));
+    transaction.objectStore(TRADE_HISTORY_STORE).put(updatedDeletedEntry);
+    transaction.objectStore(TRADE_HISTORY_STORE).put(recoveredEvent);
+    await done;
+
+    trades.push(restoredTrade);
+    corporateActions = corporateActions.filter(item => !actions.some(saved => String(saved.id)===String(item.id))).concat(actions);
+    tradeActivities = tradeActivities.filter(item => !activities.some(saved => String(saved.id)===String(item.id))).concat(activities);
+    tradeHistory = tradeHistory.map(item => String(item.id)===String(entry.id) ? updatedDeletedEntry : item);
+    tradeHistory.unshift(recoveredEvent);
+    await renderEverything();
+    renderTradeHistoryDetail();
+    renderTradeHistoryList();
+    showToast("Trade recovered successfully with its saved details.");
+  } catch(error) {
+    console.error("Trade recovery failed:",error);
+    showToast("Could not recover trade: " + error.message);
+  }
+}
+
+async function restorePreviousTradeDetails(id) {
+  const entry = tradeHistory.find(item => String(item.id) === String(id));
+  if (!entry || entry.action !== "modified" || entry.restoredAt) return;
+  const current = trades.find(trade => String(trade.id) === String(entry.tradeId));
+  if (!current) { showToast("This trade is not currently in the Journal."); return; }
+  if (!entry.before?.id) { showToast("The original trade details are not available."); return; }
+  if (!confirm(`Restore ${entry.stockName || "this trade"} to the Original (Before) values? Current Journal values will be replaced. The change will be recorded in Trade History.`)) return;
+  try {
+    const restored = tradeHistoryClone(entry.before);
+    const now = new Date().toISOString();
+    const updatedEntry = {...entry,restoredAt:now};
+    const restoreEvent = createTradeHistoryEntry("restored",restored,{before:tradeHistoryClone(current),after:restored,timestamp:now,sourceHistoryId:entry.id});
+    const transaction = db.transaction(["trades",TRADE_HISTORY_STORE],"readwrite");
+    const done = transactionComplete(transaction);
+    transaction.objectStore("trades").put(restored);
+    transaction.objectStore(TRADE_HISTORY_STORE).put(updatedEntry);
+    transaction.objectStore(TRADE_HISTORY_STORE).put(restoreEvent);
+    await done;
+    trades = trades.map(trade => String(trade.id)===String(restored.id) ? restored : trade);
+    tradeHistory = tradeHistory.map(item => String(item.id)===String(entry.id) ? updatedEntry : item);
+    tradeHistory.unshift(restoreEvent);
+    await renderEverything();
+    renderTradeHistoryDetail();
+    renderTradeHistoryList();
+    showToast("Original trade details restored. The restore action was added to history.");
+  } catch(error) {
+    console.error("Trade detail restore failed:",error);
+    showToast("Could not restore previous details: " + error.message);
+  }
+}
+
+async function permanentlyDeleteTradeHistoryEntry(id) {
+  const entry = tradeHistory.find(item => String(item.id) === String(id));
+  if (!entry) return;
+  const isDeleted = entry.action === "deleted" && !entry.recoveredAt;
+  const message = isDeleted
+    ? `Permanently delete the saved copy of ${entry.stockName || "this trade"}? It will no longer be recoverable. This cannot be undone.`
+    : `Permanently delete this ${entry.action === "modified" ? "modification history" : "activity history"} entry? The current Journal trade will not be deleted. This cannot be undone.`;
+  if (!confirm(message)) return;
+  try {
+    await deleteFromStore(TRADE_HISTORY_STORE,entry.id);
+    tradeHistory = tradeHistory.filter(item => String(item.id)!==String(entry.id));
+    tradeHistoryUiState.selectedId = null;
+    showTradeHistoryList();
+    showToast(isDeleted ? "Saved deleted-trade copy permanently removed." : "History entry permanently deleted. The Journal trade was not changed.");
+  } catch(error) {
+    showToast("Permanent deletion failed: " + error.message);
+  }
+}
+
+function setupTradeHistoryEvents() {
+  $("tradeHistoryHomeBackBtn")?.addEventListener("click",showTradeBookHome);
+  $("tradeHistoryDetailBackBtn")?.addEventListener("click",showTradeHistoryList);
+  $("tradeHistorySearch")?.addEventListener("input",event => {
+    tradeHistoryUiState.search = event.target.value || "";
+    renderTradeHistoryList();
+  });
+  document.querySelectorAll("[data-history-tab]").forEach(button => button.addEventListener("click",() => {
+    tradeHistoryUiState.tab = button.dataset.historyTab || "all";
+    renderTradeHistoryList();
+  }));
+  $("tradeHistoryList")?.addEventListener("click",event => {
+    const item = event.target.closest("[data-history-open]");
+    if (item) openTradeHistoryDetail(item.dataset.historyOpen);
+  });
+  $("tradeHistoryDetailsActions")?.addEventListener("click",event => {
+    const recover = event.target.closest("[data-history-recover]");
+    const restore = event.target.closest("[data-history-restore-previous]");
+    const permanent = event.target.closest("[data-history-permanent]");
+    if (recover) recoverDeletedTradeHistory(recover.dataset.historyRecover);
+    else if (restore) restorePreviousTradeDetails(restore.dataset.historyRestorePrevious);
+    else if (permanent) permanentlyDeleteTradeHistoryEntry(permanent.dataset.historyPermanent);
+  });
 }
 
 function attachmentSummary(trade) {
@@ -6060,12 +6491,13 @@ async function createDriveBackupData() {
 
   return {
     app:"TradeBook",
-    version:10,
+    version:11,
     backupDate:new Date().toISOString(),
     trades,
     fields,
     corporateActions,
     tradeActivities,
+    tradeHistory,
     
     // Keep the active-mode settings for older restore code and also include
     // the complete mode map so Intraday, Swing and Long Term settings survive.
@@ -6081,7 +6513,8 @@ async function createDriveBackupData() {
       tradeModes:["intraday","swing","longterm"],
       includesTradeAttachments:true,
       includesCorporateActions:true,
-      includesTradingActivities:true
+      includesTradingActivities:true,
+      includesTradeHistory:true
     }
   };
 }
@@ -6125,6 +6558,9 @@ function validateBackup(data) {
   }
   if (data.tradeActivities !== undefined && !Array.isArray(data.tradeActivities)) {
     throw new Error("Invalid trading activities list.");
+  }
+  if (data.tradeHistory !== undefined && !Array.isArray(data.tradeHistory)) {
+    throw new Error("Invalid trade history list.");
   }
 
   data.trades.forEach((trade,index) => {
@@ -6249,7 +6685,7 @@ async function applyFullBackupToDatabase(data) {
   validateBackup(data);
   await waitForDatabase();
 
-  const requiredStores = ["trades","fields","reports",CORPORATE_ACTIONS_STORE,TRADE_ACTIVITIES_STORE];
+  const requiredStores = ["trades","fields","reports",CORPORATE_ACTIONS_STORE,TRADE_ACTIVITIES_STORE,TRADE_HISTORY_STORE];
 
   for (const name of requiredStores) {
     if (!db.objectStoreNames.contains(name)) {
@@ -6261,6 +6697,9 @@ async function applyFullBackupToDatabase(data) {
   const backupFields = data.fields;
   const backupCorporateActions = Array.isArray(data.corporateActions) ? data.corporateActions : [];
   const backupTradeActivities = Array.isArray(data.tradeActivities) ? data.tradeActivities : [];
+  // Older backups predate this feature. Preserve the current local history
+  // when restoring one of those legacy files instead of silently clearing it.
+  const backupTradeHistory = Array.isArray(data.tradeHistory) ? data.tradeHistory : tradeHistory.slice();
 
   const restoredReports = data.reports || {
     daily:[],weekly:[],monthly:[],yearly:[]
@@ -6298,6 +6737,11 @@ async function applyFullBackupToDatabase(data) {
       backupTradeActivities,
       TRADE_ACTIVITIES_STORE
     );
+    validateStoreRecords(
+      checkTransaction.objectStore(TRADE_HISTORY_STORE),
+      backupTradeHistory,
+      TRADE_HISTORY_STORE
+    );
     await checkDone;
   } catch(error) {
     try { checkTransaction.abort(); } catch(ignore) {}
@@ -6313,12 +6757,14 @@ async function applyFullBackupToDatabase(data) {
   const reportStore = transaction.objectStore("reports");
   const corporateActionStore = transaction.objectStore(CORPORATE_ACTIONS_STORE);
   const tradeActivityStore = transaction.objectStore(TRADE_ACTIVITIES_STORE);
+  const tradeHistoryStore = transaction.objectStore(TRADE_HISTORY_STORE);
 
   tradeStore.clear();
   fieldStore.clear();
   reportStore.clear();
   corporateActionStore.clear();
   tradeActivityStore.clear();
+  tradeHistoryStore.clear();
 
   backupTrades.forEach(record => putRestoreRecord(tradeStore,record));
   backupFields.forEach(record => putRestoreRecord(fieldStore,record));
@@ -6331,6 +6777,7 @@ async function applyFullBackupToDatabase(data) {
   });
   backupCorporateActions.forEach(record => putRestoreRecord(corporateActionStore,record));
   backupTradeActivities.forEach(record => putRestoreRecord(tradeActivityStore,record));
+  backupTradeHistory.forEach(record => putRestoreRecord(tradeHistoryStore,record));
 
   await done;
 
@@ -6338,6 +6785,7 @@ async function applyFullBackupToDatabase(data) {
   fields = backupFields;
   corporateActions = backupCorporateActions;
   tradeActivities = backupTradeActivities;
+  tradeHistory = backupTradeHistory;
   corporateActionPageState={mode:currentMode,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
   reportData = restoredReports;
   reportSettings = restoredSettings;
@@ -6369,6 +6817,11 @@ async function applyFullBackupToDatabase(data) {
   }
   saveReportsLocally();
 
+  // Backups created before Trade History existed may not contain baseline
+  // entries for their trades. Capture those restored records without inventing
+  // any earlier modify/delete events.
+  await ensureTradeHistoryBaselines();
+  await purgeExpiredDeletedTradeHistory();
   await renderEverything();
 }
 
@@ -7188,6 +7641,7 @@ function setupEventListeners() {
   setupGraphControls();
   setupCorporateActionFormEvents();
   setupTradeActivityEvents();
+  setupTradeHistoryEvents();
 
   document.querySelectorAll(".report-tab").forEach(button => {
     button.addEventListener("click",() => {
@@ -7478,6 +7932,10 @@ async function renderEverything() {
   renderCustomFormFields();
   renderReportTable();
   updateDriveStatus();
+  if (currentSection === "tradeHistoryWorkspace") {
+    renderTradeHistoryList();
+    if (tradeHistoryUiState.page === "detail") renderTradeHistoryDetail();
+  }
   if (currentSection === "tradingCalendarSection" && !$("tradingCalendarSection")?.classList.contains("hidden")) renderTradingCalendar();
 }
 
@@ -7490,6 +7948,12 @@ async function initializeDatabaseAndData() {
   await loadDatabaseData();
   await loadReportsFromDatabase();
   databaseReady = true;
+  await ensureTradeHistoryBaselines();
+  await purgeExpiredDeletedTradeHistory();
+  if (currentSection === "tradeHistoryWorkspace") {
+    renderTradeHistoryList();
+    if (tradeHistoryUiState.page === "detail") renderTradeHistoryDetail();
+  }
 }
 
 async function startApp() {
@@ -7699,7 +8163,8 @@ async function ensureTradeBookStarted(user=auth?.currentUser){
     if(db){ try{db.close();}catch(e){} db=null; }
     databaseReady=false;
     databaseReadyPromise=null;
-    trades=[]; fields=[]; corporateActions=[]; tradeActivities=[];
+    trades=[]; fields=[]; corporateActions=[]; tradeActivities=[]; tradeHistory=[];
+    tradeHistoryUiState={tab:"all",page:"list",selectedId:null,search:""};
     tradingActivityUiState={mode:null,screen:"list",view:"all",listFilter:"all",tradeId:null,formType:"buy",editId:null};
     tradeActivityDetailTradeId=null;
     corporateActionPageState={mode:null,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
@@ -7751,7 +8216,8 @@ function lockTradeBookDataContext(){
   activeStorageUid=null;
   legacyDataOwnerUid=null;
   activeDatabaseName=DB_NAME;
-  trades=[]; fields=[]; corporateActions=[]; tradeActivities=[];
+  trades=[]; fields=[]; corporateActions=[]; tradeActivities=[]; tradeHistory=[];
+  tradeHistoryUiState={tab:"all",page:"list",selectedId:null,search:""};
   tradingActivityUiState={mode:null,screen:"list",view:"all",listFilter:"all",tradeId:null,formType:"buy",editId:null};
   tradeActivityDetailTradeId=null;
   corporateActionPageState={mode:null,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};

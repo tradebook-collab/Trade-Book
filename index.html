@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TradeBook">
-  <link rel="manifest" href="manifest.json?v=20261209-advanced-filter-v1">
+  <link rel="manifest" href="manifest.json?v=20261209-trade-history-recovery-v1">
   <script>
     // Capture the browser install event before the larger application scripts load.
     // app.js consumes this saved event from the TradeBook Install App button.
@@ -25,12 +25,12 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261209-advanced-filter-v1">
+  <link rel="stylesheet" href="style.css?v=20261209-trade-history-recovery-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
-  <script src="firebase-config.js?v=20261209-advanced-filter-v1"></script>
-  <script src="fcm-config.js?v=20261209-advanced-filter-v1"></script>
+  <script src="firebase-config.js?v=20261209-trade-history-recovery-v1"></script>
+  <script src="fcm-config.js?v=20261209-trade-history-recovery-v1"></script>
 
 </head>
 <body>
@@ -420,6 +420,9 @@
       </button>
       <button class="home-option" data-home-mode="backup">
         <span class="home-option-icon">☁</span><span>Backup</span><b>›</b>
+      </button>
+      <button class="home-option trade-history-home-option" data-home-mode="history">
+        <span class="home-option-icon" aria-hidden="true">◷</span><span>Trade History &amp; Recovery</span><b>›</b>
       </button>
     </div>
   </section>
@@ -964,7 +967,7 @@
 
         <div class="drive-action-grid">
           <section class="drive-action-card" aria-labelledby="driveBackupTitle">
-            <div class="drive-action-heading"><span class="drive-action-icon backup-icon" aria-hidden="true">☁</span><div><h3 id="driveBackupTitle">Backup</h3><p class="muted-text">Save trades, custom fields, reports, Broker Sheet data and settings.</p></div></div>
+            <div class="drive-action-heading"><span class="drive-action-icon backup-icon" aria-hidden="true">☁</span><div><h3 id="driveBackupTitle">Backup</h3><p class="muted-text">Save trades, trade history, recovery records, custom fields, reports, Broker Sheet data and settings.</p></div></div>
             <button id="driveBackupBtn" class="primary-btn drive-main-action" type="button" disabled>Backup to Google Drive</button>
             <div id="driveBackupProgress" class="drive-progress hidden" aria-live="polite">
               <div class="drive-progress-heading"><span id="driveBackupProgressText">Preparing backup...</span><strong id="driveBackupProgressPercent">Working</strong></div>
@@ -996,6 +999,32 @@
         <button id="installAppBtn" class="primary-btn install-app-btn" type="button">Install App</button>
       </div>
     </section>
+
+    <section id="tradeHistoryWorkspace" class="workspace hidden trade-history-workspace">
+      <section id="tradeHistoryListPage" class="page-section active">
+        <div class="trade-history-page-heading">
+          <button id="tradeHistoryHomeBackBtn" class="icon-btn trade-history-back" type="button" aria-label="Back to Home">‹</button>
+          <div><h2>Trade History</h2><p>View, track and recover your trading activity</p></div>
+        </div>
+        <div class="trade-history-tabs" role="tablist" aria-label="Trade history filters">
+          <button class="trade-history-tab active" type="button" data-history-tab="all" role="tab" aria-selected="true">All Activity</button>
+          <button class="trade-history-tab" type="button" data-history-tab="modified" role="tab" aria-selected="false">✎ Modified</button>
+          <button class="trade-history-tab" type="button" data-history-tab="deleted" role="tab" aria-selected="false">▣ Deleted</button>
+        </div>
+        <label class="trade-history-search-wrap"><span aria-hidden="true">⌕</span><input id="tradeHistorySearch" type="search" placeholder="Search stock, voucher or date..." autocomplete="off"></label>
+        <div id="tradeHistoryList" class="trade-history-list" aria-live="polite"><div class="trade-history-empty">Loading trade history...</div></div>
+        <div class="trade-history-retention-note"><strong>30-day recovery period</strong><span>Deleted trades can be recovered for 30 days. After that, their saved recovery copy is permanently removed. History tracking starts from this update; existing trades are captured as starting snapshots.</span></div>
+      </section>
+
+      <section id="tradeHistoryDetailPage" class="page-section hidden">
+        <div class="trade-history-page-heading">
+          <button id="tradeHistoryDetailBackBtn" class="icon-btn trade-history-back" type="button" aria-label="Back to Trade History">‹</button>
+          <div><h2>Trade Details</h2><p id="tradeHistoryDetailSubtitle">Review saved trade information</p></div>
+        </div>
+        <div id="tradeHistoryDetailsContent" class="trade-history-details-content"></div>
+        <div id="tradeHistoryDetailsActions" class="trade-history-detail-actions"></div>
+      </section>
+    </section>
   </main>
 
   <div id="fieldManagerModal" class="modal hidden"><div class="modal-card"><div class="modal-heading"><h2 id="fieldModalTitle">Add Custom Field</h2><button type="button" id="closeFieldManagerModal" class="icon-btn">×</button></div>
@@ -1010,7 +1039,7 @@
   <div id="viewModal" class="modal hidden"><div class="modal-card large-modal"><div class="modal-heading"><h2>Trade Details</h2><button type="button" id="closeViewBtn" class="icon-btn">×</button></div><div id="viewTradeContent"></div></div></div>
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
-  <script src="app.js?v=20261209-advanced-filter-v1"></script>
+  <script src="app.js?v=20261209-trade-history-recovery-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1047,7 +1076,8 @@
           longterm: 'longtermWorkspace',
           broker: 'brokerWorkspace',
           backup: 'backupWorkspace',
-          install: 'installWorkspace'
+          install: 'installWorkspace',
+          history: 'tradeHistoryWorkspace'
         };
         const id = map[mode];
         const ws = id ? document.getElementById(id) : null;
@@ -1175,7 +1205,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261209-advanced-filter-v1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261209-trade-history-recovery-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }
