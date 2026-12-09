@@ -10690,10 +10690,12 @@ function attachmentManagerSetPage(page){
 }
 function attachmentManagerHeader(title,back="home",subtitle=""){
   const headingText = String(title || "").trim();
-  const isTopLevelAttachmentPage = headingText === "Attachment Manager" || /^(Images|PDF) \(\d+\)$/.test(headingText);
-  const backButton = isTopLevelAttachmentPage
+  // Attachment Manager is the root page. Every page beneath it (including
+  // Images and PDF lists) must show a contextual Back arrow to its parent.
+  const isAttachmentRoot = headingText === "Attachment Manager";
+  const backButton = isAttachmentRoot
     ? ""
-    : `<button class="am-back-btn" type="button" data-am-back="${safeText(back)}" aria-label="Back">‹</button>`;
+    : `<button class="am-back-btn" type="button" data-am-back="${safeText(back)}" aria-label="Back to previous page">‹</button>`;
   return `<div class="am-page-heading">${backButton}<div><h2>${safeText(title)}</h2>${subtitle?`<p>${safeText(subtitle)}</p>`:""}</div></div>`;
 }
 function attachmentManagerRecordCard(record,index){
