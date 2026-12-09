@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261209-export-import-v1";
+const TRADELEDGER_BUILD = "20261209-attachment-manager-v1";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -715,7 +715,21 @@ function syncTopbarNavigation(isHome){
 }
 function setTradingMode(mode) {
   hideTradeBookHome();
-  if (!["intraday","swing","longterm","graph","calendar","broker","backup","install","notifications","history"].includes(mode)) return;
+  if (!["intraday","swing","longterm","graph","calendar","broker","backup","install","notifications","history","attachments"].includes(mode)) return;
+
+
+  if (mode === "attachments") {
+    document.querySelectorAll(".workspace").forEach(workspace => workspace.classList.add("hidden"));
+    $("graphChartSection")?.classList.add("hidden");
+    $("tradingCalendarSection")?.classList.add("hidden");
+    $("notificationsPage")?.classList.add("hidden");
+    $("attachmentManagerWorkspace")?.classList.remove("hidden");
+    document.body.classList.remove("tradebook-home-active","graph-top-level-active","calendar-top-level-active");
+    currentSection = "attachmentManagerWorkspace";
+    syncTopbarNavigation(false);
+    renderAttachmentManager();
+    return;
+  }
 
   if (mode === "history") {
     document.querySelectorAll(".workspace").forEach(workspace => workspace.classList.add("hidden"));
@@ -853,7 +867,7 @@ function setTradingMode(mode) {
     }
   });
 
-  ["intradayWorkspace","swingWorkspace","longtermWorkspace","brokerWorkspace","backupWorkspace","installWorkspace","tradeHistoryWorkspace"].forEach(id => $(id)?.classList.add("hidden"));
+  ["intradayWorkspace","swingWorkspace","longtermWorkspace","brokerWorkspace","backupWorkspace","installWorkspace","tradeHistoryWorkspace","attachmentManagerWorkspace"].forEach(id => $(id)?.classList.add("hidden"));
 
   if (mode === "broker") {
     $("brokerWorkspace")?.classList.remove("hidden");
@@ -7642,6 +7656,7 @@ function setupEventListeners() {
   setupCorporateActionFormEvents();
   setupTradeActivityEvents();
   setupTradeHistoryEvents();
+  setupAttachmentManagerEvents();
 
   document.querySelectorAll(".report-tab").forEach(button => {
     button.addEventListener("click",() => {
@@ -7932,6 +7947,7 @@ async function renderEverything() {
   renderCustomFormFields();
   renderReportTable();
   updateDriveStatus();
+  if (currentSection === "attachmentManagerWorkspace") renderAttachmentManager();
   if (currentSection === "tradeHistoryWorkspace") {
     renderTradeHistoryList();
     if (tradeHistoryUiState.page === "detail") renderTradeHistoryDetail();
@@ -10051,3 +10067,416 @@ setupPWAInstall();
 // continues to use its existing email-verification step.
 if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{ setupTopbarAndAccountNavigation(); setupTradeBookNavigation(); setupTradeBookAuth(); setupForgotPasswordFlow(); },{once:true});
 else { setupTopbarAndAccountNavigation(); setupTradeBookNavigation(); setupTradeBookAuth(); setupForgotPasswordFlow(); }
+
+
+/* ==========================================
+   ATTACHMENT & SCREENSHOT MANAGER
+   Reads and updates the existing trade.attachments arrays only.
+   No new IndexedDB stores or schema changes are introduced.
+========================================== */
+let attachmentManagerState = {
+  page:"home", fileType:"image", sourceMode:"all", modeDetailType:"image",
+  selectedTradeId:null, selectedAttachmentIndex:-1, returnPage:"images",
+  search:"", filters:{mode:"all",fileType:"all",dateFrom:"",dateTo:"",stock:""},
+  filterDraft:{mode:"all",fileType:"all",dateFrom:"",dateTo:"",stock:""},
+  filterApplied:false, cleanupType:"both", compressType:"both", confirmAction:""
+};
+
+function attachmentManagerRecords(){
+  const records=[];
+  (Array.isArray(trades)?trades:[]).forEach(trade=>{
+    const list=Array.isArray(trade?.attachments)?trade.attachments:[];
+    list.forEach((item,index)=>{
+      if(!item || typeof item!="object") return;
+      const name=String(item.name||`Attachment-${index+1}`);
+      const type=String(item.type||"").toLowerCase();
+      const isPdf=type.includes("pdf") || /\.pdf$/i.test(name);
+      const isImage=type.startsWith("image/") || /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(name);
+      if(!isPdf && !isImage) return;
+      records.push({tradeId:String(trade.id),attachmentIndex:index,trade,item,name,type:isPdf?"pdf":"image",mode:String(trade.mode||"intraday").toLowerCase(),date:String(trade.date||trade.createdAt||""),stock:String(trade.stockName||""),voucher:String(trade.voucherNumber||"")});
+    });
+  });
+  return records;
+}
+function attachmentDataSize(item){
+  const explicit=Number(item?.size||item?.fileSize||0);
+  if(explicit>0) return explicit;
+  const data=String(item?.data||"");
+  if(data.startsWith("data:")){
+    const payload=data.split(",",2)[1]||"";
+    return Math.max(0,Math.floor(payload.length*3/4)-(payload.match(/=*$/)?.[0].length||0));
+  }
+  return data.length;
+}
+function attachmentFormatBytes(bytes){
+  const value=Math.max(0,Number(bytes)||0);
+  if(value<1024) return `${value} B`;
+  if(value<1024*1024) return `${(value/1024).toFixed(1)} KB`;
+  return `${(value/(1024*1024)).toFixed(2)} MB`;
+}
+function attachmentDateLabel(value){
+  if(!value) return "Date not available";
+  const date=new Date(value);
+  return Number.isNaN(date.getTime())?String(value):date.toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"});
+}
+function attachmentModeLabel(mode){return ({intraday:"Intraday",swing:"Swing",longterm:"Long Term"})[mode]||"Intraday";}
+function attachmentFilteredRecords(fileType="all",modeOverride=null){
+  const state=attachmentManagerState;
+  const filters=state.filterApplied?state.filters:{mode:"all",fileType:"all",dateFrom:"",dateTo:"",stock:""};
+  const mode=modeOverride||state.sourceMode;
+  const query=String(state.search||"").trim().toLowerCase();
+  return attachmentManagerRecords().filter(record=>{
+    if(fileType!=="all" && record.type!==fileType) return false;
+    if(mode!=="all" && record.mode!==mode) return false;
+    if(filters.mode!=="all" && record.mode!==filters.mode) return false;
+    if(filters.fileType!=="all" && record.type!==filters.fileType) return false;
+    const date=String(record.date||"").slice(0,10);
+    if(filters.dateFrom && (!date || date<filters.dateFrom)) return false;
+    if(filters.dateTo && (!date || date>filters.dateTo)) return false;
+    if(filters.stock && !record.stock.toLowerCase().includes(filters.stock.toLowerCase())) return false;
+    if(query && ![record.name,record.stock,record.voucher,record.trade.notes].join(" ").toLowerCase().includes(query)) return false;
+    return true;
+  });
+}
+function attachmentManagerStats(){
+  const rows=attachmentManagerRecords();
+  const images=rows.filter(row=>row.type==="image"),pdfs=rows.filter(row=>row.type==="pdf");
+  const size=items=>items.reduce((sum,row)=>sum+attachmentDataSize(row.item),0);
+  return {rows,images,pdfs,imageBytes:size(images),pdfBytes:size(pdfs),totalBytes:size(rows)};
+}
+function attachmentManagerSetPage(page){
+  attachmentManagerState.page=page;
+  renderAttachmentManager();
+  const root=$("attachmentManagerContent");
+  if(root) root.scrollTop=0;
+  try{window.scrollTo({top:0,behavior:"instant"});}catch(e){window.scrollTo(0,0);}
+}
+function attachmentManagerHeader(title,back="home",subtitle=""){
+  return `<div class="am-page-heading"><button class="am-back-btn" type="button" data-am-back="${safeText(back)}" aria-label="Back">‹</button><div><h2>${safeText(title)}</h2>${subtitle?`<p>${safeText(subtitle)}</p>`:""}</div></div>`;
+}
+function attachmentManagerRecordCard(record,index){
+  const image=record.type==="image";
+  const data=String(record.item.data||"");
+  const thumb=image&&data?`<img src="${safeText(data)}" alt="${safeText(record.name)}" loading="lazy">`:`<div class="am-pdf-card-icon">PDF</div>`;
+  const searchText=[record.name,record.stock,record.voucher,record.date].join(" ").toLowerCase();
+  return `<button class="am-file-card" type="button" data-am-open-file="1" data-am-trade-id="${safeText(record.tradeId)}" data-am-file-index="${record.attachmentIndex}" data-am-search="${safeText(searchText)}"><span class="am-file-thumb">${thumb}</span><span class="am-file-caption"><strong>${safeText(record.stock||record.name)}</strong><small>${safeText(record.name)}</small><small>${safeText(attachmentDateLabel(record.date))} · ${attachmentFormatBytes(attachmentDataSize(record.item))}</small></span></button>`;
+}
+function attachmentFilterSummary(){
+  const f=attachmentManagerState.filters;
+  const parts=[];
+  if(f.mode!=="all") parts.push(attachmentModeLabel(f.mode));
+  if(f.fileType!=="all") parts.push(f.fileType.toUpperCase());
+  if(f.stock) parts.push(f.stock);
+  if(f.dateFrom||f.dateTo) parts.push(`${f.dateFrom||"Any"} – ${f.dateTo||"Any"}`);
+  return parts.length?parts.join(" · "):"No filters applied";
+}
+function renderAttachmentManagerHome(){
+  const stats=attachmentManagerStats();
+  return `${attachmentManagerHeader("Attachment Manager","home","View and manage your trade attachments")}
+    <div class="am-hero"><div class="am-hero-icon">▧</div><h3>Attachment Manager</h3><p>Manage all trade attachments in one place.</p></div>
+    <div class="am-type-grid">
+      <button class="am-type-card" type="button" data-am-page="images"><span class="am-image-icon">▧</span><strong>Images</strong><small>${stats.images.length} files</small></button>
+      <button class="am-type-card" type="button" data-am-page="pdfs"><span class="am-pdf-icon">PDF</span><strong>PDF</strong><small>${stats.pdfs.length} files</small></button>
+    </div>
+    <button class="am-menu-row" type="button" data-am-page="byType"><span class="am-menu-icon">▱</span><span>By Trading Type</span><b>›</b></button>
+    <button class="am-menu-row" type="button" data-am-page="storage"><span class="am-menu-icon">▤</span><span>Storage &amp; Cleanup</span><b>›</b></button>`;
+}
+function renderAttachmentList(type, modeOverride=null){
+  const label=type==="pdf"?"PDF":"Images";
+  const records=attachmentFilteredRecords(type,modeOverride);
+  const count=records.length;
+  const back=modeOverride?"modeDetail":"home";
+  const summary=attachmentManagerState.filterApplied?`<div class="am-filter-summary"><span>Filtered: ${safeText(attachmentFilterSummary())}</span><button type="button" class="am-edit-filter-btn" data-am-edit-filter="1">✎ Edit Filter</button><button type="button" data-am-clear-filter="1" aria-label="Clear filter">×</button></div>`:"";
+  const cards=records.length?records.map(attachmentManagerRecordCard).join(""):`<div class="am-empty">No ${label.toLowerCase()} found.</div>`;
+  return `${attachmentManagerHeader(`${label} (${count})`,back)}
+    <div class="am-search-row"><input id="amSearchInput" type="search" value="${safeText(attachmentManagerState.search)}" placeholder="Search by Stock, Voucher or file name…"><button type="button" class="am-filter-btn" data-am-page="filter" aria-label="Filter attachments">☷</button></div>
+    ${summary}<div class="am-file-grid">${cards}</div>`;
+}
+function renderAttachmentFilterPage(){
+  const f=attachmentManagerState.filterDraft;
+  const opt=(value,label,selected)=>`<option value="${value}" ${selected===value?"selected":""}>${label}</option>`;
+  return `${attachmentManagerHeader("Filter Attachments",attachmentManagerState.returnPage)}
+    <form id="amFilterForm" class="am-filter-panel">
+      <label>Trading Type<select name="mode">${opt("all","All",f.mode)}${opt("intraday","Intraday",f.mode)}${opt("swing","Swing",f.mode)}${opt("longterm","Long Term",f.mode)}</select></label>
+      <label>File Type<select name="fileType">${opt("all","All",f.fileType)}${opt("image","Images",f.fileType)}${opt("pdf","PDF",f.fileType)}</select></label>
+      <div class="am-filter-dates"><label>From Date<input name="dateFrom" type="date" value="${safeText(f.dateFrom)}"></label><label>To Date<input name="dateTo" type="date" value="${safeText(f.dateTo)}"></label></div>
+      <label>Stock / Symbol<input name="stock" type="search" value="${safeText(f.stock)}" placeholder="Enter stock or symbol"></label>
+      <div class="am-action-row"><button type="button" class="secondary-btn" data-am-reset-filter="1">Reset</button><button type="submit" class="primary-btn">Apply</button></div>
+    </form>`;
+}
+function renderAttachmentPreview(){
+  const record=attachmentManagerRecords().find(row=>row.tradeId===String(attachmentManagerState.selectedTradeId)&&row.attachmentIndex===Number(attachmentManagerState.selectedAttachmentIndex));
+  if(!record) return `${attachmentManagerHeader("Attachment Preview",attachmentManagerState.returnPage)}<div class="am-empty">This attachment is no longer available.</div>`;
+  const pdf=record.type==="pdf", data=String(record.item.data||"");
+  const viewer=pdf?`<iframe class="am-pdf-viewer" src="${safeText(data)}#toolbar=1&navpanes=0" title="${safeText(record.name)}"></iframe>`:`<div class="am-image-viewer"><img src="${safeText(data)}" alt="${safeText(record.name)}"></div>`;
+  return `${attachmentManagerHeader(pdf?"PDF Preview":"Attachment Preview",attachmentManagerState.returnPage,record.name)}
+    ${viewer}
+    <div class="am-detail-card"><strong>${safeText(record.stock||"Trade Attachment")} <span class="am-mode-pill">${safeText(attachmentModeLabel(record.mode))}</span></strong><p>${safeText(record.name)}</p><p>${safeText(attachmentDateLabel(record.date))} · ${attachmentFormatBytes(attachmentDataSize(record.item))}</p><p>Voucher: ${safeText(record.voucher||"—")}</p><p>Trade ID: ${safeText(record.tradeId)}</p><p>Note: ${safeText(record.trade.notes||"—")}</p></div>
+    <div class="am-preview-actions"><button type="button" data-am-preview-action="view">View</button><button type="button" data-am-preview-action="download">Download</button><button type="button" data-am-preview-action="share">Share</button><button type="button" class="danger-btn" data-am-preview-action="delete">Delete</button></div>`;
+}
+function renderAttachmentByType(){
+  const stats=attachmentManagerStats();
+  const list=[{mode:"intraday",label:"Intraday Trading"},{mode:"swing",label:"Swing Trading"},{mode:"longterm",label:"Long Term Trading"}];
+  return `${attachmentManagerHeader("By Trading Type","home")}${list.map(row=>{
+    const matches=stats.rows.filter(item=>item.mode===row.mode),images=matches.filter(item=>item.type==="image").length,pdfs=matches.filter(item=>item.type==="pdf").length;
+    return `<button class="am-mode-row" type="button" data-am-mode="${row.mode}"><span>${safeText(row.label)}</span><small>Images: ${images} · PDF: ${pdfs}</small><b>›</b></button>`;
+  }).join("")}`;
+}
+function renderAttachmentModeDetail(){
+  const mode=attachmentManagerState.sourceMode;
+  const rows=attachmentManagerRecords().filter(item=>item.mode===mode);
+  const images=rows.filter(item=>item.type==="image"),pdfs=rows.filter(item=>item.type==="pdf");
+  const selected=attachmentManagerState.modeDetailType;
+  const records=attachmentFilteredRecords(selected,mode);
+  const cards=records.length?records.map(attachmentManagerRecordCard).join(""):`<div class="am-empty">No ${selected.toUpperCase()} attachments for this trading type.</div>`;
+  return `${attachmentManagerHeader(attachmentModeLabel(mode)+" Trading","byType")}
+    <div class="am-type-grid compact"><button type="button" class="am-type-card ${selected==="image"?"active":""}" data-am-mode-file="image"><span class="am-image-icon">▧</span><strong>Images</strong><small>${images.length}</small></button><button type="button" class="am-type-card ${selected==="pdf"?"active":""}" data-am-mode-file="pdf"><span class="am-pdf-icon">PDF</span><strong>PDF</strong><small>${pdfs.length}</small></button></div>
+    <div class="am-search-row"><input id="amSearchInput" type="search" value="${safeText(attachmentManagerState.search)}" placeholder="Search by Stock, Voucher or file name…"><button type="button" class="am-filter-btn" data-am-page="filter">☷</button></div>
+    <div class="am-file-grid">${cards}</div>`;
+}
+function renderAttachmentStorage(){
+  const stats=attachmentManagerStats();
+  const percent=Math.min(100,stats.totalBytes/(500*1024*1024)*100);
+  return `${attachmentManagerHeader("Storage & Cleanup","home")}
+    <div class="am-storage-card"><h3>Storage Usage</h3><div class="am-storage-row"><span>▧ Images · ${stats.images.length} files</span><strong>${attachmentFormatBytes(stats.imageBytes)}</strong></div><div class="am-storage-row"><span>▣ PDF · ${stats.pdfs.length} files</span><strong>${attachmentFormatBytes(stats.pdfBytes)}</strong></div><div class="am-storage-row total"><span>Total · ${stats.rows.length} files</span><strong>${attachmentFormatBytes(stats.totalBytes)}</strong></div><div class="am-storage-track"><span style="width:${percent.toFixed(2)}%"></span></div><small>Browser storage estimate for attachments only.</small></div>
+    <button type="button" class="am-menu-row danger-outline" data-am-page="removeChoice"><span class="am-menu-icon">▤</span><span>Remove All Attachments</span><b>›</b></button>
+    <button type="button" class="am-menu-row" data-am-page="compressChoice"><span class="am-menu-icon">⇩</span><span>Compress Attachments</span><b>›</b></button>`;
+}
+function renderAttachmentRemoveChoice(){
+  const stats=attachmentManagerStats();
+  return `${attachmentManagerHeader("Remove All Attachments","storage")}<p class="am-support-copy">Choose which attachment files you want to remove. Trade records will remain in your Journal.</p>
+    <button class="am-menu-row danger-outline" type="button" data-am-remove-type="image"><span class="am-menu-icon">▧</span><span>Remove Images <small>${stats.images.length} files · ${attachmentFormatBytes(stats.imageBytes)}</small></span><b>›</b></button>
+    <button class="am-menu-row danger-outline" type="button" data-am-remove-type="pdf"><span class="am-menu-icon">PDF</span><span>Remove PDF <small>${stats.pdfs.length} files · ${attachmentFormatBytes(stats.pdfBytes)}</small></span><b>›</b></button>
+    <button class="am-menu-row danger-outline" type="button" data-am-remove-type="both"><span class="am-menu-icon">▤</span><span>Remove Images &amp; PDF (Both) <small>${stats.rows.length} files · ${attachmentFormatBytes(stats.totalBytes)}</small></span><b>›</b></button>`;
+}
+function renderAttachmentRemoveConfirm(){
+  const stats=attachmentManagerStats();
+  const list=attachmentManagerState.cleanupType==="both"?stats.rows:stats.rows.filter(row=>row.type===attachmentManagerState.cleanupType);
+  const label=attachmentManagerState.cleanupType==="image"?"all Images":attachmentManagerState.cleanupType==="pdf"?"all PDF files":"all Images and PDF files";
+  return `${attachmentManagerHeader("Confirm Removal","removeChoice")}<div class="am-confirm-card"><div class="am-warning-icon">!</div><h3>Remove ${safeText(label)}?</h3><p>${list.length} attachment(s) · ${attachmentFormatBytes(list.reduce((sum,row)=>sum+attachmentDataSize(row.item),0))}</p><p>This removes attachment files only. Your trade records will not be deleted. This action cannot be undone.</p><div class="am-action-row"><button type="button" class="secondary-btn" data-am-page="removeChoice">Cancel</button><button type="button" class="danger-btn" data-am-confirm-remove="1">Remove It</button></div></div>`;
+}
+function renderAttachmentCompressChoice(){
+  const stats=attachmentManagerStats();
+  return `${attachmentManagerHeader("Compress Attachments","storage")}<p class="am-support-copy">Choose which files to optimize. Image compression may change file format and can slightly reduce image quality.</p>
+    <button class="am-menu-row" type="button" data-am-compress-type="image"><span class="am-menu-icon">▧</span><span>Compress Images <small>${stats.images.length} files · ${attachmentFormatBytes(stats.imageBytes)}</small></span><b>›</b></button>
+    <button class="am-menu-row" type="button" data-am-compress-type="pdf"><span class="am-menu-icon">PDF</span><span>Compress PDF <small>${stats.pdfs.length} files · ${attachmentFormatBytes(stats.pdfBytes)}</small></span><b>›</b></button>
+    <button class="am-menu-row" type="button" data-am-compress-type="both"><span class="am-menu-icon">▤</span><span>Compress Both <small>${stats.rows.length} files · ${attachmentFormatBytes(stats.totalBytes)}</small></span><b>›</b></button>
+    <div class="am-info-note">PDF files are kept unchanged when a safe local optimization cannot reduce their size. Original file contents are preserved.</div>`;
+}
+function renderAttachmentCompressConfirm(){
+  const stats=attachmentManagerStats();
+  const type=attachmentManagerState.compressType;
+  const images=type==="both"||type==="image"?stats.images.length:0;
+  const pdfs=type==="both"||type==="pdf"?stats.pdfs.length:0;
+  return `${attachmentManagerHeader("Confirm Compression","compressChoice")}<div class="am-confirm-card"><h3>Compress ${type==="image"?"Images":type==="pdf"?"PDF":"Images & PDF"}?</h3><p>${images} image(s), ${pdfs} PDF file(s) selected.</p><p>Images will be re-encoded only when the new copy is smaller. PDF files will be preserved unchanged if no safe compression is available.</p><div class="am-action-row"><button type="button" class="secondary-btn" data-am-page="compressChoice">Cancel</button><button type="button" class="primary-btn" data-am-confirm-compress="1">Compress</button></div></div>`;
+}
+function renderAttachmentManager(){
+  const root=$("attachmentManagerContent");if(!root)return;
+  const page=attachmentManagerState.page;
+  let markup="";
+  switch(page){
+    case "home":markup=renderAttachmentManagerHome();break;
+    case "images":markup=renderAttachmentList("image");break;
+    case "pdfs":markup=renderAttachmentList("pdf");break;
+    case "filter":markup=renderAttachmentFilterPage();break;
+    case "preview":markup=renderAttachmentPreview();break;
+    case "byType":markup=renderAttachmentByType();break;
+    case "modeDetail":markup=renderAttachmentModeDetail();break;
+    case "storage":markup=renderAttachmentStorage();break;
+    case "removeChoice":markup=renderAttachmentRemoveChoice();break;
+    case "removeConfirm":markup=renderAttachmentRemoveConfirm();break;
+    case "compressChoice":markup=renderAttachmentCompressChoice();break;
+    case "compressConfirm":markup=renderAttachmentCompressConfirm();break;
+    default:markup=renderAttachmentManagerHome();
+  }
+  root.innerHTML=markup;
+}
+function openAttachmentFilter(edit=false){
+  const state=attachmentManagerState;
+  state.returnPage=state.page;
+  state.filterDraft=edit?{...state.filters}:{mode:state.sourceMode||"all",fileType:state.fileType||"all",dateFrom:"",dateTo:"",stock:""};
+  if(state.page==="images") state.filterDraft.fileType="image";
+  if(state.page==="pdfs") state.filterDraft.fileType="pdf";
+  if(state.page==="modeDetail"){state.filterDraft.mode=state.sourceMode;state.filterDraft.fileType=state.modeDetailType;}
+  attachmentManagerSetPage("filter");
+}
+async function persistAttachmentTradeUpdates(updates){
+  await waitForDatabase();
+  const tx=db.transaction("trades","readwrite"),done=transactionComplete(tx),store=tx.objectStore("trades");
+  updates.forEach(trade=>store.put(trade));
+  await done;
+  const map=new Map(updates.map(trade=>[String(trade.id),trade]));
+  trades=trades.map(trade=>map.get(String(trade.id))||trade);
+}
+function getSelectedAttachmentRecord(){
+  return attachmentManagerRecords().find(row=>row.tradeId===String(attachmentManagerState.selectedTradeId)&&row.attachmentIndex===Number(attachmentManagerState.selectedAttachmentIndex))||null;
+}
+async function attachmentManagerDeleteSelected(){
+  const record=getSelectedAttachmentRecord();if(!record)throw new Error("Attachment not found.");
+  const updated={...record.trade,attachments:[...(record.trade.attachments||[])]};
+  updated.attachments.splice(record.attachmentIndex,1);
+  await persistAttachmentTradeUpdates([updated]);
+  showToast("Attachment deleted. Trade record was kept.");
+  attachmentManagerSetPage(record.type==="pdf"?"pdfs":"images");
+}
+async function attachmentManagerRemoveAll(){
+  const type=attachmentManagerState.cleanupType;
+  const updates=[];
+  trades.forEach(trade=>{
+    const list=Array.isArray(trade.attachments)?trade.attachments:[];
+    const filtered=list.filter(item=>{
+      const name=String(item?.name||""),mime=String(item?.type||"").toLowerCase();
+      const isPdf=mime.includes("pdf")||/\.pdf$/i.test(name);
+      const isImage=mime.startsWith("image/")||/\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(name);
+      return type==="both"?(!isImage&&!isPdf):type==="image"?!isImage:!isPdf;
+    });
+    if(filtered.length!==list.length) updates.push({...trade,attachments:filtered});
+  });
+  if(!updates.length){showToast("No matching attachments to remove.");attachmentManagerSetPage("storage");return;}
+  await persistAttachmentTradeUpdates(updates);
+  showToast(`Removed attachment files from ${updates.length} trade record(s).`);
+  attachmentManagerSetPage("storage");
+}
+function attachmentDataUrlToBlob(dataUrl){
+  if(typeof dataUrl!=="string"||!dataUrl.startsWith("data:"))return null;
+  const [meta,raw]=dataUrl.split(",",2);if(!raw)return null;
+  const mime=(meta.match(/^data:([^;]+)/i)||[])[1]||"application/octet-stream";
+  const binary=atob(raw),bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);
+  return new Blob([bytes],{type:mime});
+}
+function compressImageDataUrl(dataUrl){
+  return new Promise((resolve,reject)=>{
+    const img=new Image();img.onload=()=>{
+      try{
+        const max=2400,scale=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
+        const canvas=document.createElement("canvas");canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+        const context=canvas.getContext("2d");if(!context)throw new Error("Image canvas is unavailable.");
+        context.drawImage(img,0,0,canvas.width,canvas.height);
+        const result=canvas.toDataURL("image/webp",0.82);
+        resolve(result&&result.startsWith("data:image/webp")?result:dataUrl);
+      }catch(error){reject(error);}
+    };img.onerror=()=>reject(new Error("Could not decode an image attachment."));img.src=dataUrl;
+  });
+}
+async function attachmentManagerCompress(){
+  const type=attachmentManagerState.compressType;
+  const imageRows=type==="pdf"?[]:attachmentManagerRecords().filter(row=>row.type==="image");
+  let saved=0,changed=0;
+  const byTrade=new Map();
+  for(const row of imageRows){
+    const data=String(row.item.data||"");if(!data.startsWith("data:image/"))continue;
+    const oldBlob=attachmentDataUrlToBlob(data);if(!oldBlob)continue;
+    try{
+      const compressed=await compressImageDataUrl(data);if(compressed===data)continue;
+      const newBlob=attachmentDataUrlToBlob(compressed);if(!newBlob||newBlob.size>=oldBlob.size)continue;
+      const list=byTrade.get(row.tradeId)||{trade:{...row.trade,attachments:[...(row.trade.attachments||[])]},changed:false};
+      const previous=list.trade.attachments[row.attachmentIndex];
+      const oldName=String(previous.name||"Image").replace(/\.[^.]+$/,"" );
+      list.trade.attachments[row.attachmentIndex]={...previous,name:oldName+".webp",type:"image/webp",data:compressed,size:newBlob.size,compressedAt:new Date().toISOString()};
+      list.changed=true;byTrade.set(row.tradeId,list);saved+=(oldBlob.size-newBlob.size);changed++;
+    }catch(error){console.warn("Image compression skipped:",row.name,error);}
+  }
+  const updates=Array.from(byTrade.values()).filter(row=>row.changed).map(row=>row.trade);
+  if(updates.length) await persistAttachmentTradeUpdates(updates);
+  const pdfCount=type==="image"?0:attachmentManagerRecords().filter(row=>row.type==="pdf").length;
+  const messages=[];
+  messages.push(`${changed} image(s) optimized; saved ${attachmentFormatBytes(saved)}.`);
+  if(pdfCount)messages.push(`${pdfCount} PDF file(s) kept unchanged because no safe offline PDF compressor is included.`);
+  if(!changed&&!pdfCount)messages.push("No files needed compression.");
+  showToast(messages.join(" "));
+  attachmentManagerSetPage("storage");
+}
+async function attachmentManagerShare(record){
+  const blob=attachmentDataUrlToBlob(record.item.data);
+  if(!blob){downloadAttachment(record.item);return;}
+  const file=new File([blob],record.name,{type:blob.type||record.item.type||"application/octet-stream"});
+  try{
+    if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]})))await navigator.share({files:[file],title:record.name});
+    else{downloadAttachment(record.item);showToast("File downloaded. Use your device Share menu to share it.");}
+  }catch(error){if(error?.name!=="AbortError")showToast(error.message||"Could not share this attachment.");}
+}
+function setupAttachmentManagerEvents(){
+  if(window.__tradeBookAttachmentManagerBound)return;
+  window.__tradeBookAttachmentManagerBound=true;
+  const root=$("attachmentManagerContent");if(!root)return;
+  root.addEventListener("click",async event=>{
+    const button=event.target.closest("button");if(!button)return;
+    try{
+      if(button.dataset.amPage){
+        const page=button.dataset.amPage;
+        if(page==="filter") openAttachmentFilter(false);
+        else {
+          if(page==="images" || page==="pdfs" || page==="byType"){
+            attachmentManagerState.sourceMode="all";
+            attachmentManagerState.search="";
+            attachmentManagerState.filterApplied=false;
+            attachmentManagerState.filters={mode:"all",fileType:"all",dateFrom:"",dateTo:"",stock:""};
+          }
+          attachmentManagerSetPage(page);
+        }
+        return;
+      }
+      if(button.dataset.amBack){
+        if(button.dataset.amBack==="appHome") showTradeBookHome();
+        else attachmentManagerSetPage(button.dataset.amBack);
+        return;
+      }
+      if(button.hasAttribute("data-am-edit-filter")){openAttachmentFilter(true);return;}
+      if(button.hasAttribute("data-am-clear-filter")){attachmentManagerState.filterApplied=false;attachmentManagerState.filters={mode:"all",fileType:"all",dateFrom:"",dateTo:"",stock:""};attachmentManagerState.search="";attachmentManagerSetPage(attachmentManagerState.fileType==="pdf"?"pdfs":"images");return;}
+      if(button.dataset.amMode){attachmentManagerState.sourceMode=button.dataset.amMode;attachmentManagerState.modeDetailType="image";attachmentManagerState.search="";attachmentManagerSetPage("modeDetail");return;}
+      if(button.dataset.amModeFile){attachmentManagerState.modeDetailType=button.dataset.amModeFile;attachmentManagerSetPage("modeDetail");return;}
+      if(button.hasAttribute("data-am-reset-filter")){attachmentManagerState.filterDraft={mode:"all",fileType:"all",dateFrom:"",dateTo:"",stock:""};renderAttachmentManager();return;}
+      if(button.hasAttribute("data-am-open-file")){
+        attachmentManagerState.selectedTradeId=button.dataset.amTradeId;attachmentManagerState.selectedAttachmentIndex=Number(button.dataset.amFileIndex);attachmentManagerState.returnPage=attachmentManagerState.page;attachmentManagerSetPage("preview");return;
+      }
+      if(button.dataset.amPreviewAction){
+        const record=getSelectedAttachmentRecord();if(!record)return;
+        if(button.dataset.amPreviewAction==="download")downloadAttachment(record.item);
+        else if(button.dataset.amPreviewAction==="share")await attachmentManagerShare(record);
+        else if(button.dataset.amPreviewAction==="view"){
+          if(record.type==="image")openImageFullScreen(record.item);
+          else {const url=URL.createObjectURL(attachmentDataUrlToBlob(record.item.data));window.open(url,"_blank","noopener");setTimeout(()=>URL.revokeObjectURL(url),60000);}
+        }else if(button.dataset.amPreviewAction==="delete"){
+          if(window.confirm(`Delete ${record.name}? The trade itself will remain in your Journal.`))await attachmentManagerDeleteSelected();
+        }
+        return;
+      }
+      if(button.dataset.amRemoveType){attachmentManagerState.cleanupType=button.dataset.amRemoveType;attachmentManagerSetPage("removeConfirm");return;}
+      if(button.hasAttribute("data-am-confirm-remove")){
+        button.disabled=true;await attachmentManagerRemoveAll();return;
+      }
+      if(button.dataset.amCompressType){attachmentManagerState.compressType=button.dataset.amCompressType;attachmentManagerSetPage("compressConfirm");return;}
+      if(button.hasAttribute("data-am-confirm-compress")){
+        button.disabled=true;await attachmentManagerCompress();return;
+      }
+    }catch(error){console.error("Attachment Manager action failed:",error);showToast(error.message||"Attachment action failed.");}
+  });
+  root.addEventListener("submit",event=>{
+    if(event.target.id!=="amFilterForm")return;
+    event.preventDefault();
+    const form=new FormData(event.target);
+    const from=String(form.get("dateFrom")||""),to=String(form.get("dateTo")||"");
+    if(from&&to&&from>to){showToast("From Date cannot be after To Date.");return;}
+    attachmentManagerState.filters={mode:String(form.get("mode")||"all"),fileType:String(form.get("fileType")||"all"),dateFrom:from,dateTo:to,stock:String(form.get("stock")||"").trim()};
+    attachmentManagerState.filterApplied=true;
+    attachmentManagerState.search="";
+    const type=attachmentManagerState.filters.fileType;
+    const returnPage=attachmentManagerState.returnPage;
+    if(returnPage==="modeDetail"){
+      if(attachmentManagerState.filters.mode!=="all")attachmentManagerState.sourceMode=attachmentManagerState.filters.mode;
+      if(type==="image"||type==="pdf")attachmentManagerState.modeDetailType=type;
+      attachmentManagerSetPage("modeDetail");
+    }else{
+      attachmentManagerState.fileType=type==="all"?(returnPage==="pdfs"?"pdf":"image"):type;
+      attachmentManagerSetPage(attachmentManagerState.fileType==="pdf"?"pdfs":"images");
+    }
+  });
+  root.addEventListener("input",event=>{
+    if(event.target.id!=="amSearchInput")return;
+    attachmentManagerState.search=event.target.value;
+    const query=attachmentManagerState.search.trim().toLowerCase();
+    root.querySelectorAll(".am-file-card").forEach(card=>{card.classList.toggle("hidden",Boolean(query)&&!String(card.dataset.amSearch||"").includes(query));});
+  });
+}
+
+window.renderAttachmentManager = renderAttachmentManager;

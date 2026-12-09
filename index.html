@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TradeBook">
-  <link rel="manifest" href="manifest.json?v=20261209-export-import-v1">
+  <link rel="manifest" href="manifest.json?v=20261209-attachment-manager-v1">
   <script>
     // Capture the browser install event before the larger application scripts load.
     // app.js consumes this saved event from the TradeBook Install App button.
@@ -25,12 +25,12 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261209-export-import-v1">
+  <link rel="stylesheet" href="style.css?v=20261209-attachment-manager-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
-  <script src="firebase-config.js?v=20261209-export-import-v1"></script>
-  <script src="fcm-config.js?v=20261209-export-import-v1"></script>
+  <script src="firebase-config.js?v=20261209-attachment-manager-v1"></script>
+  <script src="fcm-config.js?v=20261209-attachment-manager-v1"></script>
 
 </head>
 <body>
@@ -508,6 +508,9 @@
       </button>
       <button class="home-option" data-home-mode="backup">
         <span class="home-option-icon">☁</span><span>Backup</span><b>›</b>
+      </button>
+      <button class="home-option attachment-manager-home-option" data-home-mode="attachments">
+        <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 15l3-3 2 2 3-4 2 2"/><circle cx="8" cy="8" r="1.2"/></svg></span><span>Attachment Manager</span><b>›</b>
       </button>
       <button class="home-option trade-history-home-option" data-home-mode="history">
         <span class="home-option-icon" aria-hidden="true">◷</span><span>Trade History &amp; Recovery</span><b>›</b>
@@ -1113,6 +1116,10 @@
         <div id="tradeHistoryDetailsActions" class="trade-history-detail-actions"></div>
       </section>
     </section>
+
+    <section id="attachmentManagerWorkspace" class="workspace hidden attachment-manager-workspace" aria-label="Attachment Manager">
+      <div id="attachmentManagerContent" aria-live="polite"></div>
+    </section>
   </main>
 
   <div id="fieldManagerModal" class="modal hidden"><div class="modal-card"><div class="modal-heading"><h2 id="fieldModalTitle">Add Custom Field</h2><button type="button" id="closeFieldManagerModal" class="icon-btn">×</button></div>
@@ -1127,7 +1134,7 @@
   <div id="viewModal" class="modal hidden"><div class="modal-card large-modal"><div class="modal-heading"><h2>Trade Details</h2><button type="button" id="closeViewBtn" class="icon-btn">×</button></div><div id="viewTradeContent"></div></div></div>
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
-  <script src="app.js?v=20261209-export-import-v1"></script>
+  <script src="app.js?v=20261209-attachment-manager-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1165,11 +1172,13 @@
           broker: 'brokerWorkspace',
           backup: 'backupWorkspace',
           install: 'installWorkspace',
-          history: 'tradeHistoryWorkspace'
+          history: 'tradeHistoryWorkspace',
+          attachments: 'attachmentManagerWorkspace'
         };
         const id = map[mode];
         const ws = id ? document.getElementById(id) : null;
         if (ws) show(ws);
+        if (mode === 'attachments' && typeof window.renderAttachmentManager === 'function') window.renderAttachmentManager();
 
         if (mode === 'intraday') {
           basicSection('dashboardSection');
@@ -1293,7 +1302,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261209-export-import-v1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261209-attachment-manager-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }

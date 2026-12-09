@@ -100,8 +100,8 @@ try {
 
 
 /* TradeBook PWA Service Worker - v27 Local Export & Import update */
-const CACHE_NAME = "tradebook-pwa-v27-local-export-import";
-const BUILD = "20261209-export-import-v1";
+const CACHE_NAME = "tradebook-pwa-v28-attachment-manager";
+const BUILD = "20261209-attachment-manager-v1";
 const APP_SHELL = [
   "./",
   "./index.html",
