@@ -1,0 +1,11 @@
+PDF.JS INTEGRATION NOTES
+
+PDF.js version: 6.5.438 (prebuilt modern browser distribution supplied by the user).
+Main runtime files: pdf.mjs, pdf.worker.mjs and a local compatibility bootstrap (same distribution/version).
+Support resources: CMap, standard-font, ICC, and Wasm support files are kept at the same root level as index.html.
+Integration point: Attachment Manager > PDF list > PDF Preview.
+Preview controls: previous/next page and zoom in/out.
+
+PDF compression is NOT implemented by PDF.js. The existing image-only compression implementation is unchanged. The UI continues to notify that PDFs remain unchanged when no safe offline PDF compressor exists.
+
+Data protection: no IndexedDB database name, database version, object stores, attachment data schema, backup data schema, manual Win/Loss field, login flow, OTP Worker, or Google Drive Worker changes were made.

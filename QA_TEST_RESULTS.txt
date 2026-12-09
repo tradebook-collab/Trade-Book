@@ -39,3 +39,39 @@ DEPLOYMENT REQUIRED
    and Firebase service-account IAM permissions described in BREVO_OTP_SETUP.txt.
 2. Upload the app files to the GitHub Pages repository root.
 3. Test with a disposable account before relying on password reset or account deletion.
+
+TRADEBOOK PDF.JS ATTACHMENT PREVIEW PACKAGE QA
+Build: 20261209-pdfjs-attachment-manager-v2
+Date: 2026-12-09
+Baseline: TradeBook_Attachment_Manager_Update_Full_GitHub.zip
+PDF.js source: user-supplied pdfjs-6.5.438-dist.zip
+
+PASSED CHECKS
+- Preserved all 29 files from the supplied TradeBook baseline ZIP.
+- JavaScript syntax: app.js, service-worker.js, worker.js, tradebook-drive-worker.js,
+  pdf.mjs, pdf.worker.mjs, and pdf.worker-compat.mjs.
+- Inline JavaScript syntax in index.html and verify.html.
+- CSS parser check: no parse errors.
+- PWA manifest JSON parses.
+- HTML duplicate-ID check: no duplicate IDs found in index.html.
+- All relative src/href assets referenced by index.html exist.
+- App, HTML and Service Worker build marker updated consistently.
+- PDF.js core and worker versions both identify as 6.5.438.
+- All 202 support files checked from the supplied CMap, standard-font, Wasm and ICC
+  directories were included. The two directory-specific LICENSE files have unique names.
+- PDF.js parser smoke test against the bundled sample PDF succeeded: 14 pages; first
+  page viewport 306 x 396 at scale 0.5; 182 text items extracted.
+- No new IndexedDB store or attachment database schema was introduced by this PDF.js
+  preview integration. Attachment Manager continues to read existing trade.attachments.
+- The final deploy package has a single top-level folder and no nested directories.
+
+NOT VERIFIED IN A LIVE ENVIRONMENT
+- No real Android Chrome/WebView preview test was possible in this environment.
+- No live GitHub Pages deployment or deployed service-worker update was triggered.
+- No actual user-owned TradeBook IndexedDB attachment data was available for end-to-end testing.
+- The parser smoke test is a Node-based PDF.js parsing test, not a browser canvas-rendering test.
+
+KNOWN LIMITATION
+- PDF.js is used for PDF preview (page navigation and zoom); it is not a PDF compressor.
+  The existing Compress PDF action keeps PDFs unchanged. PDF compression is NOT implemented.
+- Image compression behaviour is inherited from the supplied baseline; it was not redesigned here.
