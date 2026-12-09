@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261209-trade-history-recovery-v1";
+const TRADELEDGER_BUILD = "20261209-export-import-v1";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -8107,6 +8107,302 @@ function closeDrawer(){ $('sideDrawer')?.classList.add('hidden'); $('drawerBackd
 window.openSettings = openSettings;
 function openSettings(){ closeDrawer(); syncAccountUI(tradeBookAuthUser); $('accountSettingsModal')?.classList.remove('hidden'); }
 function closeSettings(){ $('accountSettingsModal')?.classList.add('hidden'); $('passwordOptions')?.classList.add('hidden'); }
+
+/* ==========================================
+   LOCAL ACCOUNT DATA EXPORT / IMPORT
+   Uses the same validated JSON backup structure as Google Drive.
+========================================== */
+let exportImportSelectedBackup = null;
+let exportImportSelectedFile = null;
+let exportImportLastDownload = null;
+let exportImportCurrentPage = "home";
+
+const EXPORT_IMPORT_PAGE_IDS = {
+  home:"exportImportHomePage",
+  export:"exportDataPage",
+  exportComplete:"exportCompletePage",
+  import:"importDataPage",
+  importReview:"importReviewPage",
+  importComplete:"importCompletePage"
+};
+
+function setExportImportPage(page){
+  exportImportCurrentPage = page;
+  Object.entries(EXPORT_IMPORT_PAGE_IDS).forEach(([key,id])=>$(id)?.classList.toggle("hidden",key!==page));
+  const root=$("exportImportWorkspace");
+  if(root) root.scrollTop=0;
+}
+
+function openExportImportWorkspace(){
+  closeSettings();
+  closeDrawer();
+  if(!$('exportImportWorkspace')) return showToast("Export & Import page is not available.");
+  $('exportImportWorkspace').classList.remove('hidden');
+  setExportImportPage("home");
+}
+
+function closeExportImportWorkspace(){
+  $('exportImportWorkspace')?.classList.add('hidden');
+  openSettings();
+}
+
+function formatBackupFileSize(bytes){
+  const value=Number(bytes)||0;
+  if(value<1024) return `${value} B`;
+  if(value<1024*1024) return `${(value/1024).toFixed(1)} KB`;
+  return `${(value/(1024*1024)).toFixed(2)} MB`;
+}
+
+async function createLocalTradeBookExport(prefix="TradeBook-Export"){
+  const backup=await createDriveBackupData();
+  validateBackup(backup);
+  const jsonText=JSON.stringify(backup);
+  const bytes=new TextEncoder().encode(jsonText).byteLength;
+  if(!jsonText || bytes>DRIVE_BACKUP_MAX_BYTES){
+    throw new Error("The backup file exceeds the 40 MB limit. Reduce attachment sizes and try again.");
+  }
+  const blob=new Blob([jsonText],{type:"application/json;charset=utf-8"});
+  const date=new Date().toISOString().slice(0,10);
+  const fileName=`${prefix}-${date}.json`;
+  const url=URL.createObjectURL(blob);
+  const link=document.createElement("a");
+  link.href=url;
+  link.download=fileName;
+  link.style.display="none";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(url),2000);
+  return {fileName,size:bytes,blob};
+}
+
+function exportImportCounts(data){
+  return {
+    trades:Array.isArray(data?.trades)?data.trades.length:0,
+    journalNotes:Array.isArray(data?.tradeActivities)?data.tradeActivities.length:0,
+    reports:Object.values(data?.reports||{}).reduce((n,value)=>n+(Array.isArray(value)?value.length:0),0),
+    customFields:Array.isArray(data?.fields)?data.fields.length:0
+  };
+}
+
+function renderImportPreview(data){
+  const counts=exportImportCounts(data);
+  const list=$("importPreviewList");
+  if(!list) return;
+  list.innerHTML=[
+    `${counts.trades.toLocaleString()} Trades`,
+    `${counts.journalNotes.toLocaleString()} Trading Activities`,
+    `${counts.reports.toLocaleString()} Report records`,
+    `${counts.customFields.toLocaleString()} Custom Fields`,
+    `${(Array.isArray(data?.corporateActions)?data.corporateActions.length:0).toLocaleString()} Corporate Actions`,
+    `${(Array.isArray(data?.tradeHistory)?data.tradeHistory.length:0).toLocaleString()} Trade History entries`
+  ].map(text=>`<li>${safeText(text)}</li>`).join("");
+}
+
+async function handleLocalImportFile(file){
+  $("importDataError").textContent="";
+  if(!file) return;
+  if(file.size>DRIVE_BACKUP_MAX_BYTES){
+    $("importDataError").textContent="This file exceeds the 40 MB import limit.";
+    return;
+  }
+  if(!/\.json$/i.test(file.name||"") && file.type!=="application/json"){
+    $("importDataError").textContent="Choose a TradeBook JSON backup file.";
+    return;
+  }
+  try{
+    const text=typeof file.text==="function"?await file.text():await new Promise((resolve,reject)=>{
+      const reader=new FileReader();reader.onload=()=>resolve(String(reader.result||""));reader.onerror=()=>reject(new Error("Could not read the selected file."));reader.readAsText(file);
+    });
+    let data;
+    try{data=JSON.parse(text);}catch(_){throw new Error("The selected file is not valid JSON.");}
+    validateBackup(data);
+    exportImportSelectedBackup=data;
+    exportImportSelectedFile=file;
+    $("importSelectedFileName").textContent=file.name||"TradeBook-Backup.json";
+    $("importSelectedFileSize").textContent=formatBackupFileSize(file.size);
+    renderImportPreview(data);
+    setExportImportPage("importReview");
+  }catch(error){
+    exportImportSelectedBackup=null;
+    exportImportSelectedFile=null;
+    $("importDataError").textContent=error.message||"Could not read this TradeBook backup.";
+  }
+}
+
+function mergeUniqueRecords(current,incoming){
+  const result=Array.isArray(current)?current.map(item=>deepClone(item)):[];
+  const keys=new Set(result.map(item=>item&&item.id!=null?`id:${String(item.id)}`:`json:${JSON.stringify(item)}`));
+  (Array.isArray(incoming)?incoming:[]).forEach(item=>{
+    const key=item&&item.id!=null?`id:${String(item.id)}`:`json:${JSON.stringify(item)}`;
+    if(!keys.has(key)){result.push(deepClone(item));keys.add(key);}
+  });
+  return result;
+}
+
+function mergeNestedBackupValue(current,incoming){
+  if(Array.isArray(current)&&Array.isArray(incoming)) return mergeUniqueRecords(current,incoming);
+  if(current&&incoming&&typeof current==="object"&&typeof incoming==="object"&&!Array.isArray(current)&&!Array.isArray(incoming)){
+    const result=deepClone(current);
+    Object.entries(incoming).forEach(([key,value])=>{
+      if(result[key]===undefined) result[key]=deepClone(value);
+      else result[key]=mergeNestedBackupValue(result[key],value);
+    });
+    return result;
+  }
+  return current===undefined||current===null?deepClone(incoming):deepClone(current);
+}
+
+function mergeBrokerBackupData(current,incoming){
+  const existing=current&&typeof current==="object"?deepClone(current):null;
+  const added=incoming&&typeof incoming==="object"?deepClone(incoming):null;
+  if(!added) return existing||defaultBrokerData();
+  if(!existing || !Array.isArray(existing.headings) || !Array.isArray(existing.rows) || existing.rows.length===0&&Object.keys(existing.cells||{}).length===0){
+    return added;
+  }
+  if(!Array.isArray(added.headings)||JSON.stringify(existing.headings)!==JSON.stringify(added.headings)){
+    // Never reinterpret cell coordinates against different column headings.
+    return existing;
+  }
+  const rows=existing.rows.map(row=>Array.isArray(row)?row.slice():[]);
+  const rowMap={};
+  const existingRowIndex=new Map(rows.map((row,index)=>[JSON.stringify(row),index]));
+  (added.rows||[]).forEach((row,index)=>{
+    const copy=Array.isArray(row)?row.slice():[];
+    const signature=JSON.stringify(copy);
+    if(existingRowIndex.has(signature)) rowMap[index]=existingRowIndex.get(signature);
+    else {rowMap[index]=rows.length;existingRowIndex.set(signature,rows.length);rows.push(copy);}
+  });
+  const cells={...(existing.cells||{})};
+  Object.entries(added.cells||{}).forEach(([key,value])=>{
+    const [row,col]=key.split(":").map(Number);
+    const targetRow=rowMap[row];
+    if(Number.isInteger(targetRow)&&Number.isInteger(col)){
+      const targetKey=`${targetRow}:${col}`;
+      if(cells[targetKey]===undefined) cells[targetKey]=deepClone(value);
+    }
+  });
+  const rowHeights={...(existing.rowHeights||{})};
+  Object.entries(added.rowHeights||{}).forEach(([row,height])=>{
+    const targetRow=rowMap[Number(row)];
+    if(Number.isInteger(targetRow)&&rowHeights[targetRow]===undefined) rowHeights[targetRow]=height;
+  });
+  const merges=[...(existing.merges||[])];
+  (added.merges||[]).forEach(merge=>{
+    const mapped=[];
+    for(let row=Number(merge.r1);row<=Number(merge.r2);row++) mapped.push(rowMap[row]);
+    if(mapped.length&&mapped.every(Number.isInteger)){
+      const sorted=[...mapped].sort((a,b)=>a-b);
+      const contiguous=sorted.every((row,index)=>index===0||row===sorted[index-1]+1);
+      if(contiguous){
+        const shifted={...merge,r1:sorted[0],r2:sorted[sorted.length-1]};
+        const overlaps=merges.some(item=>!(shifted.r2<item.r1||shifted.r1>item.r2||shifted.c2<item.c1||shifted.c1>item.c2));
+        if(!overlaps) merges.push(shifted);
+      }
+    }
+  });
+  return {...existing,rows,cells,rowHeights,merges};
+}
+
+function buildMergedLocalBackup(incoming){
+  const current={
+    trades,fields,corporateActions,tradeActivities,tradeHistory,
+    reports:reportData,reportSettings,
+    columnSettings:getFieldSettings(),
+    modeFieldSettings:readJSON(MODE_SETTINGS_KEY,{}),
+    legacyFieldSettings:readJSON(SETTINGS_KEY,{}),
+    brokerData
+  };
+  const merged={...incoming};
+  merged.trades=mergeUniqueRecords(current.trades,incoming.trades);
+  merged.fields=mergeUniqueRecords(current.fields,incoming.fields);
+  merged.corporateActions=mergeUniqueRecords(current.corporateActions,incoming.corporateActions||[]);
+  merged.tradeActivities=mergeUniqueRecords(current.tradeActivities,incoming.tradeActivities||[]);
+  merged.tradeHistory=mergeUniqueRecords(current.tradeHistory,incoming.tradeHistory||[]);
+  merged.reports=mergeNestedBackupValue(current.reports,incoming.reports||{});
+  merged.reportSettings=mergeNestedBackupValue(current.reportSettings,incoming.reportSettings||{});
+  merged.columnSettings=mergeNestedBackupValue(current.columnSettings,incoming.columnSettings||{});
+  merged.modeFieldSettings=mergeNestedBackupValue(current.modeFieldSettings,incoming.modeFieldSettings||{});
+  merged.legacyFieldSettings=mergeNestedBackupValue(current.legacyFieldSettings,incoming.legacyFieldSettings||{});
+  merged.brokerData=mergeBrokerBackupData(current.brokerData,incoming.brokerData);
+  return merged;
+}
+
+async function runLocalTradeBookImport(){
+  const errorEl=$("importReviewError");
+  if(errorEl) errorEl.textContent="";
+  if(!exportImportSelectedBackup) return errorEl&&(errorEl.textContent="Choose a valid TradeBook backup file first.");
+  const strategy=document.querySelector('input[name="tradeBookImportStrategy"]:checked')?.value||"merge";
+  if(strategy==="replace"&&!confirm("Replace all current TradeBook data with the selected backup? This cannot be undone unless you have another backup.")) return;
+  const btn=$("importNowBtn");
+  if(btn){btn.disabled=true;btn.textContent="Importing...";}
+  try{
+    let data=exportImportSelectedBackup;
+    if(strategy==="merge") data=buildMergedLocalBackup(data);
+    validateBackup(data);
+    await applyFullBackupToDatabase(data);
+    const counts=exportImportCounts(exportImportSelectedBackup);
+    const list=$("importCompleteSummary");
+    if(list){
+      const currentCounts={trades:trades.length,notes:tradeActivities.length,reports:Object.values(reportData||{}).reduce((n,value)=>n+(Array.isArray(value)?value.length:0),0),fields:fields.length};
+      list.innerHTML=[
+        `Trades in your data: ${currentCounts.trades.toLocaleString()}`,
+        `Trading Activities: ${currentCounts.notes.toLocaleString()}`,
+        `Reports: ${currentCounts.reports.toLocaleString()}`,
+        `Custom Fields: ${currentCounts.fields.toLocaleString()}`,
+        `Import mode: ${strategy==="merge"?"Merge":"Replace"}`
+      ].map(text=>`<li>${safeText(text)}</li>`).join("");
+    }
+    exportImportSelectedBackup=null;exportImportSelectedFile=null;
+    if($("tradeBookImportFileInput")) $("tradeBookImportFileInput").value="";
+    setExportImportPage("importComplete");
+    showToast(strategy==="merge"?"TradeBook data merged successfully.":"TradeBook data imported successfully.");
+  }catch(error){
+    console.error("Local TradeBook import failed:",error);
+    if(errorEl) errorEl.textContent=error.message||"Could not import this backup file.";
+  }finally{
+    if(btn){btn.disabled=false;btn.innerHTML='<span class="import-arrow-down" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14m0 0 5.5-5.5M12 19l-5.5-5.5"/></svg></span>Import Now';}
+  }
+}
+
+function setupExportImportNavigation(){
+  if(window.__tradeBookExportImportBound) return;
+  window.__tradeBookExportImportBound=true;
+  $("exportImportBackSettingsBtn")?.addEventListener("click",closeExportImportWorkspace);
+  $("openExportDataBtn")?.addEventListener("click",()=>{ $("exportDataError").textContent="";setExportImportPage("export"); });
+  $("openImportDataBtn")?.addEventListener("click",()=>{ $("importDataError").textContent="";exportImportSelectedBackup=null;exportImportSelectedFile=null;if($("tradeBookImportFileInput"))$("tradeBookImportFileInput").value="";setExportImportPage("import"); });
+  document.querySelectorAll("[data-export-import-back]").forEach(button=>button.addEventListener("click",()=>{
+    const target=button.dataset.exportImportBack;
+    if(target==="import"&&!exportImportSelectedBackup) setExportImportPage("import");
+    else setExportImportPage(target||"home");
+  }));
+  $("exportNowBtn")?.addEventListener("click",async()=>{
+    const errorEl=$("exportDataError");if(errorEl)errorEl.textContent="";
+    const btn=$("exportNowBtn");if(btn){btn.disabled=true;btn.textContent="Preparing Export...";}
+    try{
+      exportImportLastDownload=await createLocalTradeBookExport("TradeBook-Export");
+      $("exportedFileName").textContent=exportImportLastDownload.fileName;
+      $("exportedFileSize").textContent=formatBackupFileSize(exportImportLastDownload.size);
+      setExportImportPage("exportComplete");
+      showToast("TradeBook data exported successfully.");
+    }catch(error){console.error("TradeBook export failed:",error);if(errorEl)errorEl.textContent=error.message||"Could not export TradeBook data.";}
+    finally{if(btn){btn.disabled=false;btn.innerHTML='<span class="export-arrow-up" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5m0 0L6.5 10.5M12 5l5.5 5.5"/></svg></span>Export Now';}}
+  });
+  $("shareExportFileBtn")?.addEventListener("click",async()=>{
+    if(!exportImportLastDownload?.blob) return showToast("Export a file first.");
+    try{
+      const file=new File([exportImportLastDownload.blob],exportImportLastDownload.fileName,{type:"application/json"});
+      if(navigator.share&&(!navigator.canShare||navigator.canShare({files:[file]}))) await navigator.share({files:[file],title:"TradeBook Account Data"});
+      else showToast("Your JSON file is downloaded. Use your device's Share option to share it.");
+    }catch(error){if(error?.name!=="AbortError")showToast(error.message||"Could not share the exported file.");}
+  });
+  $("exportCompleteOkBtn")?.addEventListener("click",()=>setExportImportPage("home"));
+  $("chooseImportFileBtn")?.addEventListener("click",()=>$("tradeBookImportFileInput")?.click());
+  $("tradeBookImportFileInput")?.addEventListener("change",event=>handleLocalImportFile(event.target.files?.[0]));
+  $("removeImportFileBtn")?.addEventListener("click",()=>{exportImportSelectedBackup=null;exportImportSelectedFile=null;if($("tradeBookImportFileInput"))$("tradeBookImportFileInput").value="";setExportImportPage("import");});
+  $("importNowBtn")?.addEventListener("click",runLocalTradeBookImport);
+  $("importCompleteOkBtn")?.addEventListener("click",()=>setExportImportPage("home"));
+}
 function passwordRulesState(p){ return { length:p.length>=8, upper:/[A-Z]/.test(p), lower:/[a-z]/.test(p), number:/\d/.test(p), special:/[^A-Za-z0-9]/.test(p) }; }
 function passwordRuleValid(p){ const r=passwordRulesState(p); return Object.values(r).every(Boolean); }
 function updatePasswordRules(inputId){
@@ -8982,6 +9278,7 @@ async function openPendingTradeBookPushNotification(){
 }
 
 function setupTopbarAndAccountNavigation(){
+  setupExportImportNavigation();
   if(window.__tradeBookTopbarAccountBound) return;
   window.__tradeBookTopbarAccountBound = true;
 
@@ -9055,6 +9352,8 @@ function setupTopbarAndAccountNavigation(){
       } else if(action === "forgot-password") {
         closeSettings();
         openForgotPasswordFlow();
+      } else if(action === "export-import") {
+        openExportImportWorkspace();
       }
       return;
     }
@@ -9477,9 +9776,36 @@ $("closeDeleteAccountModal")?.addEventListener("click",()=>{
 
 $("deleteWarningContinueBtn")?.addEventListener("click",()=>{
   $("deleteWarningError").textContent="";
+  $("deleteDataExportError").textContent="";
   $("deleteWarningStep")?.classList.add("hidden");
+  $("deleteDataExportStep")?.classList.remove("hidden");
+});
+
+function continueDeleteAccountToPasswordStep(){
+  $("deleteWarningStep")?.classList.add("hidden");
+  $("deleteDataExportStep")?.classList.add("hidden");
   $("deletePasswordStep")?.classList.remove("hidden");
+  $("deleteAccountError").textContent="";
   $("deleteAccountPassword")?.focus();
+}
+
+$("deleteSkipContinueBtn")?.addEventListener("click",continueDeleteAccountToPasswordStep);
+$("deleteExportCancelBtn")?.addEventListener("click",()=>{
+  resetDeleteAccountFlow();
+  $("deleteAccountModal")?.classList.add("hidden");
+});
+$("deleteDownloadContinueBtn")?.addEventListener("click",async()=>{
+  const btn=$("deleteDownloadContinueBtn");
+  $("deleteDataExportError").textContent="";
+  if(btn){btn.disabled=true;btn.textContent="Preparing Download...";}
+  try{
+    await createLocalTradeBookExport("TradeBook-Account-Export");
+    continueDeleteAccountToPasswordStep();
+    showToast("Account data downloaded. Continue with password and OTP verification.");
+  }catch(error){
+    console.error("Pre-deletion account export failed:",error);
+    $("deleteDataExportError").textContent=error.message||"Could not download account data. Try again or choose Skip & Continue.";
+  }finally{if(btn){btn.disabled=false;btn.innerHTML='<span class="export-arrow-up" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5m0 0L6.5 10.5M12 5l5.5 5.5"/></svg></span>Download &amp; Continue';}}
 });
 
 $("confirmDeleteAccountBtn")?.addEventListener("click",async()=>{
@@ -9549,6 +9875,7 @@ function getDeleteAccountOtp(){
 
 function openDeleteAccountOtpView(){
   $("deleteWarningStep")?.classList.add("hidden");
+  $("deleteDataExportStep")?.classList.add("hidden");
   $("deletePasswordStep")?.classList.add("hidden");
   $("deleteOtpStep")?.classList.remove("hidden");
   $("deleteOtpError").textContent="";
@@ -9564,9 +9891,11 @@ function resetDeleteAccountFlow(){
   deleteAccountOtpIdToken='';
   clearDeleteAccountOtpBoxes();
   $("deleteWarningStep")?.classList.remove("hidden");
+  $("deleteDataExportStep")?.classList.add("hidden");
   $("deletePasswordStep")?.classList.add("hidden");
   $("deleteOtpStep")?.classList.add("hidden");
   $("deleteWarningError").textContent="";
+  if($("deleteDataExportError")) $("deleteDataExportError").textContent="";
   $("deleteAccountError").textContent="";
   $("deleteOtpError").textContent="";
   if($("deleteAccountPassword")) $("deleteAccountPassword").value="";

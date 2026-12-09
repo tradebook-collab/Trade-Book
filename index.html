@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TradeBook">
-  <link rel="manifest" href="manifest.json?v=20261209-trade-history-recovery-v1">
+  <link rel="manifest" href="manifest.json?v=20261209-export-import-v1">
   <script>
     // Capture the browser install event before the larger application scripts load.
     // app.js consumes this saved event from the TradeBook Install App button.
@@ -25,12 +25,12 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261209-trade-history-recovery-v1">
+  <link rel="stylesheet" href="style.css?v=20261209-export-import-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
-  <script src="firebase-config.js?v=20261209-trade-history-recovery-v1"></script>
-  <script src="fcm-config.js?v=20261209-trade-history-recovery-v1"></script>
+  <script src="firebase-config.js?v=20261209-export-import-v1"></script>
+  <script src="fcm-config.js?v=20261209-export-import-v1"></script>
 
 </head>
 <body>
@@ -198,10 +198,85 @@
         <button class="settings-row" data-settings-action="change-password"><span>Change Password</span><i>›</i></button>
         <button class="settings-row" data-settings-action="forgot-password"><span>Forgot Password?</span><i>›</i></button>
       </div>
+      <button class="settings-row export-import-settings-row" data-settings-action="export-import">
+        <span class="settings-row-icon export-import-combined-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M7 19V5m0 0L3.8 8.2M7 5l3.2 3.2"/><path d="M17 5v14m0 0 3.2-3.2M17 19l-3.2-3.2"/></svg>
+        </span>
+        <span>Export &amp; Import</span><i>›</i>
+      </button>
       <button id="logoutBtn" class="settings-row logout-row"><span>Logout</span><i>⇥</i></button>
       <button id="deleteAccountBtn" class="settings-row delete-row"><span>Delete Account</span><i>⌫</i></button>
     </div>
   </div>
+
+  <section id="exportImportWorkspace" class="export-import-workspace hidden" aria-label="Export and Import">
+    <div class="export-import-app-header">
+      <div class="export-import-brand"><img src="icon-192.png" alt="TradeBook"><div><strong>TradeBook</strong><span>Trading Journal</span></div></div>
+      <span class="export-import-bell" aria-hidden="true">🔔</span>
+    </div>
+
+    <section id="exportImportHomePage" class="export-import-page">
+      <div class="export-import-page-heading"><button class="icon-btn" id="exportImportBackSettingsBtn" type="button" aria-label="Back to Settings">‹</button><h2>Export &amp; Import</h2></div>
+      <button class="export-import-option" id="openExportDataBtn" type="button">
+        <span class="export-import-option-icon export-arrow-up" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5m0 0L6.5 10.5M12 5l5.5 5.5"/></svg></span>
+        <span><strong>Export Data</strong><small>Download your complete TradeBook data to a file (JSON).</small></span><i>›</i>
+      </button>
+      <button class="export-import-option" id="openImportDataBtn" type="button">
+        <span class="export-import-option-icon import-arrow-down" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14m0 0 5.5-5.5M12 19l-5.5-5.5"/></svg></span>
+        <span><strong>Import Data</strong><small>Import a TradeBook backup file (JSON) from your device to restore your data.</small></span><i>›</i>
+      </button>
+      <div class="export-import-includes-card"><strong>ⓘ &nbsp;What's Included?</strong><ul><li>All Trades (Intraday, Swing, Long Term)</li><li>Trading Journal &amp; Notes</li><li>Reports &amp; Analytics</li><li>Custom Fields &amp; Column Settings</li><li>Corporate Actions &amp; Trading Activities</li><li>Trade History &amp; Broker Sheet</li><li>App Settings &amp; Broker Sheet</li></ul></div>
+    </section>
+
+    <section id="exportDataPage" class="export-import-page hidden">
+      <div class="export-import-page-heading"><button class="icon-btn" data-export-import-back="home" type="button" aria-label="Back">‹</button><h2>Export Data</h2></div>
+      <div class="export-import-center-icon export-file-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M15 5h24l12 12v42H15z"/><path d="M39 5v13h12M32 26v20m0 0-8-8m8 8 8-8"/></svg><b>JSON</b></div>
+      <h3 class="export-import-center-title">Export Your Data</h3>
+      <p class="export-import-center-copy">A complete backup of your TradeBook data will be prepared and downloaded to your device.</p>
+      <div class="export-import-includes-card"><strong>Export Includes:</strong><ul><li>All trading data</li><li>Reports, journal &amp; notes</li><li>Custom fields &amp; column settings</li><li>Corporate Actions &amp; Trading Activities</li><li>Trade History, Broker Sheet &amp; app preferences</li></ul></div>
+      <div id="exportDataError" class="export-import-error" role="alert"></div>
+      <button id="exportNowBtn" class="primary-btn full-btn export-import-primary" type="button"><span class="export-arrow-up" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5m0 0L6.5 10.5M12 5l5.5 5.5"/></svg></span>Export Now</button>
+    </section>
+
+    <section id="exportCompletePage" class="export-import-page hidden">
+      <div class="export-import-page-heading"><button class="icon-btn" data-export-import-back="home" type="button" aria-label="Back">‹</button><h2>Export Data</h2></div>
+      <div class="export-import-success-mark" aria-hidden="true">✓</div><h3 class="export-import-center-title">Export Completed!</h3>
+      <p class="export-import-center-copy">Your TradeBook data has been downloaded successfully.</p>
+      <div class="export-import-file-card"><span class="export-import-file-glyph">▤</span><div><strong id="exportedFileName">TradeBook-Export.json</strong><small id="exportedFileSize">JSON backup file</small></div></div>
+      <button id="shareExportFileBtn" class="secondary-btn full-btn" type="button">↗ &nbsp;Share File</button>
+      <button id="exportCompleteOkBtn" class="primary-btn full-btn" type="button">OK</button>
+    </section>
+
+    <section id="importDataPage" class="export-import-page hidden">
+      <div class="export-import-page-heading"><button class="icon-btn" data-export-import-back="home" type="button" aria-label="Back">‹</button><h2>Import Data</h2></div>
+      <div class="export-import-center-icon import-cloud-icon" aria-hidden="true"><svg viewBox="0 0 64 64"><path d="M18 47H14a10 10 0 0 1-1-20 19 19 0 0 1 36-4 12 12 0 0 1 2 24h-4"/><path d="M32 54V31m0 0-9 9m9-9 9 9"/></svg></div>
+      <h3 class="export-import-center-title">Import Your Data</h3>
+      <p class="export-import-center-copy">Select a TradeBook backup file (JSON) from your device and import it to restore your data.</p>
+      <input id="tradeBookImportFileInput" type="file" accept=".json,application/json" hidden>
+      <button id="chooseImportFileBtn" class="primary-btn full-btn" type="button">▱ &nbsp;Choose File</button>
+      <div class="export-import-includes-card"><strong>ⓘ &nbsp;Import Notes:</strong><ul><li>Only valid TradeBook JSON backup files are supported.</li><li>You can merge with existing data or replace it completely.</li><li>Importing does not delete your TradeBook account.</li></ul></div>
+      <div id="importDataError" class="export-import-error" role="alert"></div>
+    </section>
+
+    <section id="importReviewPage" class="export-import-page hidden">
+      <div class="export-import-page-heading"><button class="icon-btn" data-export-import-back="import" type="button" aria-label="Back">‹</button><h2>Import Data</h2></div>
+      <div class="export-import-file-card"><span class="export-import-file-glyph">▤</span><div><strong id="importSelectedFileName">TradeBook-Backup.json</strong><small id="importSelectedFileSize">JSON backup file</small></div><button id="removeImportFileBtn" type="button" aria-label="Remove selected file">×</button></div>
+      <h3 class="export-import-subtitle">Import Option</h3>
+      <label class="import-choice-card"><input type="radio" name="tradeBookImportStrategy" value="merge" checked><span><strong>Merge with existing data</strong><small>Add non-duplicate data from the file to your current data (recommended).</small></span></label>
+      <label class="import-choice-card"><input type="radio" name="tradeBookImportStrategy" value="replace"><span><strong>Replace existing data</strong><small>Replace current TradeBook records and settings with data from the file.</small></span></label>
+      <div class="export-import-includes-card"><strong>Import Preview</strong><ul id="importPreviewList"><li>Backup data is ready to import.</li></ul></div>
+      <div id="importReviewError" class="export-import-error" role="alert"></div>
+      <button id="importNowBtn" class="primary-btn full-btn export-import-primary" type="button"><span class="import-arrow-down" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14m0 0 5.5-5.5M12 19l-5.5-5.5"/></svg></span>Import Now</button>
+    </section>
+
+    <section id="importCompletePage" class="export-import-page hidden">
+      <div class="export-import-page-heading"><button class="icon-btn" data-export-import-back="home" type="button" aria-label="Back">‹</button><h2>Import Data</h2></div>
+      <div class="export-import-success-mark" aria-hidden="true">✓</div><h3 class="export-import-center-title">Import Completed!</h3>
+      <p class="export-import-center-copy">Your data has been imported successfully.</p>
+      <div class="export-import-includes-card"><strong>Imported Data:</strong><ul id="importCompleteSummary"></ul></div>
+      <button id="importCompleteOkBtn" class="primary-btn full-btn" type="button">OK</button>
+    </section>
+  </section>
 
   <div id="profileEditPage" class="profile-edit-page hidden">
     <div class="profile-edit-card">
@@ -322,7 +397,20 @@
         <button id="deleteWarningContinueBtn" class="danger-btn full-btn" type="button">Continue</button>
       </div>
 
-      <!-- STEP 2: CURRENT PASSWORD -->
+      <!-- STEP 2: OPTIONAL ACCOUNT DATA EXPORT -->
+      <div id="deleteDataExportStep" class="hidden">
+        <div class="delete-data-export-card">
+          <div class="delete-data-export-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 19h16"/></svg></div>
+          <h3>Download Your Data</h3>
+          <p>Do you want to download your TradeBook account data before deleting your account?</p>
+          <div id="deleteDataExportError" class="auth-error" role="alert"></div>
+          <button id="deleteDownloadContinueBtn" class="primary-btn full-btn" type="button"><span class="export-arrow-up" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 19V5m0 0L6.5 10.5M12 5l5.5 5.5"/></svg></span>Download &amp; Continue</button>
+          <button id="deleteSkipContinueBtn" class="secondary-btn full-btn" type="button">Skip &amp; Continue</button>
+          <button id="deleteExportCancelBtn" class="text-btn full-btn" type="button">Cancel</button>
+        </div>
+      </div>
+
+      <!-- STEP 3: CURRENT PASSWORD -->
       <div id="deletePasswordStep" class="hidden">
         <label>Current Password
           <div class="password-input">
@@ -1039,7 +1127,7 @@
   <div id="viewModal" class="modal hidden"><div class="modal-card large-modal"><div class="modal-heading"><h2>Trade Details</h2><button type="button" id="closeViewBtn" class="icon-btn">×</button></div><div id="viewTradeContent"></div></div></div>
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
-  <script src="app.js?v=20261209-trade-history-recovery-v1"></script>
+  <script src="app.js?v=20261209-export-import-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1205,7 +1293,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261209-trade-history-recovery-v1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261209-export-import-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }
