@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "package": "ghostscript",
+  "profile": "browser-full",
+  "cli": "gs",
+  "languages": {
+    "postscript": true,
+    "pdf": true,
+    "pcl": false,
+    "xps": false
+  },
+  "selectedDriverGroups": ["BMP", "JPEG", "PNG", "PS", "TIFF"],
+  "devicesExpected": ["png16m", "jpeg", "pdfwrite"],
+  "runtime": {
+    "threads": false,
+    "sharedArrayBuffer": false,
+    "filesystem": "Emscripten MEMFS",
+    "network": false
+  },
+  "runtimeTested": [
+    "gs --version",
+    "PDF input -> png16m output",
+    "PostScript input -> pdfwrite output"
+  ],
+  "notes": [
+    "Ghostscript is the PostScript/PDF interpreter from the GhostPDL source tree; GhostPCL and GhostXPS frontends are not built in this profile.",
+    "CUPS, D-Bus, GTK, X11, fontconfig, libpaper, libidn, pdftoraster and IJS integrations are intentionally disabled for the browser target.",
+    "Each CLI invocation runs in an isolated outer Worker with its own MEMFS instance."
+  ]
+}

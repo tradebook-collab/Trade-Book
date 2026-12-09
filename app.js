@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261209-attachment-manager-v1";
+const TRADELEDGER_BUILD = "20261209-ghostscript-pdf-compression-v1";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -10079,8 +10079,156 @@ let attachmentManagerState = {
   selectedTradeId:null, selectedAttachmentIndex:-1, returnPage:"images",
   search:"", filters:{mode:"all",fileType:"all",dateFrom:"",dateTo:"",stock:""},
   filterDraft:{mode:"all",fileType:"all",dateFrom:"",dateTo:"",stock:""},
-  filterApplied:false, cleanupType:"both", compressType:"both", confirmAction:""
+  filterApplied:false, cleanupType:"both", compressType:"both", compressQuality:"ebook", confirmAction:""
 };
+
+// PDF.js viewer is loaded only when a PDF preview is opened. This keeps the
+// main TradeBook startup lightweight and uses the same-origin local assets.
+let attachmentPdfJsPromise = null;
+let attachmentPdfViewer = {
+  key:"", loadingTask:null, document:null, renderTask:null,
+  page:1, zoom:1, requestId:0
+};
+
+function ensureAttachmentPdfJsCompatibility(){
+  if(typeof Promise.withResolvers !== "function"){
+    Object.defineProperty(Promise,"withResolvers",{configurable:true,writable:true,value:function(){let resolve,reject;const promise=new Promise((res,rej)=>{resolve=res;reject=rej;});return {promise,resolve,reject};}});
+  }
+  if(typeof Math.sumPrecise !== "function"){
+    Object.defineProperty(Math,"sumPrecise",{configurable:true,writable:true,value:function(values){let sum=0,correction=0;for(const value of values){const next=sum+value;if(Math.abs(sum)>=Math.abs(value))correction+=(sum-next)+value;else correction+=(value-next)+sum;sum=next;}return sum+correction;}});
+  }
+  if(typeof Promise.try !== "function"){
+    Object.defineProperty(Promise,"try",{configurable:true,writable:true,value:(callback,...args)=>new Promise((resolve,reject)=>{try{resolve(callback(...args));}catch(error){reject(error);}})});
+  }
+  if(typeof Uint8Array.prototype.toHex !== "function"){
+    Object.defineProperty(Uint8Array.prototype,"toHex",{configurable:true,writable:true,value:function(){return Array.from(this,byte=>byte.toString(16).padStart(2,"0")).join("");}});
+  }
+  if(typeof Uint8Array.prototype.toBase64 !== "function"){
+    Object.defineProperty(Uint8Array.prototype,"toBase64",{configurable:true,writable:true,value:function(){let binary="";for(let i=0;i<this.length;i+=32768)binary+=String.fromCharCode(...this.subarray(i,i+32768));return btoa(binary);}});
+  }
+  if(typeof Uint8Array.fromBase64 !== "function"){
+    Object.defineProperty(Uint8Array,"fromBase64",{configurable:true,writable:true,value:function(value){const binary=atob(String(value).replace(/\s/g,""));const bytes=new Uint8Array(binary.length);for(let i=0;i<binary.length;i++)bytes[i]=binary.charCodeAt(i);return bytes;}});
+  }
+  if(typeof Map.prototype.getOrInsertComputed !== "function"){
+    Object.defineProperty(Map.prototype,"getOrInsertComputed",{configurable:true,writable:true,value:function(key,callback){if(this.has(key))return this.get(key);const value=callback(key);this.set(key,value);return value;}});
+  }
+  if(typeof Map.prototype.getOrInsert !== "function"){
+    Object.defineProperty(Map.prototype,"getOrInsert",{configurable:true,writable:true,value:function(key,value){if(this.has(key))return this.get(key);this.set(key,value);return value;}});
+  }
+  if(typeof Response !== "undefined" && typeof Response.prototype.bytes !== "function"){
+    Object.defineProperty(Response.prototype,"bytes",{configurable:true,writable:true,value:async function(){return new Uint8Array(await this.arrayBuffer());}});
+  }
+}
+
+function loadAttachmentPdfJs(){
+  if(!attachmentPdfJsPromise){
+    ensureAttachmentPdfJsCompatibility();
+    attachmentPdfJsPromise = import("./pdf.mjs").then(pdfjs => {
+      pdfjs.GlobalWorkerOptions.workerSrc = new URL("./pdf.worker-compat.mjs", document.baseURI).href;
+      return pdfjs;
+    }).catch(error => {
+      attachmentPdfJsPromise = null;
+      throw error;
+    });
+  }
+  return attachmentPdfJsPromise;
+}
+
+function clearAttachmentPdfViewer(){
+  attachmentPdfViewer.requestId++;
+  try{ attachmentPdfViewer.renderTask?.cancel(); }catch(e){}
+  try{ attachmentPdfViewer.loadingTask?.destroy(); }catch(e){}
+  try{ attachmentPdfViewer.document?.destroy(); }catch(e){}
+  attachmentPdfViewer = {key:"",loadingTask:null,document:null,renderTask:null,page:1,zoom:1,requestId:attachmentPdfViewer.requestId};
+}
+
+async function renderAttachmentPdfViewer(){
+  const record = getSelectedAttachmentRecord();
+  const canvas = $("amPdfCanvas");
+  const status = $("amPdfStatus");
+  const container = $("amPdfCanvasContainer");
+  if(!record || record.type !== "pdf" || !canvas || !container) return;
+  const key = `${record.tradeId}:${record.attachmentIndex}`;
+  const requestId = ++attachmentPdfViewer.requestId;
+  try{ attachmentPdfViewer.renderTask?.cancel(); }catch(e){}
+  attachmentPdfViewer.renderTask = null;
+  const setStatus = message => { if(status && requestId === attachmentPdfViewer.requestId) status.textContent = message; };
+  try{
+    if(attachmentPdfViewer.key !== key){
+      try{ attachmentPdfViewer.renderTask?.cancel(); }catch(e){}
+      try{ attachmentPdfViewer.loadingTask?.destroy(); }catch(e){}
+      try{ attachmentPdfViewer.document?.destroy(); }catch(e){}
+      attachmentPdfViewer = {key,loadingTask:null,document:null,renderTask:null,page:1,zoom:1,requestId};
+    }
+    if(!attachmentPdfViewer.document){
+      setStatus("Loading PDF viewer…");
+      const pdfjs = await loadAttachmentPdfJs();
+      if(requestId !== attachmentPdfViewer.requestId) return;
+      const blob = attachmentDataUrlToBlob(record.item.data);
+      if(!blob) throw new Error("The PDF attachment data is not readable.");
+      const bytes = new Uint8Array(await blob.arrayBuffer());
+      if(requestId !== attachmentPdfViewer.requestId) return;
+      const base = new URL("./", document.baseURI).href;
+      attachmentPdfViewer.loadingTask = pdfjs.getDocument({
+        data: bytes,
+        cMapUrl: base,
+        cMapPacked: true,
+        standardFontDataUrl: base,
+        wasmUrl: base,
+        iccUrl: base,
+        useSystemFonts: true,
+        isEvalSupported: false
+      });
+      const loaded = await attachmentPdfViewer.loadingTask.promise;
+      if(requestId !== attachmentPdfViewer.requestId) return;
+      attachmentPdfViewer.document = loaded;
+      attachmentPdfViewer.page = Math.max(1, Math.min(attachmentPdfViewer.page, loaded.numPages));
+    }
+    const pdfDoc = attachmentPdfViewer.document;
+    if(!pdfDoc) throw new Error("The PDF could not be opened.");
+    const pageNumber = Math.max(1, Math.min(attachmentPdfViewer.page, pdfDoc.numPages));
+    const page = await pdfDoc.getPage(pageNumber);
+    if(requestId !== attachmentPdfViewer.requestId) return;
+    const baseViewport = page.getViewport({scale:1});
+    const availableWidth = Math.max(250, container.clientWidth - 20);
+    const fitScale = Math.min(1.5, availableWidth / baseViewport.width);
+    const scale = Math.max(0.5, Math.min(3, fitScale * attachmentPdfViewer.zoom));
+    const viewport = page.getViewport({scale});
+    const outputScale = Math.min(2, window.devicePixelRatio || 1);
+    const context = canvas.getContext("2d", {alpha:false});
+    if(!context) throw new Error("Canvas is not supported in this browser.");
+    canvas.width = Math.max(1, Math.floor(viewport.width * outputScale));
+    canvas.height = Math.max(1, Math.floor(viewport.height * outputScale));
+    canvas.style.width = `${Math.floor(viewport.width)}px`;
+    canvas.style.height = `${Math.floor(viewport.height)}px`;
+    context.setTransform(1,0,0,1,0,0);
+    context.fillStyle = "#ffffff";
+    context.fillRect(0,0,canvas.width,canvas.height);
+    setStatus(`Rendering page ${pageNumber} of ${pdfDoc.numPages}…`);
+    const renderTask = page.render({
+      canvasContext: context,
+      viewport,
+      transform: outputScale === 1 ? null : [outputScale,0,0,outputScale,0,0],
+      background: "#ffffff"
+    });
+    attachmentPdfViewer.renderTask = renderTask;
+    await renderTask.promise;
+    if(requestId !== attachmentPdfViewer.requestId) return;
+    setStatus(`Page ${pageNumber} of ${pdfDoc.numPages}`);
+    const pageLabel = $("amPdfPageLabel");
+    const zoomLabel = $("amPdfZoomLabel");
+    const previous = $("amPdfPreviousBtn");
+    const next = $("amPdfNextBtn");
+    if(pageLabel) pageLabel.textContent = `${pageNumber} / ${pdfDoc.numPages}`;
+    if(zoomLabel) zoomLabel.textContent = `${Math.round(attachmentPdfViewer.zoom*100)}%`;
+    if(previous) previous.disabled = pageNumber <= 1;
+    if(next) next.disabled = pageNumber >= pdfDoc.numPages;
+  }catch(error){
+    if(requestId !== attachmentPdfViewer.requestId) return;
+    console.error("PDF.js preview failed:", error);
+    setStatus(error?.message || "Could not preview this PDF. Use Download to open it.");
+  }
+}
 
 function attachmentManagerRecords(){
   const records=[];
@@ -10208,7 +10356,19 @@ function renderAttachmentPreview(){
   const record=attachmentManagerRecords().find(row=>row.tradeId===String(attachmentManagerState.selectedTradeId)&&row.attachmentIndex===Number(attachmentManagerState.selectedAttachmentIndex));
   if(!record) return `${attachmentManagerHeader("Attachment Preview",attachmentManagerState.returnPage)}<div class="am-empty">This attachment is no longer available.</div>`;
   const pdf=record.type==="pdf", data=String(record.item.data||"");
-  const viewer=pdf?`<iframe class="am-pdf-viewer" src="${safeText(data)}#toolbar=1&navpanes=0" title="${safeText(record.name)}"></iframe>`:`<div class="am-image-viewer"><img src="${safeText(data)}" alt="${safeText(record.name)}"></div>`;
+  const viewer=pdf?`<div class="am-pdf-viewer" role="region" aria-label="PDF preview">
+      <div class="am-pdf-toolbar">
+        <button type="button" id="amPdfPreviousBtn" data-am-pdf-page="-1" disabled aria-label="Previous page">‹</button>
+        <span id="amPdfPageLabel">— / —</span>
+        <button type="button" id="amPdfNextBtn" data-am-pdf-page="1" disabled aria-label="Next page">›</button>
+        <span class="am-pdf-toolbar-spacer"></span>
+        <button type="button" data-am-pdf-zoom="-1" aria-label="Zoom out">−</button>
+        <span id="amPdfZoomLabel">100%</span>
+        <button type="button" data-am-pdf-zoom="1" aria-label="Zoom in">+</button>
+      </div>
+      <div id="amPdfCanvasContainer" class="am-pdf-canvas-container"><canvas id="amPdfCanvas"></canvas></div>
+      <p id="amPdfStatus" class="am-pdf-status" aria-live="polite">Loading PDF preview…</p>
+    </div>`:`<div class="am-image-viewer"><img src="${safeText(data)}" alt="${safeText(record.name)}"></div>`;
   return `${attachmentManagerHeader(pdf?"PDF Preview":"Attachment Preview",attachmentManagerState.returnPage,record.name)}
     ${viewer}
     <div class="am-detail-card"><strong>${safeText(record.stock||"Trade Attachment")} <span class="am-mode-pill">${safeText(attachmentModeLabel(record.mode))}</span></strong><p>${safeText(record.name)}</p><p>${safeText(attachmentDateLabel(record.date))} · ${attachmentFormatBytes(attachmentDataSize(record.item))}</p><p>Voucher: ${safeText(record.voucher||"—")}</p><p>Trade ID: ${safeText(record.tradeId)}</p><p>Note: ${safeText(record.trade.notes||"—")}</p></div>
@@ -10261,14 +10421,14 @@ function renderAttachmentCompressChoice(){
     <button class="am-menu-row" type="button" data-am-compress-type="image"><span class="am-menu-icon">▧</span><span>Compress Images <small>${stats.images.length} files · ${attachmentFormatBytes(stats.imageBytes)}</small></span><b>›</b></button>
     <button class="am-menu-row" type="button" data-am-compress-type="pdf"><span class="am-menu-icon">PDF</span><span>Compress PDF <small>${stats.pdfs.length} files · ${attachmentFormatBytes(stats.pdfBytes)}</small></span><b>›</b></button>
     <button class="am-menu-row" type="button" data-am-compress-type="both"><span class="am-menu-icon">▤</span><span>Compress Both <small>${stats.rows.length} files · ${attachmentFormatBytes(stats.totalBytes)}</small></span><b>›</b></button>
-    <div class="am-info-note">PDF files are kept unchanged when a safe local optimization cannot reduce their size. Original file contents are preserved.</div>`;
+    <div class="am-info-note">PDF compression runs locally on your device using Ghostscript. Original PDFs are kept if the compressed copy is not smaller.</div>`;
 }
 function renderAttachmentCompressConfirm(){
   const stats=attachmentManagerStats();
   const type=attachmentManagerState.compressType;
   const images=type==="both"||type==="image"?stats.images.length:0;
   const pdfs=type==="both"||type==="pdf"?stats.pdfs.length:0;
-  return `${attachmentManagerHeader("Confirm Compression","compressChoice")}<div class="am-confirm-card"><h3>Compress ${type==="image"?"Images":type==="pdf"?"PDF":"Images & PDF"}?</h3><p>${images} image(s), ${pdfs} PDF file(s) selected.</p><p>Images will be re-encoded only when the new copy is smaller. PDF files will be preserved unchanged if no safe compression is available.</p><div class="am-action-row"><button type="button" class="secondary-btn" data-am-page="compressChoice">Cancel</button><button type="button" class="primary-btn" data-am-confirm-compress="1">Compress</button></div></div>`;
+  return `${attachmentManagerHeader("Confirm Compression","compressChoice")}<div class="am-confirm-card"><h3>Compress ${type==="image"?"Images":type==="pdf"?"PDF":"Images & PDF"}?</h3><p>${images} image(s), ${pdfs} PDF file(s) selected.</p><p>Images and PDFs are updated only when the new copy is smaller. PDF compression uses the balanced quality preset. Your original trade records and other fields are preserved.</p><div class="am-action-row"><button type="button" class="secondary-btn" data-am-page="compressChoice">Cancel</button><button type="button" class="primary-btn" data-am-confirm-compress="1">Compress</button></div></div>`;
 }
 function renderAttachmentManager(){
   const root=$("attachmentManagerContent");if(!root)return;
@@ -10290,6 +10450,11 @@ function renderAttachmentManager(){
     default:markup=renderAttachmentManagerHome();
   }
   root.innerHTML=markup;
+  if(page === "preview" && getSelectedAttachmentRecord()?.type === "pdf"){
+    renderAttachmentPdfViewer();
+  }else if(attachmentPdfViewer.key){
+    clearAttachmentPdfViewer();
+  }
 }
 function openAttachmentFilter(edit=false){
   const state=attachmentManagerState;
@@ -10358,31 +10523,92 @@ function compressImageDataUrl(dataUrl){
     };img.onerror=()=>reject(new Error("Could not decode an image attachment."));img.src=dataUrl;
   });
 }
+
+let attachmentGhostscriptPromise = null;
+async function loadAttachmentGhostscript(){
+  if(!window.WasmZooGhostscript) throw new Error("Ghostscript runtime is not loaded. Refresh TradeBook and try again.");
+  if(!attachmentGhostscriptPromise){
+    const baseUrl=new URL("./",document.baseURI).href;
+    const runner=window.WasmZooGhostscript.loadHosted({baseUrl,coreJsUrl:"gs-core.js",wasmUrl:"gs-core.wasm"});
+    attachmentGhostscriptPromise=runner.load().then(()=>runner).catch(error=>{attachmentGhostscriptPromise=null;runner.dispose();throw error;});
+  }
+  return attachmentGhostscriptPromise;
+}
+function attachmentBytesToDataUrl(bytes,mime="application/pdf"){
+  let binary="";
+  for(let offset=0;offset<bytes.length;offset+=0x8000) binary+=String.fromCharCode(...bytes.subarray(offset,offset+0x8000));
+  return `data:${mime};base64,${btoa(binary)}`;
+}
+async function compressAttachmentPdf(blob,runner){
+  const inputBytes=new Uint8Array(await blob.arrayBuffer());
+  const result=await runner.exec([
+    "-dSAFER","-dBATCH","-dNOPAUSE","-dNOPROMPT",
+    "-sDEVICE=pdfwrite","-dCompatibilityLevel=1.7",
+    "-dPDFSETTINGS=/ebook","-dDetectDuplicateImages=true",
+    "-dCompressFonts=true","-dSubsetFonts=true",
+    "-sOutputFile=/tradebook-output.pdf","/tradebook-input.pdf"
+  ],{
+    files:[{name:"/tradebook-input.pdf",data:inputBytes}],
+    outputs:["/tradebook-output.pdf"],timeoutMs:120000
+  });
+  const output=result.files.find(file=>file.name==="/tradebook-output.pdf");
+  if(!output?.data?.length) throw new Error("Ghostscript did not create a PDF output.");
+  return new Blob([output.data],{type:"application/pdf"});
+}
+
 async function attachmentManagerCompress(){
   const type=attachmentManagerState.compressType;
-  const imageRows=type==="pdf"?[]:attachmentManagerRecords().filter(row=>row.type==="image");
-  let saved=0,changed=0;
+  const rows=attachmentManagerRecords();
+  const imageRows=type==="pdf"?[]:rows.filter(row=>row.type==="image");
+  const pdfRows=type==="image"?[]:rows.filter(row=>row.type==="pdf");
+  let saved=0,imageChanged=0,pdfChanged=0,pdfSkipped=0;
   const byTrade=new Map();
+  const getTradeCopy=row=>{
+    const key=row.tradeId;
+    if(!byTrade.has(key))byTrade.set(key,{trade:{...row.trade,attachments:[...(row.trade.attachments||[])]},changed:false});
+    return byTrade.get(key);
+  };
   for(const row of imageRows){
     const data=String(row.item.data||"");if(!data.startsWith("data:image/"))continue;
     const oldBlob=attachmentDataUrlToBlob(data);if(!oldBlob)continue;
     try{
       const compressed=await compressImageDataUrl(data);if(compressed===data)continue;
       const newBlob=attachmentDataUrlToBlob(compressed);if(!newBlob||newBlob.size>=oldBlob.size)continue;
-      const list=byTrade.get(row.tradeId)||{trade:{...row.trade,attachments:[...(row.trade.attachments||[])]},changed:false};
-      const previous=list.trade.attachments[row.attachmentIndex];
-      const oldName=String(previous.name||"Image").replace(/\.[^.]+$/,"" );
+      const list=getTradeCopy(row),previous=list.trade.attachments[row.attachmentIndex];
+      const oldName=String(previous.name||"Image").replace(/\.[^.]+$/,"");
       list.trade.attachments[row.attachmentIndex]={...previous,name:oldName+".webp",type:"image/webp",data:compressed,size:newBlob.size,compressedAt:new Date().toISOString()};
-      list.changed=true;byTrade.set(row.tradeId,list);saved+=(oldBlob.size-newBlob.size);changed++;
+      list.changed=true;saved+=(oldBlob.size-newBlob.size);imageChanged++;
     }catch(error){console.warn("Image compression skipped:",row.name,error);}
+  }
+  let runner=null;
+  if(pdfRows.length){
+    try{
+      runner=await loadAttachmentGhostscript();
+      for(const row of pdfRows){
+        const data=String(row.item.data||"");
+        const oldBlob=attachmentDataUrlToBlob(data);
+        if(!oldBlob){pdfSkipped++;continue;}
+        if(oldBlob.size>40*1024*1024){pdfSkipped++;console.warn("PDF skipped: exceeds 40 MB safety limit.",row.name);continue;}
+        try{
+          const compressed=await compressAttachmentPdf(oldBlob,runner);
+          if(compressed.size>=oldBlob.size){pdfSkipped++;continue;}
+          const list=getTradeCopy(row),previous=list.trade.attachments[row.attachmentIndex];
+          list.trade.attachments[row.attachmentIndex]={...previous,data:attachmentBytesToDataUrl(new Uint8Array(await compressed.arrayBuffer())),type:"application/pdf",size:compressed.size,compressedAt:new Date().toISOString()};
+          list.changed=true;saved+=(oldBlob.size-compressed.size);pdfChanged++;
+        }catch(error){pdfSkipped++;console.warn("PDF compression skipped:",row.name,error);}
+      }
+    }catch(error){
+      pdfSkipped+=pdfRows.length;
+      console.error("Ghostscript initialization failed:",error);
+    }finally{
+      if(runner){runner.dispose();attachmentGhostscriptPromise=null;}
+    }
   }
   const updates=Array.from(byTrade.values()).filter(row=>row.changed).map(row=>row.trade);
   if(updates.length) await persistAttachmentTradeUpdates(updates);
-  const pdfCount=type==="image"?0:attachmentManagerRecords().filter(row=>row.type==="pdf").length;
-  const messages=[];
-  messages.push(`${changed} image(s) optimized; saved ${attachmentFormatBytes(saved)}.`);
-  if(pdfCount)messages.push(`${pdfCount} PDF file(s) kept unchanged because no safe offline PDF compressor is included.`);
-  if(!changed&&!pdfCount)messages.push("No files needed compression.");
+  const messages=[`${imageChanged} image(s) optimized; ${pdfChanged} PDF(s) compressed; saved ${attachmentFormatBytes(saved)}.`];
+  if(pdfSkipped)messages.push(`${pdfSkipped} PDF(s) were left unchanged (no smaller output, unsupported file, or processing limit).`);
+  if(!imageChanged&&!pdfChanged)messages.push("No files were reduced in size.");
   showToast(messages.join(" "));
   attachmentManagerSetPage("storage");
 }
@@ -10402,6 +10628,17 @@ function setupAttachmentManagerEvents(){
   root.addEventListener("click",async event=>{
     const button=event.target.closest("button");if(!button)return;
     try{
+      if(button.dataset.amPdfPage){
+        const direction=Number(button.dataset.amPdfPage)||0;
+        const total=attachmentPdfViewer.document?.numPages||1;
+        attachmentPdfViewer.page=Math.max(1,Math.min(total,attachmentPdfViewer.page+direction));
+        renderAttachmentManager();return;
+      }
+      if(button.dataset.amPdfZoom){
+        const direction=Number(button.dataset.amPdfZoom)||0;
+        attachmentPdfViewer.zoom=Math.max(0.5,Math.min(2.5,Math.round((attachmentPdfViewer.zoom+direction*0.25)*100)/100));
+        renderAttachmentManager();return;
+      }
       if(button.dataset.amPage){
         const page=button.dataset.amPage;
         if(page==="filter") openAttachmentFilter(false);
@@ -10417,7 +10654,7 @@ function setupAttachmentManagerEvents(){
         return;
       }
       if(button.dataset.amBack){
-        if(button.dataset.amBack==="appHome") showTradeBookHome();
+        if(button.dataset.amBack==="appHome"){clearAttachmentPdfViewer();showTradeBookHome();}
         else attachmentManagerSetPage(button.dataset.amBack);
         return;
       }

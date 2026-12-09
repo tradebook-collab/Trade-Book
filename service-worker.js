@@ -100,13 +100,18 @@ try {
 
 
 /* TradeBook PWA Service Worker - v27 Local Export & Import update */
-const CACHE_NAME = "tradebook-pwa-v28-attachment-manager";
-const BUILD = "20261209-attachment-manager-v1";
+const CACHE_NAME = "tradebook-pwa-v30-ghostscript-pdf-compression";
+const BUILD = "20261209-ghostscript-pdf-compression-v1";
 const APP_SHELL = [
   "./",
   "./index.html",
   `./style.css?v=${BUILD}`,
   `./app.js?v=${BUILD}`,
+  "./pdf.mjs",
+  "./pdf.worker.mjs",
+  "./pdf.worker-compat.mjs",
+  "./browser-ghostscript.js",
+  "./gs-core.js",
   `./firebase-config.js?v=${BUILD}`,
   `./fcm-config.js?v=${BUILD}`,
   "./verify.html",
