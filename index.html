@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TradeBook">
-  <link rel="manifest" href="manifest.json?v=20261209-trading-activity-v1">
+  <link rel="manifest" href="manifest.json?v=20261209-advanced-filter-v1">
   <script>
     // Capture the browser install event before the larger application scripts load.
     // app.js consumes this saved event from the TradeBook Install App button.
@@ -25,12 +25,12 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261209-trading-activity-v1">
+  <link rel="stylesheet" href="style.css?v=20261209-advanced-filter-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
-  <script src="firebase-config.js?v=20261209-trading-activity-v1"></script>
-  <script src="fcm-config.js?v=20261209-trading-activity-v1"></script>
+  <script src="firebase-config.js?v=20261209-advanced-filter-v1"></script>
+  <script src="fcm-config.js?v=20261209-advanced-filter-v1"></script>
 
 </head>
 <body>
@@ -525,8 +525,84 @@
             </div>
           </div>
         </div>
+        <button id="advancedFilterOpenBtn" type="button" class="advanced-filter-open-btn">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h18l-7.2 8.1v5.2l-3.6 1.8v-7L3 5Z"></path></svg>
+          <span>Advanced Filter</span><b aria-hidden="true">›</b>
+        </button>
         <div class="toolbar"><input id="journalSearch" type="search" placeholder="Search stock, voucher or notes..."><span id="journalTradeCount">0 trades</span></div>
         <div class="table-wrap"><table><thead id="journalHead"></thead><tbody id="journalBody"><tr><td class="empty-cell">No trades recorded yet.</td></tr></tbody></table></div>
+      </section>
+
+      <section id="advancedFilterSection" class="page-section hidden">
+        <div class="advanced-page-heading">
+          <button id="advancedFilterBackBtn" type="button" class="advanced-page-back" aria-label="Back to Journal">←</button>
+          <div><h2>Advanced Filter</h2><p>Find trades using multiple conditions</p></div>
+        </div>
+        <form id="advancedFilterForm" class="advanced-filter-panel" novalidate>
+          <div class="advanced-filter-grid">
+            <label>Trading Type
+              <select id="advancedFilterTradingType">
+                <option value="all" selected>All Trading Types</option>
+                <option value="intraday">Intraday Trading</option>
+                <option value="swing">Swing Trading</option>
+                <option value="longterm">Long Term Trading</option>
+              </select>
+            </label>
+            <div class="advanced-filter-date-group">
+              <label>Date From<input id="advancedFilterDateFrom" type="date"></label>
+              <label>Date To<input id="advancedFilterDateTo" type="date"></label>
+            </div>
+            <label>Stock Name
+              <select id="advancedFilterStock"><option value="">All Stocks</option></select>
+            </label>
+            <label>Voucher Number
+              <input id="advancedFilterVoucher" type="search" placeholder="Enter Voucher Number">
+            </label>
+            <fieldset class="advanced-filter-result-field">
+              <legend>Trade Result</legend>
+              <div class="advanced-filter-segmented">
+                <label><input type="radio" name="advancedFilterResult" value="all" checked><span>All</span></label>
+                <label><input type="radio" name="advancedFilterResult" value="win"><span>Win</span></label>
+                <label><input type="radio" name="advancedFilterResult" value="loss"><span>Loss</span></label>
+              </div>
+            </fieldset>
+            <div class="advanced-filter-pl-group">
+              <span class="advanced-filter-label">Profit / Loss (₹)</span>
+              <div class="advanced-filter-range">
+                <label class="sr-only" for="advancedFilterMinPL">Minimum Profit or Loss</label>
+                <input id="advancedFilterMinPL" type="number" step="0.01" placeholder="Min Amount">
+                <span>–</span>
+                <label class="sr-only" for="advancedFilterMaxPL">Maximum Profit or Loss</label>
+                <input id="advancedFilterMaxPL" type="number" step="0.01" placeholder="Max Amount">
+              </div>
+            </div>
+            <label class="advanced-filter-full">Reason / Notes
+              <input id="advancedFilterReason" type="search" placeholder="Enter keyword (optional)">
+            </label>
+          </div>
+          <div class="advanced-filter-actions">
+            <button id="advancedFilterClearBtn" type="button" class="secondary-btn">Clear All</button>
+            <button type="submit" class="advanced-filter-apply-btn"><span aria-hidden="true">✓</span> Apply Filter</button>
+          </div>
+        </form>
+      </section>
+
+      <section id="filteredTradesSection" class="page-section hidden">
+        <div class="advanced-page-heading">
+          <button id="filteredTradesBackBtn" type="button" class="advanced-page-back" aria-label="Back to Advanced Filter">←</button>
+          <div><h2>Filtered Trades</h2><p>Trades matching your selected conditions</p></div>
+        </div>
+        <div id="advancedFilterAppliedSummary" class="advanced-filter-summary"></div>
+        <div class="filtered-trades-toolbar">
+          <strong id="filteredTradesCount">0 Trades Found</strong>
+          <div class="filtered-trades-actions">
+            <button id="filteredTradesEditBtn" type="button" class="secondary-btn">✎ Edit Filter</button>
+            <button id="filteredTradesClearBtn" type="button" class="advanced-filter-clear-result">▢ Clear Filter</button>
+          </div>
+        </div>
+        <div class="table-wrap advanced-filter-results-table-wrap">
+          <table class="advanced-filter-results-table"><thead><tr><th>Date</th><th>Voucher Number</th><th>Stock Name</th><th>Trading Type</th><th>P&amp;L (₹)</th></tr></thead><tbody id="filteredTradesBody"><tr><td colspan="5" class="empty-cell">Apply a filter to see matching trades.</td></tr></tbody></table>
+        </div>
       </section>
 
       <section id="periodOverviewSection" class="page-section">
@@ -934,7 +1010,7 @@
   <div id="viewModal" class="modal hidden"><div class="modal-card large-modal"><div class="modal-heading"><h2>Trade Details</h2><button type="button" id="closeViewBtn" class="icon-btn">×</button></div><div id="viewTradeContent"></div></div></div>
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
-  <script src="app.js?v=20261209-trading-activity-v1"></script>
+  <script src="app.js?v=20261209-advanced-filter-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1099,7 +1175,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261209-trading-activity-v1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261209-advanced-filter-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }

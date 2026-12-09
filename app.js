@@ -216,6 +216,11 @@ let tradeActivityDetailTradeId = null;
 let corporateActionPageState = {mode:null,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type"};
 let currentMode = "intraday";
 let currentSection = "dashboardSection";
+let advancedFilterState = {
+  originMode: null,
+  originSectionId: "tradeJournalSection",
+  criteria: null
+};
 let editingTradeId = null;
 let currentAttachments = [];
 
@@ -608,18 +613,20 @@ function mountSharedTradeSections(workspaceId) {
   const workspace = $(workspaceId);
   const form = $("tradeFormSection");
   const journal = $("tradeJournalSection");
+  const advancedFilter = $("advancedFilterSection");
+  const filteredTrades = $("filteredTradesSection");
   const period = $("periodOverviewSection");
   const reports = $("reportsSection");
   const fieldManager = $(getModeFieldManagerSectionId());
   const graph = $("graphChartSection");
-  if (!workspace || !form || !journal || !period || !reports || !fieldManager || !graph) return;
+  if (!workspace || !form || !journal || !advancedFilter || !filteredTrades || !period || !reports || !fieldManager || !graph) return;
 
   // Keep the shared data logic, but always mount the visible sections only
   // inside the active workspace. This prevents Swing/Long Term from showing
   // Add Trade/Journal/Period/Reports/Field Manager underneath Dashboard.
   // Graph / Chart is a top-level page between Long Term Trading and Broker.
   // Do not move or hide it with the mode-specific shared sections.
-  [form,journal,period,reports,fieldManager].forEach(section => {
+  [form,journal,advancedFilter,filteredTrades,period,reports,fieldManager].forEach(section => {
     section.classList.remove("active");
     section.classList.add("hidden");
     section.parentElement?.appendChild(section);
@@ -627,11 +634,13 @@ function mountSharedTradeSections(workspaceId) {
 
   workspace.appendChild(form);
   workspace.appendChild(journal);
+  workspace.appendChild(advancedFilter);
+  workspace.appendChild(filteredTrades);
   workspace.appendChild(period);
   workspace.appendChild(reports);
   workspace.appendChild(fieldManager);
 
-  [form,journal,period,reports,fieldManager].forEach(section => {
+  [form,journal,advancedFilter,filteredTrades,period,reports,fieldManager].forEach(section => {
     section.classList.remove("active");
     section.classList.add("hidden");
   });
@@ -1275,6 +1284,8 @@ function showSection(sectionId) {
     calculateTrade();
   }
   if (sectionId === "tradeJournalSection") renderJournal();
+  if (sectionId === "advancedFilterSection") renderAdvancedFilterPage();
+  if (sectionId === "filteredTradesSection") renderAdvancedFilteredTrades();
   if (sectionId === "swingTradingActivitySection" || sectionId === "longtermTradingActivitySection") renderTradingActivityPage();
   if (sectionId === "swingTradeActivityDetailSection" || sectionId === "longtermTradeActivityDetailSection") renderTradeActivityDetailPage();
   if (sectionId === "swingCorporateActionsSection" || sectionId === "longtermCorporateActionsSection") renderCorporateActionPage();
@@ -2053,6 +2064,174 @@ function renderJournal() {
       ${["swing","longterm"].includes(currentMode) ? `<button class="small-btn ca-journal-action ${getCorporateActionsForTrade(trade.id).length ? "ca-has-action" : "ca-no-action"}" data-ca-trade="${safeText(trade.id)}" title="Corporate Action">CA</button><button class="small-btn ta-journal-action ${getTradeActivitiesForTrade(trade.id).length ? "ta-has-action" : "ta-no-action"}" data-ta-trade="${safeText(trade.id)}" title="Trading Activity">TA</button>` : ""}
     </div></td>
   </tr>`).join("");
+}
+
+/* ==========================================
+   ADVANCED JOURNAL FILTER
+   Read-only filtering across existing trade records.
+   Does not mutate trades, P&L, or manual Win/Loss results.
+========================================== */
+
+function advancedFilterModeLabel(mode) {
+  return mode === "intraday" ? "Intraday Trading" : mode === "swing" ? "Swing Trading" : mode === "longterm" ? "Long Term Trading" : "All Trading Types";
+}
+
+function getAdvancedFilterDate(trade) {
+  const mode = trade?.mode || "intraday";
+  return String((mode === "swing" || mode === "longterm" ? (trade.exitDate || trade.customValues?.exitDate || trade.customValues?.exit_date || trade.date) : trade.date) || "").slice(0, 10);
+}
+
+function getAdvancedFilterPL(trade) {
+  const mode = trade?.mode || "intraday";
+  const displayTrade = (mode === "swing" || mode === "longterm") ? getTradeActivityAdjustedTrade(trade) : trade;
+  return numberValue(displayTrade?.netPL);
+}
+
+function getAdvancedFilterFormValue(id) {
+  return String($(id)?.value ?? "").trim();
+}
+
+function populateAdvancedFilterStocks() {
+  const select = $("advancedFilterStock");
+  if (!select) return;
+  const previous = select.value;
+  const selectedMode = getAdvancedFilterFormValue("advancedFilterTradingType") || "all";
+  const stockNames = [...new Set(trades
+    .filter(trade => selectedMode === "all" || (trade.mode || "intraday") === selectedMode)
+    .map(trade => String(trade.stockName || "").trim())
+    .filter(Boolean))]
+    .sort((a,b) => a.localeCompare(b));
+  select.innerHTML = `<option value="">All Stocks</option>${stockNames.map(name => `<option value="${safeText(name)}">${safeText(name)}</option>`).join("")}`;
+  if (stockNames.includes(previous)) select.value = previous;
+}
+
+function clearAdvancedFilterForm() {
+  const form = $("advancedFilterForm");
+  if (form) form.reset();
+  const resultAll = document.querySelector('input[name="advancedFilterResult"][value="all"]');
+  if (resultAll) resultAll.checked = true;
+  populateAdvancedFilterStocks();
+}
+
+function openAdvancedFilterPage() {
+  if (advancedFilterState.originMode !== currentMode) {
+    advancedFilterState.originMode = currentMode;
+    advancedFilterState.originSectionId = "tradeJournalSection";
+    advancedFilterState.criteria = null;
+    clearAdvancedFilterForm();
+  }
+  populateAdvancedFilterStocks();
+  showSection("advancedFilterSection");
+}
+
+function renderAdvancedFilterPage() {
+  populateAdvancedFilterStocks();
+}
+
+function getAdvancedFilterCriteria() {
+  const result = document.querySelector('input[name="advancedFilterResult"]:checked')?.value || "all";
+  return {
+    tradingType: getAdvancedFilterFormValue("advancedFilterTradingType") || "all",
+    dateFrom: getAdvancedFilterFormValue("advancedFilterDateFrom"),
+    dateTo: getAdvancedFilterFormValue("advancedFilterDateTo"),
+    stockName: getAdvancedFilterFormValue("advancedFilterStock"),
+    voucher: getAdvancedFilterFormValue("advancedFilterVoucher"),
+    result,
+    minPL: getAdvancedFilterFormValue("advancedFilterMinPL"),
+    maxPL: getAdvancedFilterFormValue("advancedFilterMaxPL"),
+    reason: getAdvancedFilterFormValue("advancedFilterReason")
+  };
+}
+
+function getAdvancedFilterResults(criteria) {
+  return trades.filter(trade => {
+    const mode = trade.mode || "intraday";
+    if (criteria.tradingType !== "all" && mode !== criteria.tradingType) return false;
+    const date = getAdvancedFilterDate(trade);
+    if (criteria.dateFrom && (!date || date < criteria.dateFrom)) return false;
+    if (criteria.dateTo && (!date || date > criteria.dateTo)) return false;
+    if (criteria.stockName && String(trade.stockName || "") !== criteria.stockName) return false;
+    if (criteria.voucher && !String(trade.voucherNumber || "").toLowerCase().includes(criteria.voucher.toLowerCase())) return false;
+    if (criteria.result !== "all" && getManualTradeResult(trade) !== criteria.result) return false;
+
+    const pl = getAdvancedFilterPL(trade);
+    if (criteria.minPL !== "" && pl < Number(criteria.minPL)) return false;
+    if (criteria.maxPL !== "" && pl > Number(criteria.maxPL)) return false;
+
+    if (criteria.reason) {
+      const searchable = [trade.notes,trade.strategy,trade.reason,...Object.values(trade.customValues || {})]
+        .join(" ").toLowerCase();
+      if (!searchable.includes(criteria.reason.toLowerCase())) return false;
+    }
+    return true;
+  }).sort((a,b) => getAdvancedFilterDate(b).localeCompare(getAdvancedFilterDate(a)));
+}
+
+function advancedFilterDateLabel(value) {
+  const parts = String(value || "").slice(0,10).split("-").map(Number);
+  if (parts.length !== 3 || !parts[0] || !parts[1] || !parts[2]) return "—";
+  return new Date(parts[0],parts[1]-1,parts[2]).toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"});
+}
+
+function advancedFilterCriteriaSummary(criteria) {
+  const lines = [
+    ["Trading Type",advancedFilterModeLabel(criteria.tradingType)],
+    ["Date Range",`${criteria.dateFrom ? advancedFilterDateLabel(criteria.dateFrom) : "Any"} – ${criteria.dateTo ? advancedFilterDateLabel(criteria.dateTo) : "Any"}`],
+    ["Stock Name",criteria.stockName || "All Stocks"],
+    ["Voucher Number",criteria.voucher || "All Vouchers"],
+    ["Trade Result",criteria.result === "all" ? "All" : criteria.result === "win" ? "Win" : "Loss"],
+    ["P&L",`${criteria.minPL !== "" ? money(criteria.minPL) : "Any"} – ${criteria.maxPL !== "" ? money(criteria.maxPL) : "Any"}`]
+  ];
+  if (criteria.reason) lines.push(["Reason / Notes",criteria.reason]);
+  return `<div class="advanced-filter-summary-heading"><span aria-hidden="true">✓</span><strong>Filter Applied</strong></div><dl>${lines.map(([label,value]) => `<div><dt>${safeText(label)}</dt><dd>${safeText(value)}</dd></div>`).join("")}</dl>`;
+}
+
+function applyAdvancedFilter() {
+  const criteria = getAdvancedFilterCriteria();
+  if (criteria.dateFrom && criteria.dateTo && criteria.dateFrom > criteria.dateTo) {
+    showToast("Date From cannot be later than Date To.");
+    return;
+  }
+  if (criteria.minPL !== "" && criteria.maxPL !== "" && Number(criteria.minPL) > Number(criteria.maxPL)) {
+    showToast("Minimum P&L cannot be greater than Maximum P&L.");
+    return;
+  }
+  advancedFilterState.criteria = criteria;
+  showSection("filteredTradesSection");
+}
+
+function renderAdvancedFilteredTrades() {
+  const criteria = advancedFilterState.criteria;
+  const summary = $("advancedFilterAppliedSummary");
+  const body = $("filteredTradesBody");
+  if (!criteria || !body || !summary) return;
+  const matching = getAdvancedFilterResults(criteria);
+  summary.innerHTML = advancedFilterCriteriaSummary(criteria);
+  if ($("filteredTradesCount")) {
+    $("filteredTradesCount").textContent = `${matching.length} ${matching.length === 1 ? "Trade" : "Trades"} Found`;
+  }
+  if (!matching.length) {
+    body.innerHTML = `<tr><td colspan="5" class="empty-cell">No trades match the selected filters.</td></tr>`;
+    return;
+  }
+  body.innerHTML = matching.map(trade => {
+    const mode = trade.mode || "intraday";
+    const pl = getAdvancedFilterPL(trade);
+    return `<tr>
+      <td>${safeText(advancedFilterDateLabel(getAdvancedFilterDate(trade)))}</td>
+      <td>${safeText(trade.voucherNumber || "—")}</td>
+      <td>${safeText(trade.stockName || "—")}</td>
+      <td><span class="advanced-filter-mode-badge ${safeText(mode)}">${safeText(advancedFilterModeLabel(mode))}</span></td>
+      <td class="${pl >= 0 ? "profit" : "loss"}">${safeText(money(pl))}</td>
+    </tr>`;
+  }).join("");
+}
+
+function returnFromAdvancedFilterToJournal() {
+  const originMode = advancedFilterState.originMode || currentMode;
+  const originSection = advancedFilterState.originSectionId || "tradeJournalSection";
+  if (currentMode !== originMode) setTradingMode(originMode);
+  showSection(originSection);
 }
 
 /* ==========================================
@@ -7037,6 +7216,21 @@ function setupEventListeners() {
   });
 
   $("journalSearch")?.addEventListener("input",renderJournal);
+  $("advancedFilterOpenBtn")?.addEventListener("click",openAdvancedFilterPage);
+  $("advancedFilterBackBtn")?.addEventListener("click",returnFromAdvancedFilterToJournal);
+  $("advancedFilterForm")?.addEventListener("submit",event => {
+    event.preventDefault();
+    applyAdvancedFilter();
+  });
+  $("advancedFilterClearBtn")?.addEventListener("click",clearAdvancedFilterForm);
+  $("advancedFilterTradingType")?.addEventListener("change",populateAdvancedFilterStocks);
+  $("filteredTradesBackBtn")?.addEventListener("click",() => showSection("advancedFilterSection"));
+  $("filteredTradesEditBtn")?.addEventListener("click",() => showSection("advancedFilterSection"));
+  $("filteredTradesClearBtn")?.addEventListener("click",() => {
+    clearAdvancedFilterForm();
+    advancedFilterState.criteria = null;
+    returnFromAdvancedFilterToJournal();
+  });
   setupExportMenu("exportJournalBtn", "exportJournalMenu", {
     "journal-csv": exportJournalCSV,
     "journal-pdf": exportJournalPDF
