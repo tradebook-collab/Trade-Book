@@ -728,10 +728,11 @@ function syncTopbarNavigation(isHome){
     homeBtn.title = "Go to Home";
     homeBtn.classList.toggle("hidden", Boolean(isHome));
   }
-  // Keep the hamburger on the Home page only. The notification bell stays
-  // available from every page, as requested.
+  // The hamburger and notification bell belong only on the Home page.
+  // Other top-level pages use the Home button; contextual Back arrows are
+  // rendered only inside child/sub-pages.
   $("openDrawerBtn")?.classList.toggle("hidden", !isHome);
-  $("notificationBtn")?.classList.remove("hidden");
+  $("notificationBtn")?.classList.toggle("hidden", !isHome);
 }
 function setTradingMode(mode) {
   hideTradeBookHome();
@@ -790,6 +791,9 @@ function setTradingMode(mode) {
     document.querySelectorAll(".workspace").forEach(w => w.classList.add("hidden"));
     $("graphChartSection")?.classList.add("hidden");
     $("tradingCalendarSection")?.classList.add("hidden");
+    // Notification inbox is a main page. Its detail view retains its own
+    // contextual Back arrow; the inbox itself returns Home via the topbar.
+    $("notificationsBackBtn")?.classList.add("hidden");
     $("notificationsPage")?.classList.remove("hidden");
     document.body.classList.remove("tradebook-home-active", "graph-top-level-active", "calendar-top-level-active");
     currentSection = "notificationsPage";
@@ -1224,13 +1228,13 @@ function renderDataQualityCategory(key) {
 
   root.innerHTML = `
     <div class="dq-category-heading">
-      <button type="button" class="dq-back-btn" data-quality-back>‹ Results</button>
+      <button type="button" class="dq-back-btn dq-icon-only-back" data-quality-back aria-label="Back to Results" title="Back to Results" style="width:42px;height:42px;padding:0;display:grid;place-items:center;font-size:25px;line-height:1">‹</button>
       <div><span class="dq-category-kicker">DATA QUALITY RESULTS</span><h2>${safeText(config.label)}</h2><p>${safeText(config.description)}</p></div>
       <strong class="dq-category-count dq-${config.tone}">${count} ${count === 1 ? safeText(config.singular) : safeText(config.label)}</strong>
     </div>
     <div class="dq-issue-list-heading"><strong>${count} issue${count === 1 ? "" : "s"} found</strong><span>Open a trade with Edit, then use Save Changes in the trade form.</span></div>
     <div class="dq-issue-list">${rows || `<div class="dq-empty-state"><span aria-hidden="true">✓</span><strong>No ${safeText(config.label.toLowerCase())} found</strong><p>Run the check again after updating your trading records.</p></div>`}</div>
-    <div class="dq-category-actions"><button type="button" class="secondary-btn" data-quality-back>Back to Summary</button><button type="button" class="primary-btn" data-quality-run-check>Recheck Data</button></div>`;
+    <div class="dq-category-actions"><button type="button" class="primary-btn" data-quality-run-check>Recheck Data</button></div>`;
 }
 
 function openDataQualityCategory(key) {
