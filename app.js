@@ -226,6 +226,11 @@ let advancedFilterState = {
 };
 let editingTradeId = null;
 let currentAttachments = [];
+let dataQualityEditMode = false;
+let dataQualityReturnCategory = null;
+let dataQualityCurrentCategory = null;
+let dataQualityIssues = {errors:[],warnings:[],duplicates:[],missing:[]};
+let dataQualityLastCheckedAt = null;
 
 let currentReportPeriod = "daily";
 let selectedReportCell = null;
@@ -683,6 +688,9 @@ function setWorkspaceTitle(mode) {
 
 window.showTradeBookHome = showTradeBookHome;
 function showTradeBookHome(){
+  dataQualityEditMode = false;
+  dataQualityReturnCategory = null;
+  dataQualityCurrentCategory = null;
   const home = $("tradeBookHome");
   if(!home) return;
   document.querySelectorAll(".workspace").forEach(w => w.classList.add("hidden"));
@@ -715,8 +723,21 @@ function syncTopbarNavigation(isHome){
 }
 function setTradingMode(mode) {
   hideTradeBookHome();
-  if (!["intraday","swing","longterm","graph","calendar","broker","backup","install","notifications","history","attachments"].includes(mode)) return;
+  if (!['intraday','swing','longterm','graph','calendar','broker','backup','install','notifications','history','attachments','dataquality'].includes(mode)) return;
 
+  if (mode === "dataquality") {
+    document.querySelectorAll(".workspace").forEach(workspace => workspace.classList.add("hidden"));
+    $("graphChartSection")?.classList.add("hidden");
+    $("tradingCalendarSection")?.classList.add("hidden");
+    $("notificationsPage")?.classList.add("hidden");
+    $("dataQualityWorkspace")?.classList.remove("hidden");
+    document.body.classList.remove("tradebook-home-active","graph-top-level-active","calendar-top-level-active");
+    currentSection = "dataQualityWorkspace";
+    syncTopbarNavigation(false);
+    runDataQualityCheck();
+    renderDataQualityPage();
+    return;
+  }
 
   if (mode === "attachments") {
     document.querySelectorAll(".workspace").forEach(workspace => workspace.classList.add("hidden"));
@@ -918,6 +939,276 @@ function setTradingMode(mode) {
     renderJournal();
     renderFieldList();
   }
+}
+
+/* ==========================================
+   DATA QUALITY & ERROR DETECTION
+   Reads the existing account-scoped trades array only. It never changes
+   stored trades during scanning. Corrections use the existing Edit Trade
+   form and existing trade-history save flow. Manual tradeResult is preserved.
+========================================== */
+const DATA_QUALITY_CATEGORIES = {
+  errors: {label:"Errors", singular:"Error", icon:"⚠", tone:"error", description:"Invalid formats and logical problems that need correction."},
+  warnings: {label:"Warnings", singular:"Warning", icon:"△", tone:"warning", description:"Records that may need a second look."},
+  duplicates: {label:"Duplicates", singular:"Duplicate", icon:"⧉", tone:"duplicate", description:"Possible repeated trade records. No record is deleted automatically."},
+  missing: {label:"Missing Data", singular:"Missing field", icon:"ⓘ", tone:"missing", description:"Important trade fields that have not been entered."}
+};
+
+function dataQualityIsEmpty(value) {
+  return value === undefined || value === null || String(value).trim() === "";
+}
+
+function dataQualityNumber(value) {
+  if (dataQualityIsEmpty(value)) return {empty:true, valid:false, value:null};
+  const number = Number(value);
+  return {empty:false, valid:Number.isFinite(number), value:Number.isFinite(number) ? number : null};
+}
+
+function dataQualityValidDate(value) {
+  const text = String(value || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
+  const [year,month,day] = text.split("-").map(Number);
+  const date = new Date(year,month-1,day);
+  return date.getFullYear() === year && date.getMonth() === month-1 && date.getDate() === day;
+}
+
+function dataQualityTradeLabel(trade) {
+  const id = String(trade?.id ?? "Unknown");
+  const voucher = String(trade?.voucherNumber || "").trim();
+  return `Trade ID: ${id}${voucher ? ` · Voucher: ${voucher}` : ""}`;
+}
+
+function addDataQualityIssue(bucket, trade, field, title, description, code, extra={}) {
+  bucket.push({
+    id:String(trade?.id ?? ""),
+    tradeLabel:dataQualityTradeLabel(trade),
+    stockName:String(trade?.stockName || "Unknown stock"),
+    date:String(trade?.date || ""),
+    field:String(field || ""),
+    title:String(title || "Issue"),
+    description:String(description || ""),
+    code:String(code || ""),
+    ...extra
+  });
+}
+
+function runDataQualityCheck() {
+  const result = {errors:[],warnings:[],duplicates:[],missing:[]};
+  const records = Array.isArray(trades) ? trades : [];
+  const duplicateGroups = new Map();
+
+  records.forEach(trade => {
+    if (!trade || typeof trade !== "object") return;
+
+    // Required fields are listed separately from invalid values so users can
+    // review Missing Data without the same issue being counted as an Error.
+    if (dataQualityIsEmpty(trade.date)) {
+      addDataQualityIssue(result.missing,trade,"date","Trade Date is missing","Add the date for this trade.","missing-date");
+    } else if (!dataQualityValidDate(trade.date)) {
+      addDataQualityIssue(result.errors,trade,"date","Invalid Trade Date","The saved date is not a valid YYYY-MM-DD date.","invalid-date");
+    }
+
+    if (dataQualityIsEmpty(trade.stockName)) {
+      addDataQualityIssue(result.missing,trade,"stockName","Stock Name is missing","Enter the stock or instrument name.","missing-stock");
+    }
+
+    const buyQty = dataQualityNumber(trade.buyQty);
+    const buyPrice = dataQualityNumber(trade.buyPrice);
+    const sellQty = dataQualityNumber(trade.sellQty);
+    const sellPrice = dataQualityNumber(trade.sellPrice);
+
+    if (buyQty.empty) addDataQualityIssue(result.missing,trade,"buyQty","Buy Quantity is missing","Enter the quantity purchased.","missing-buy-qty");
+    else if (!buyQty.valid) addDataQualityIssue(result.errors,trade,"buyQty","Invalid Buy Quantity","Buy Quantity must be a valid number.","invalid-buy-qty");
+    else if (buyQty.value < 0) addDataQualityIssue(result.errors,trade,"buyQty","Negative Buy Quantity","Buy Quantity cannot be negative.","negative-buy-qty");
+    else if (buyQty.value === 0) addDataQualityIssue(result.errors,trade,"buyQty","Zero Buy Quantity","Buy Quantity must be greater than zero.","zero-buy-qty");
+
+    if (buyPrice.empty) addDataQualityIssue(result.missing,trade,"buyPrice","Buy Price is missing","Enter the purchase price.","missing-buy-price");
+    else if (!buyPrice.valid) addDataQualityIssue(result.errors,trade,"buyPrice","Invalid Buy Price","Buy Price must be a valid number.","invalid-buy-price");
+    else if (buyPrice.value < 0) addDataQualityIssue(result.errors,trade,"buyPrice","Negative Buy Price","Buy Price cannot be negative.","negative-buy-price");
+    else if (buyPrice.value === 0) addDataQualityIssue(result.errors,trade,"buyPrice","Zero Buy Price","Buy Price must be greater than zero.","zero-buy-price");
+
+    if (dataQualityIsEmpty(trade.tradeResult)) {
+      addDataQualityIssue(result.missing,trade,"tradeResult","Trade Result is missing","Select the manually recorded Win or Loss result.","missing-result");
+    }
+
+    if (!sellQty.empty && !sellQty.valid) addDataQualityIssue(result.errors,trade,"sellQty","Invalid Sell Quantity","Sell Quantity must be a valid number.","invalid-sell-qty");
+    else if (!sellQty.empty && sellQty.value < 0) addDataQualityIssue(result.errors,trade,"sellQty","Negative Sell Quantity","Sell Quantity cannot be negative.","negative-sell-qty");
+
+    if (!sellPrice.empty && !sellPrice.valid) addDataQualityIssue(result.errors,trade,"sellPrice","Invalid Sell Price","Sell Price must be a valid number.","invalid-sell-price");
+    else if (!sellPrice.empty && sellPrice.value < 0) addDataQualityIssue(result.errors,trade,"sellPrice","Negative Sell Price","Sell Price cannot be negative.","negative-sell-price");
+
+    const soldQty = sellQty.valid ? sellQty.value : 0;
+    const purchasedQty = buyQty.valid ? buyQty.value : 0;
+    if (soldQty > 0 && (sellPrice.empty || (sellPrice.valid && sellPrice.value === 0))) {
+      addDataQualityIssue(result.missing,trade,"sellPrice","Sell Price is missing","A sell quantity is recorded, but its sell price is empty or zero.","missing-sell-price");
+    }
+    if (buyQty.valid && sellQty.valid && soldQty > purchasedQty) {
+      addDataQualityIssue(result.errors,trade,"sellQty","Sell Quantity Exceeds Buy Quantity","Sell Quantity cannot be greater than Buy Quantity.","sell-exceeds-buy");
+    }
+
+    if (!dataQualityIsEmpty(trade.exitDate)) {
+      if (!dataQualityValidDate(trade.exitDate)) {
+        addDataQualityIssue(result.errors,trade,"exitDate","Invalid Exit Date","The saved exit date is not a valid YYYY-MM-DD date.","invalid-exit-date");
+      } else if (dataQualityValidDate(trade.date) && trade.exitDate < trade.date) {
+        addDataQualityIssue(result.errors,trade,"exitDate","Exit Date Before Trade Date","Exit Date cannot be earlier than Trade Date.","exit-before-entry");
+      }
+    }
+
+    // A completed non-intraday position without an exit date is a warning,
+    // not an error. Intraday records intentionally do not use Exit Date.
+    if ((trade.mode === "swing" || trade.mode === "longterm") && purchasedQty > 0 && soldQty >= purchasedQty && soldQty > 0 && dataQualityIsEmpty(trade.exitDate)) {
+      addDataQualityIssue(result.warnings,trade,"exitDate","Exit Date Not Recorded","The recorded sell quantity closes the position, but no Exit Date is saved.","missing-exit-date");
+    }
+
+    // Duplicate signature is intentionally strict: same mode, date, stock,
+    // voucher and buy/sell values. Only later matching records are listed.
+    const stock = String(trade.stockName || "").trim().toLowerCase();
+    const date = String(trade.date || "").trim();
+    if (stock && date && buyQty.valid && buyPrice.valid && sellQty.valid && sellPrice.valid) {
+      const signature = [trade.mode || "intraday",date,stock,String(trade.voucherNumber || "").trim().toLowerCase(),buyQty.value,buyPrice.value,sellQty.value,sellPrice.value].join("|");
+      const first = duplicateGroups.get(signature);
+      if (first) {
+        addDataQualityIssue(result.duplicates,trade,"trade","Possible Duplicate Trade",`This record has the same trade details as ${dataQualityTradeLabel(first)}. Review both records; TradeBook will not delete either one automatically.`,"duplicate-trade",{relatedTradeId:String(first.id ?? "")});
+      } else {
+        duplicateGroups.set(signature,trade);
+      }
+    }
+  });
+
+  dataQualityIssues = result;
+  dataQualityLastCheckedAt = new Date();
+  return result;
+}
+
+function dataQualityFormatLastCheck() {
+  if (!dataQualityLastCheckedAt) return "Not checked yet.";
+  return "Last checked: " + dataQualityLastCheckedAt.toLocaleString(undefined,{dateStyle:"medium",timeStyle:"short"});
+}
+
+function dataQualityCategoryCount(key) {
+  return Array.isArray(dataQualityIssues[key]) ? dataQualityIssues[key].length : 0;
+}
+
+function renderDataQualityPage() {
+  const overview = $("dataQualityOverviewView");
+  const detail = $("dataQualityCategoryView");
+  if (!overview || !detail) return;
+  const isCategory = Boolean(dataQualityCurrentCategory && DATA_QUALITY_CATEGORIES[dataQualityCurrentCategory]);
+  overview.classList.toggle("hidden",isCategory);
+  detail.classList.toggle("hidden",!isCategory);
+  if (isCategory) {
+    renderDataQualityCategory(dataQualityCurrentCategory);
+    return;
+  }
+
+  const scanned = $("dataQualityTradesScanned");
+  if (scanned) scanned.textContent = String(Array.isArray(trades) ? trades.length : 0);
+  const last = $("dataQualityLastCheck");
+  if (last) last.textContent = dataQualityFormatLastCheck();
+
+  const summary = $("dataQualitySummary");
+  if (summary) {
+    summary.innerHTML = Object.entries(DATA_QUALITY_CATEGORIES).map(([key,config]) => `
+      <div class="dq-summary-card dq-${config.tone}">
+        <span class="dq-summary-icon" aria-hidden="true">${config.icon}</span>
+        <strong>${dataQualityCategoryCount(key)}</strong>
+        <span>${safeText(config.label)}</span>
+      </div>`).join("");
+  }
+
+  const cards = $("dataQualityCategoryCards");
+  if (cards) {
+    cards.innerHTML = Object.entries(DATA_QUALITY_CATEGORIES).map(([key,config]) => `
+      <button type="button" class="dq-category-card dq-${config.tone}" data-quality-category="${key}">
+        <span class="dq-category-symbol" aria-hidden="true">${config.icon}</span>
+        <span class="dq-category-card-copy"><strong>${safeText(config.label)}</strong><small>${safeText(config.description)}</small></span>
+        <span class="dq-category-total">${dataQualityCategoryCount(key)}</span><b aria-hidden="true">›</b>
+      </button>`).join("");
+  }
+}
+
+function renderDataQualityCategory(key) {
+  const root = $("dataQualityCategoryView");
+  const config = DATA_QUALITY_CATEGORIES[key];
+  if (!root || !config) return;
+  const list = dataQualityIssues[key] || [];
+  const count = list.length;
+  const rows = list.map((issue,index) => {
+    const trade = trades.find(item => String(item?.id ?? "") === String(issue.id));
+    const tradeIdLabel = issue.tradeLabel || `Trade ${issue.id || index+1}`;
+    return `<article class="dq-issue-row">
+      <div class="dq-issue-main">
+        <div class="dq-issue-heading"><strong>${safeText(issue.title)}</strong><span>${safeText(tradeIdLabel)}</span></div>
+        <p>${safeText(issue.description)}</p>
+        <div class="dq-issue-meta"><span>Stock: ${safeText(issue.stockName || "Unknown")}</span>${issue.date ? `<span>Date: ${safeText(issue.date)}</span>` : ""}${issue.field ? `<span>Field: ${safeText(issue.field)}</span>` : ""}</div>
+      </div>
+      <button type="button" class="dq-edit-btn" data-dq-edit-trade="${safeText(issue.id)}" ${trade ? "" : "disabled"}>Edit</button>
+    </article>`;
+  }).join("");
+
+  root.innerHTML = `
+    <div class="dq-category-heading">
+      <button type="button" class="dq-back-btn" data-quality-back>‹ Results</button>
+      <div><span class="dq-category-kicker">DATA QUALITY RESULTS</span><h2>${safeText(config.label)}</h2><p>${safeText(config.description)}</p></div>
+      <strong class="dq-category-count dq-${config.tone}">${count} ${count === 1 ? safeText(config.singular) : safeText(config.label)}</strong>
+    </div>
+    <div class="dq-issue-list-heading"><strong>${count} issue${count === 1 ? "" : "s"} found</strong><span>Open a trade with Edit, then use Save Changes in the trade form.</span></div>
+    <div class="dq-issue-list">${rows || `<div class="dq-empty-state"><span aria-hidden="true">✓</span><strong>No ${safeText(config.label.toLowerCase())} found</strong><p>Run the check again after updating your trading records.</p></div>`}</div>
+    <div class="dq-category-actions"><button type="button" class="secondary-btn" data-quality-back>Back to Summary</button><button type="button" class="primary-btn" data-quality-run-check>Recheck Data</button></div>`;
+}
+
+function openDataQualityCategory(key) {
+  if (!DATA_QUALITY_CATEGORIES[key]) return;
+  dataQualityCurrentCategory = key;
+  renderDataQualityPage();
+}
+
+function setupDataQualityInteractions() {
+  if (window.__tradeBookDataQualityBound) return;
+  window.__tradeBookDataQualityBound = true;
+  document.addEventListener("click",event => {
+    const home = event.target.closest("[data-quality-home]");
+    if (home) {
+      event.preventDefault();
+      showTradeBookHome();
+      return;
+    }
+    const run = event.target.closest("[data-quality-run-check]");
+    if (run) {
+      event.preventDefault();
+      runDataQualityCheck();
+      renderDataQualityPage();
+      showToast("Data quality check completed.");
+      return;
+    }
+    const category = event.target.closest("[data-quality-category]");
+    if (category) {
+      event.preventDefault();
+      openDataQualityCategory(category.dataset.qualityCategory);
+      return;
+    }
+    const back = event.target.closest("[data-quality-back]");
+    if (back) {
+      event.preventDefault();
+      dataQualityCurrentCategory = null;
+      renderDataQualityPage();
+      return;
+    }
+    const edit = event.target.closest("[data-dq-edit-trade]");
+    if (edit) {
+      event.preventDefault();
+      const trade = trades.find(item => String(item?.id ?? "") === String(edit.dataset.dqEditTrade || ""));
+      if (!trade) {
+        showToast("This trade is no longer available. Run the check again.");
+        runDataQualityCheck();
+        renderDataQualityPage();
+        return;
+      }
+      dataQualityEditMode = true;
+      dataQualityReturnCategory = dataQualityCurrentCategory || "overview";
+      editTrade(trade.id);
+    }
+  });
 }
 
 /* ==========================================
@@ -1642,9 +1933,10 @@ function validateTradeFormBeforeSave() {
     if (!String(control.value || "").trim()) missing.push(labelText.replace(/\s+\(₹\)$/, ""));
   });
 
-  // Attachments are part of the complete Add Trade form. A saved trade must
-  // have at least one attachment, including when editing an existing trade.
-  if (!Array.isArray(currentAttachments) || currentAttachments.length === 0) {
+  // Keep the normal Add Trade attachment requirement unchanged. Data Quality
+  // edits may correct an older record that has no attachment; do not force an
+  // unrelated file upload just to save a field correction.
+  if (!dataQualityEditMode && (!Array.isArray(currentAttachments) || currentAttachments.length === 0)) {
     missing.push("Attachments");
   }
 
@@ -1672,6 +1964,7 @@ async function saveTrade(event) {
   }
 
   const trade = collectTradeData();
+  const dataQualityPageAfterSave = dataQualityEditMode ? (dataQualityReturnCategory || "overview") : null;
 
   if (!trade.date) {
     showToast("Please select trade date.");
@@ -1707,7 +2000,16 @@ async function saveTrade(event) {
     // Keep Graph & Chart live with the latest IndexedDB trade data.
     syncGraphControls();
     renderGraph();
-    showSection("tradeJournalSection");
+    if (dataQualityPageAfterSave) {
+      dataQualityEditMode = false;
+      dataQualityReturnCategory = null;
+      dataQualityCurrentCategory = dataQualityPageAfterSave === "overview" ? null : dataQualityPageAfterSave;
+      setTradingMode("dataquality");
+      if (dataQualityCurrentCategory) openDataQualityCategory(dataQualityCurrentCategory);
+      showToast("Trade saved. Data quality results have been refreshed.");
+    } else {
+      showSection("tradeJournalSection");
+    }
   } catch(error) {
     console.error(error);
     showToast("Unable to save trade: " + error.message);
@@ -1716,6 +2018,8 @@ async function saveTrade(event) {
 
 function resetForm() {
   $("tradeForm")?.reset();
+  dataQualityEditMode = false;
+  dataQualityReturnCategory = null;
   editingTradeId = null;
   currentAttachments = [];
 
@@ -1780,8 +2084,8 @@ function editTrade(id) {
   });
 
   calculateTrade();
-  if ($("tradeFormTitle")) $("tradeFormTitle").textContent = "Edit Trade";
-  if ($("saveTradeBtn")) $("saveTradeBtn").textContent = "Update Trade";
+  if ($("tradeFormTitle")) $("tradeFormTitle").textContent = dataQualityEditMode ? "Fix Data Quality Issue" : "Edit Trade";
+  if ($("saveTradeBtn")) $("saveTradeBtn").textContent = dataQualityEditMode ? "Save Changes" : "Update Trade";
   showSection("tradeFormSection");
 }
 
@@ -9400,6 +9704,7 @@ function setupTopbarAndAccountNavigation(){
 
 function setupTradeBookNavigation(){
   setupTradingCalendarInteractions();
+  setupDataQualityInteractions();
   // Bind navigation independently from Firebase/auth initialization. This keeps
   // the app navigable even if an optional startup service fails.
   const bind = (selector, handler) => {
