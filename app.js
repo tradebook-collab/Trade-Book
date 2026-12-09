@@ -262,6 +262,13 @@ let driveBackupFileId = null;
 let driveBackupFiles = [];
 let driveRequestInProgress = false;
 
+let periodCompareView = "monthly";
+let periodCompareTab = "summary";
+let periodCompareSelection = {
+  monthly: {periodA:"",periodB:""},
+  yearly: {periodA:"",periodB:""}
+};
+
 let eventsInitialized = false;
 let databaseReady = false;
 let databaseReadyPromise = null;
@@ -627,20 +634,21 @@ function mountSharedTradeSections(workspaceId) {
   const workspace = $(workspaceId);
   const form = $("tradeFormSection");
   const journal = $("tradeJournalSection");
+  const periodCompare = $("periodCompareSection");
   const advancedFilter = $("advancedFilterSection");
   const filteredTrades = $("filteredTradesSection");
   const period = $("periodOverviewSection");
   const reports = $("reportsSection");
   const fieldManager = $(getModeFieldManagerSectionId());
   const graph = $("graphChartSection");
-  if (!workspace || !form || !journal || !advancedFilter || !filteredTrades || !period || !reports || !fieldManager || !graph) return;
+  if (!workspace || !form || !journal || !periodCompare || !advancedFilter || !filteredTrades || !period || !reports || !fieldManager || !graph) return;
 
   // Keep the shared data logic, but always mount the visible sections only
   // inside the active workspace. This prevents Swing/Long Term from showing
   // Add Trade/Journal/Period/Reports/Field Manager underneath Dashboard.
   // Graph / Chart is a top-level page between Long Term Trading and Broker.
   // Do not move or hide it with the mode-specific shared sections.
-  [form,journal,advancedFilter,filteredTrades,period,reports,fieldManager].forEach(section => {
+  [form,journal,periodCompare,advancedFilter,filteredTrades,period,reports,fieldManager].forEach(section => {
     section.classList.remove("active");
     section.classList.add("hidden");
     section.parentElement?.appendChild(section);
@@ -648,13 +656,14 @@ function mountSharedTradeSections(workspaceId) {
 
   workspace.appendChild(form);
   workspace.appendChild(journal);
+  workspace.appendChild(periodCompare);
   workspace.appendChild(advancedFilter);
   workspace.appendChild(filteredTrades);
   workspace.appendChild(period);
   workspace.appendChild(reports);
   workspace.appendChild(fieldManager);
 
-  [form,journal,advancedFilter,filteredTrades,period,reports,fieldManager].forEach(section => {
+  [form,journal,periodCompare,advancedFilter,filteredTrades,period,reports,fieldManager].forEach(section => {
     section.classList.remove("active");
     section.classList.add("hidden");
   });
@@ -1711,6 +1720,7 @@ function showSection(sectionId) {
   if (sectionId === "swingTradeActivityDetailSection" || sectionId === "longtermTradeActivityDetailSection") renderTradeActivityDetailPage();
   if (sectionId === "swingCorporateActionsSection" || sectionId === "longtermCorporateActionsSection") renderCorporateActionPage();
   if (sectionId === "periodOverviewSection") renderPeriodOverview();
+  if (sectionId === "periodCompareSection") renderPeriodCompare();
   if (sectionId === "graphChartSection") {
     graphMode = ["intraday","swing","longterm"].includes(currentMode) ? currentMode : "intraday";
     syncGraphControls();
@@ -4091,6 +4101,422 @@ function renderPeriodOverview() {
     actionContainer.innerHTML = actions.length ? `<div class="table-wrap"><table class="ca-period-table"><thead><tr><th>Date</th><th>Voucher Number</th><th>Stock</th><th>Action</th><th>Details</th></tr></thead><tbody>${actions.map(item => `<tr><td>${safeText(formatCorporateDate(item.date))}</td><td>${safeText(item.voucherNumber || "—")}</td><td>${safeText(item.stockName || "—")}</td><td>${safeText(item.type)}</td><td>${safeText(item.details?.ratio || item.details?.newSymbol || (item.details?.dividendAmount ? money(item.details.dividendAmount) : "—"))}</td></tr>`).join("")}</tbody></table></div>` : `<div class="ca-empty-state">No Corporate Actions recorded in this period.</div>`;
   }
 }
+
+
+/* ==========================================
+   PERIOD COMPARE
+   Read-only comparison of saved trades for the active trading workspace.
+   It uses the same saved P&L values and manually selected Win/Loss results
+   as the existing Dashboard / Period Overview. It does not update trades,
+   recalculate P&L, alter manual tradeResult, or change IndexedDB.
+========================================== */
+
+function periodCompareModeLabel(mode = currentMode) {
+  return mode === "swing" ? "Swing Trading" :
+    mode === "longterm" ? "Long Term Trading" : "Intraday Trading";
+}
+
+function periodCompareTradeDate(trade, mode = currentMode) {
+  const raw = (mode === "swing" || mode === "longterm")
+    ? (trade?.exitDate || trade?.customValues?.exitDate || trade?.customValues?.exit_date || trade?.date || "")
+    : (trade?.date || "");
+  const value = String(raw || "").trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return "";
+  const [year, month, day] = value.split("-").map(Number);
+  const date = new Date(year, month - 1, day);
+  return date.getFullYear() === year && date.getMonth() + 1 === month && date.getDate() === day ? value : "";
+}
+
+function periodCompareMonthLabel(value) {
+  const [year, month] = String(value || "").split("-").map(Number);
+  if (!year || !month) return String(value || "—");
+  return new Date(year, month - 1, 1).toLocaleDateString("en-IN", {month:"short", year:"numeric"});
+}
+
+function periodCompareOptionValues(view = periodCompareView) {
+  const now = new Date();
+  const currentYear = now.getFullYear();
+  const currentMonthValue = `${currentYear}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const dates = trades
+    .filter(trade => (trade.mode || "intraday") === currentMode)
+    .map(trade => periodCompareTradeDate(trade, currentMode))
+    .filter(Boolean)
+    .sort();
+
+  const firstYear = dates.length ? Number(dates[0].slice(0, 4)) : currentYear - 5;
+  const startYear = Math.max(1900, Math.min(firstYear, currentYear - 5));
+  // Offer the current period even when there are no trades saved in it yet.
+  // Future-dated records do not push the selectors into future months/years.
+  const latestMonth = currentMonthValue;
+  const lastMonthYear = currentYear;
+  const lastMonthNumber = now.getMonth() + 1;
+
+  if (view === "yearly") {
+    const lastYear = currentYear;
+    const values = [];
+    for (let year = startYear; year <= lastYear; year += 1) values.push(String(year));
+    return values;
+  }
+
+  const values = [];
+  for (let year = startYear; year <= lastMonthYear; year += 1) {
+    const lastMonth = year === lastMonthYear ? lastMonthNumber : 12;
+    const firstMonth = year === startYear ? 1 : 1;
+    for (let month = firstMonth; month <= lastMonth; month += 1) {
+      values.push(`${year}-${String(month).padStart(2, "0")}`);
+    }
+  }
+  return values;
+}
+
+function periodCompareDefaultValues(view = periodCompareView, options = periodCompareOptionValues(view)) {
+  if (!options.length) return {periodA:"",periodB:""};
+  const now = new Date();
+  const currentMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`;
+  const previousDate = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  const previousMonth = `${previousDate.getFullYear()}-${String(previousDate.getMonth() + 1).padStart(2, "0")}`;
+  const currentYear = String(now.getFullYear());
+  const previousYear = String(now.getFullYear() - 1);
+  const defaultB = view === "monthly" ? currentMonth : currentYear;
+  const defaultA = view === "monthly" ? previousMonth : previousYear;
+  const periodB = options.includes(defaultB) ? defaultB : options[options.length - 1];
+  let periodA = options.includes(defaultA) ? defaultA : options[Math.max(0, options.indexOf(periodB) - 1)];
+  if (periodA === periodB && options.length > 1) periodA = options[Math.max(0, options.length - 2)];
+  return {periodA, periodB};
+}
+
+function populatePeriodCompareSelectors() {
+  const selectA = $("periodComparePeriodA");
+  const selectB = $("periodComparePeriodB");
+  if (!selectA || !selectB) return;
+
+  const options = periodCompareOptionValues(periodCompareView);
+  const saved = periodCompareSelection[periodCompareView] || {periodA:"",periodB:""};
+  const defaults = periodCompareDefaultValues(periodCompareView, options);
+  const nextA = options.includes(saved.periodA) ? saved.periodA : defaults.periodA;
+  const nextB = options.includes(saved.periodB) && saved.periodB !== nextA
+    ? saved.periodB
+    : (defaults.periodB !== nextA ? defaults.periodB : options[options.length - 1]);
+
+  const labelFor = value => periodCompareView === "monthly" ? periodCompareMonthLabel(value) : value;
+  const optionsHTML = options.map(value => `<option value="${value}">${labelFor(value)}</option>`).join("");
+  selectA.innerHTML = optionsHTML || `<option value="">No periods available</option>`;
+  selectB.innerHTML = optionsHTML || `<option value="">No periods available</option>`;
+  selectA.value = nextA;
+  selectB.value = nextB;
+  periodCompareSelection[periodCompareView] = {periodA:selectA.value,periodB:selectB.value};
+}
+
+function periodCompareTradesForPeriod(periodValue, view = periodCompareView) {
+  if (!periodValue) return [];
+  return trades.filter(trade => {
+    if ((trade.mode || "intraday") !== currentMode) return false;
+    const date = periodCompareTradeDate(trade, currentMode);
+    if (!date) return false;
+    return view === "monthly" ? date.slice(0, 7) === periodValue : date.slice(0, 4) === periodValue;
+  });
+}
+
+function periodCompareAggregate(list) {
+  const grossValues = list.map(trade => numberValue(trade.grossPL));
+  const netValues = list.map(trade => numberValue(trade.netPL));
+  const wins = list.filter(trade => getManualTradeResult(trade) === "win").length;
+  const losses = list.filter(trade => getManualTradeResult(trade) === "loss").length;
+  const grossProfit = grossValues.reduce((sum, value) => sum + Math.max(0, value), 0);
+  const grossLoss = grossValues.reduce((sum, value) => sum + Math.max(0, -value), 0);
+  const netProfit = netValues.reduce((sum, value) => sum + value, 0);
+  const positiveNet = netValues.filter(value => value > 0);
+  const negativeNet = netValues.filter(value => value < 0);
+  return {
+    total:list.length,
+    wins,
+    losses,
+    winRate:list.length ? wins / list.length * 100 : 0,
+    netProfit,
+    grossProfit,
+    grossLoss,
+    charges:list.reduce((sum, trade) => sum + numberValue(trade.totalCharges), 0),
+    averageProfit:positiveNet.length ? positiveNet.reduce((sum, value) => sum + value, 0) / positiveNet.length : 0,
+    averageLoss:negativeNet.length ? Math.abs(negativeNet.reduce((sum, value) => sum + value, 0)) / negativeNet.length : 0,
+    profitFactor:grossLoss > 0 ? grossProfit / grossLoss : (grossProfit > 0 ? Infinity : 0),
+    bestTrade:netValues.length ? netValues.reduce((best,value) => Math.max(best,value), -Infinity) : null,
+    worstTrade:netValues.length ? netValues.reduce((worst,value) => Math.min(worst,value), Infinity) : null
+  };
+}
+
+function periodCompareMoney(value, signed = false) {
+  if (value === null || value === undefined || !Number.isFinite(Number(value))) return "—";
+  const amount = Number(value);
+  const absolute = Math.abs(amount).toLocaleString("en-IN", {minimumFractionDigits:2, maximumFractionDigits:2});
+  if (signed && amount > 0) return `+₹${absolute}`;
+  if (amount < 0) return `-₹${absolute}`;
+  return `₹${absolute}`;
+}
+
+function periodCompareNumber(value, digits = 1) {
+  return Number(value || 0).toLocaleString("en-IN", {minimumFractionDigits:digits, maximumFractionDigits:digits});
+}
+
+function periodCompareDelta(a, b, type = "number") {
+  if (a === null || a === undefined || b === null || b === undefined) return {label:"—",tone:"neutral"};
+  if (type === "factor" && (!Number.isFinite(Number(a)) || !Number.isFinite(Number(b)))) {
+    if (!Number.isFinite(Number(a)) && !Number.isFinite(Number(b))) return {label:"No change",tone:"neutral"};
+    return Number.isFinite(Number(b))
+      ? {label:"−∞",tone:"negative"}
+      : {label:"∞",tone:"positive"};
+  }
+  const delta = Number(b) - Number(a);
+  const tone = delta > 0 ? "positive" : delta < 0 ? "negative" : "neutral";
+  if (type === "money") {
+    const percent = Number(a) !== 0 ? ` (${delta > 0 ? "+" : ""}${periodCompareNumber(delta / Math.abs(Number(a)) * 100, 1)}%)` : "";
+    return {label:`${periodCompareMoney(delta, true)}${percent}`,tone};
+  }
+  if (type === "rate") {
+    return {label:`${delta > 0 ? "+" : ""}${periodCompareNumber(delta, 1)} pp`,tone};
+  }
+  if (type === "factor") {
+    return {label:`${delta > 0 ? "+" : ""}${periodCompareNumber(delta, 2)}`,tone};
+  }
+  const percent = Number(a) !== 0 ? ` (${delta > 0 ? "+" : ""}${periodCompareNumber(delta / Math.abs(Number(a)) * 100, 1)}%)` : "";
+  return {label:`${delta > 0 ? "+" : ""}${periodCompareNumber(delta, 0)}${percent}`,tone};
+}
+
+function periodCompareMetricRows(a, b) {
+  const rows = [
+    ["Total Trades","total","number"],
+    ["Winning Trades","wins","number"],
+    ["Losing Trades","losses","number"],
+    ["Win Rate","winRate","rate"],
+    ["Net Profit","netProfit","money"],
+    ["Gross Profit","grossProfit","money"],
+    ["Gross Loss","grossLoss","money"],
+    ["Total Charges","charges","money"],
+    ["Average Profit / Trade","averageProfit","money"],
+    ["Average Loss / Trade","averageLoss","money"],
+    ["Profit Factor","profitFactor","factor"],
+    ["Best Trade","bestTrade","money"],
+    ["Worst Trade","worstTrade","money"]
+  ];
+  return rows.map(([label,key,type]) => {
+    const av = a[key];
+    const bv = b[key];
+    const delta = periodCompareDelta(av,bv,type);
+    let valueA = "—";
+    let valueB = "—";
+    if (type === "money") {
+      valueA = periodCompareMoney(av);
+      valueB = periodCompareMoney(bv);
+    } else if (type === "rate") {
+      valueA = `${periodCompareNumber(av,1)}%`;
+      valueB = `${periodCompareNumber(bv,1)}%`;
+    } else if (type === "factor") {
+      valueA = Number.isFinite(av) ? periodCompareNumber(av,2) : "∞";
+      valueB = Number.isFinite(bv) ? periodCompareNumber(bv,2) : "∞";
+    } else {
+      valueA = Number(av || 0).toLocaleString("en-IN");
+      valueB = Number(bv || 0).toLocaleString("en-IN");
+    }
+    const inverse = key === "losses" || key === "grossLoss" || key === "charges" || key === "averageLoss";
+    const tone = key === "total" ? "neutral" :
+      (inverse ? (delta.tone === "positive" ? "negative" : delta.tone === "negative" ? "positive" : "neutral") : delta.tone);
+    return {label,valueA,valueB,change:delta.label,tone};
+  });
+}
+
+function periodCompareRenderCards(a, b, labelA, labelB) {
+  const difference = b.netProfit - a.netProfit;
+  const percent = a.netProfit !== 0 ? ` (${difference > 0 ? "+" : ""}${periodCompareNumber(difference / Math.abs(a.netProfit) * 100,1)}%)` : "";
+  const changeText = `${periodCompareMoney(difference,true)}${percent}`;
+  const tone = difference > 0 ? "positive" : difference < 0 ? "negative" : "neutral";
+  const cards = [
+    {name:"Period A",label:labelA,value:periodCompareMoney(a.netProfit),tone:"period-a"},
+    {name:"Period B",label:labelB,value:periodCompareMoney(b.netProfit),tone:"period-b"},
+    {name:"Change (B vs A)",label:"Net Profit",value:changeText,tone:`period-change ${tone}`}
+  ];
+  $("periodCompareSummaryCards").innerHTML = cards.map(card => `
+    <article class="period-compare-stat-card ${card.tone}">
+      <div class="period-compare-stat-heading"><strong>${card.name}</strong><span>${card.label}</span></div>
+      <small>${card.name === "Change (B vs A)" ? "Net Profit Difference" : "Net Profit"}</small>
+      <strong class="period-compare-stat-value">${card.value}</strong>
+    </article>
+  `).join("");
+}
+
+function periodCompareRenderSummary(a, b, labelA, labelB) {
+  const rows = periodCompareMetricRows(a,b);
+  $("periodCompareSummaryTable").innerHTML = `
+    <div class="period-compare-table-heading"><h3>Performance Summary</h3><p>Period A and Period B comparison</p></div>
+    <div class="period-compare-table-scroll">
+      <table class="period-compare-table">
+        <thead><tr><th>Metric</th><th>${labelA}</th><th>${labelB}</th><th>Change</th></tr></thead>
+        <tbody>${rows.map(row => `<tr>
+          <th scope="row">${row.label}</th>
+          <td>${row.valueA}</td>
+          <td>${row.valueB}</td>
+          <td class="period-compare-change ${row.tone}">${row.change}</td>
+        </tr>`).join("")}</tbody>
+      </table>
+    </div>
+    ${a.total || b.total ? "" : `<p class="period-compare-empty">No trades were found in either selected period.</p>`}
+  `;
+}
+
+function periodCompareBarRow(label, value, maxValue, colorClass, valueLabel) {
+  const width = maxValue > 0 ? Math.min(100, Math.abs(value) / maxValue * 100) : 0;
+  const signClass = value < 0 ? "negative" : "";
+  return `<div class="period-compare-bar-row">
+    <span class="period-compare-bar-label">${label}</span>
+    <div class="period-compare-bar-track"><span class="${colorClass} ${signClass}" style="width:${width.toFixed(2)}%"></span></div>
+    <strong>${valueLabel}</strong>
+  </div>`;
+}
+
+function periodCompareDonut(label, rate, periodTone) {
+  const safeRate = Math.max(0, Math.min(100, Number(rate) || 0));
+  return `<div class="period-compare-donut-item">
+    <div class="period-compare-donut ${periodTone}" style="--period-rate:${safeRate}%"><span>${periodCompareNumber(safeRate,1)}%</span></div>
+    <strong>${label}</strong>
+  </div>`;
+}
+
+function periodCompareRenderCharts(a, b, labelA, labelB) {
+  const maxNet = Math.max(Math.abs(a.netProfit),Math.abs(b.netProfit),1);
+  const maxGross = Math.max(a.grossProfit + a.grossLoss,b.grossProfit + b.grossLoss,1);
+  $("periodCompareCharts").innerHTML = `
+    <article class="period-compare-chart-card">
+      <h3>Net Profit Comparison</h3>
+      ${periodCompareBarRow(labelA,a.netProfit,maxNet,"period-a-bar",periodCompareMoney(a.netProfit))}
+      ${periodCompareBarRow(labelB,b.netProfit,maxNet,"period-b-bar",periodCompareMoney(b.netProfit))}
+    </article>
+    <article class="period-compare-chart-card">
+      <h3>Gross Profit / Gross Loss</h3>
+      <div class="period-compare-gross-legend"><span class="profit-key">Gross Profit</span><span class="loss-key">Gross Loss</span></div>
+      ${[["Period A",a],["Period B",b]].map(([label,stats]) => `
+        <div class="period-compare-gross-row">
+          <strong>${label}</strong>
+          <div class="period-compare-gross-bars">
+            <span class="gross-profit-bar" style="width:${Math.min(100,stats.grossProfit/maxGross*100).toFixed(2)}%"></span>
+            <span class="gross-loss-bar" style="width:${Math.min(100,stats.grossLoss/maxGross*100).toFixed(2)}%"></span>
+          </div>
+          <small>+${periodCompareMoney(stats.grossProfit)} / -${periodCompareMoney(stats.grossLoss)}</small>
+        </div>
+      `).join("")}
+    </article>
+    <article class="period-compare-chart-card">
+      <h3>Win Rate Comparison</h3>
+      <div class="period-compare-donuts">
+        ${periodCompareDonut(labelA,a.winRate,"period-a-donut")}
+        ${periodCompareDonut(labelB,b.winRate,"period-b-donut")}
+      </div>
+    </article>
+  `;
+}
+
+function renderPeriodCompareResults() {
+  const selectA = $("periodComparePeriodA");
+  const selectB = $("periodComparePeriodB");
+  if (!selectA || !selectB) return;
+  const valueA = selectA.value;
+  const valueB = selectB.value;
+  periodCompareSelection[periodCompareView] = {periodA:valueA,periodB:valueB};
+  if (!valueA || !valueB || valueA === valueB) {
+    $("periodCompareSummaryCards").innerHTML = "";
+    $("periodCompareSummaryTable").innerHTML = `<p class="period-compare-empty">Select two different periods to compare.</p>`;
+    $("periodCompareCharts").innerHTML = "";
+    return;
+  }
+  const tradesA = periodCompareTradesForPeriod(valueA);
+  const tradesB = periodCompareTradesForPeriod(valueB);
+  const statsA = periodCompareAggregate(tradesA);
+  const statsB = periodCompareAggregate(tradesB);
+  const labelA = periodCompareView === "monthly" ? periodCompareMonthLabel(valueA) : valueA;
+  const labelB = periodCompareView === "monthly" ? periodCompareMonthLabel(valueB) : valueB;
+  periodCompareRenderCards(statsA,statsB,labelA,labelB);
+  periodCompareRenderSummary(statsA,statsB,labelA,labelB);
+  periodCompareRenderCharts(statsA,statsB,labelA,labelB);
+}
+
+function renderPeriodCompare() {
+  const modeTitle = $("periodCompareModeTitle");
+  if (modeTitle) modeTitle.textContent = periodCompareModeLabel(currentMode);
+
+  document.querySelectorAll("[data-period-compare-view]").forEach(button => {
+    const active = button.dataset.periodCompareView === periodCompareView;
+    button.classList.toggle("active",active);
+    button.setAttribute("aria-pressed",String(active));
+  });
+  document.querySelectorAll("[data-period-compare-tab]").forEach(button => {
+    const active = button.dataset.periodCompareTab === periodCompareTab;
+    button.classList.toggle("active",active);
+    button.setAttribute("aria-selected",String(active));
+  });
+  $("periodCompareSummaryPanel")?.classList.toggle("hidden",periodCompareTab !== "summary");
+  $("periodCompareChartPanel")?.classList.toggle("hidden",periodCompareTab !== "chart");
+
+  populatePeriodCompareSelectors();
+  renderPeriodCompareResults();
+}
+
+function setupPeriodCompareEvents() {
+  if (window.__tradeBookPeriodCompareEventsBound) return;
+  window.__tradeBookPeriodCompareEventsBound = true;
+
+  document.addEventListener("click",event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+
+    const viewButton = target.closest("[data-period-compare-view]");
+    if (viewButton) {
+      const nextView = viewButton.dataset.periodCompareView;
+      if (!["monthly","yearly"].includes(nextView)) return;
+      const selectA = $("periodComparePeriodA");
+      const selectB = $("periodComparePeriodB");
+      if (selectA && selectB && periodCompareView) {
+        periodCompareSelection[periodCompareView] = {periodA:selectA.value,periodB:selectB.value};
+      }
+      periodCompareView = nextView;
+      renderPeriodCompare();
+      return;
+    }
+
+    const tabButton = target.closest("[data-period-compare-tab]");
+    if (tabButton) {
+      const nextTab = tabButton.dataset.periodCompareTab;
+      if (!["summary","chart"].includes(nextTab)) return;
+      periodCompareTab = nextTab;
+      renderPeriodCompare();
+      return;
+    }
+
+    if (target.closest("[data-period-compare-swap]")) {
+      const selectA = $("periodComparePeriodA");
+      const selectB = $("periodComparePeriodB");
+      if (!selectA || !selectB) return;
+      const previousA = selectA.value;
+      selectA.value = selectB.value;
+      selectB.value = previousA;
+      periodCompareSelection[periodCompareView] = {periodA:selectA.value,periodB:selectB.value};
+      renderPeriodCompareResults();
+      return;
+    }
+
+    if (target.closest('[data-period-compare-action="compare"]')) {
+      renderPeriodCompareResults();
+      return;
+    }
+  });
+
+  document.addEventListener("change",event => {
+    const target = event.target;
+    if (!(target instanceof HTMLSelectElement)) return;
+    if (target.id !== "periodComparePeriodA" && target.id !== "periodComparePeriodB") return;
+    periodCompareSelection[periodCompareView] = {
+      periodA:$("periodComparePeriodA")?.value || "",
+      periodB:$("periodComparePeriodB")?.value || ""
+    };
+  });
+}
+
 
 /* ==========================================
    BROKER TRANSACTION DETAILS - SHEETS STYLE
@@ -8155,6 +8581,7 @@ function setupEventListeners() {
   setupBrokerToolbar();
   updateHistoryButtons();
   setupPeriodOverview();
+  setupPeriodCompareEvents();
 
   // Delegated actions: remain active after dynamic HTML rendering.
   document.addEventListener("click",event => {

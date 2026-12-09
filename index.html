@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TradeBook">
-  <link rel="manifest" href="manifest.json?v=20261209-ghostscript-pdf-compression-v1">
+  <link rel="manifest" href="manifest.json?v=20261209-period-compare-v1">
   <script>
     // Capture the browser install event before the larger application scripts load.
     // app.js consumes this saved event from the TradeBook Install App button.
@@ -25,12 +25,12 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261209-data-quality-v1">
+  <link rel="stylesheet" href="style.css?v=20261209-period-compare-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
-  <script src="firebase-config.js?v=20261209-ghostscript-pdf-compression-v1"></script>
-  <script src="fcm-config.js?v=20261209-ghostscript-pdf-compression-v1"></script>
+  <script src="firebase-config.js?v=20261209-period-compare-v1"></script>
+  <script src="fcm-config.js?v=20261209-period-compare-v1"></script>
 
 </head>
 <body>
@@ -574,6 +574,7 @@
         <button class="nav-btn active" data-section="dashboardSection">Dashboard</button>
         <button class="nav-btn" data-section="tradeFormSection">Add Trade</button>
         <button class="nav-btn" data-section="tradeJournalSection">Journal</button>
+        <button class="nav-btn" data-section="periodCompareSection">Period Compare</button>
         <button class="nav-btn" data-section="periodOverviewSection">Period Overview</button>
         <button class="nav-btn" data-section="reportsSection">Reports &amp; Analytics</button>
         <button class="nav-btn" data-section="fieldManagerSection">Field Manager</button>
@@ -628,6 +629,51 @@
         </button>
         <div class="toolbar"><input id="journalSearch" type="search" placeholder="Search stock, voucher or notes..."><span id="journalTradeCount">0 trades</span></div>
         <div class="table-wrap"><table><thead id="journalHead"></thead><tbody id="journalBody"><tr><td class="empty-cell">No trades recorded yet.</td></tr></tbody></table></div>
+      </section>
+
+      <section id="periodCompareSection" class="page-section hidden" aria-labelledby="periodCompareTitle">
+        <div class="period-compare-header">
+          <div>
+            <h2 id="periodCompareTitle">Period Compare</h2>
+            <p>Compare your saved trading performance across two periods.</p>
+          </div>
+          <div class="period-compare-mode-pill"><span aria-hidden="true"></span><strong id="periodCompareModeTitle">Intraday Trading</strong></div>
+        </div>
+
+        <section class="period-compare-controls panel" aria-label="Period selection">
+          <div class="period-compare-view-switch" role="group" aria-label="Comparison period type">
+            <button type="button" class="active" data-period-compare-view="monthly" aria-pressed="true">Monthly</button>
+            <button type="button" data-period-compare-view="yearly" aria-pressed="false">Yearly</button>
+          </div>
+
+          <div class="period-compare-selectors">
+            <label class="period-compare-select-card">
+              <span>Period A</span>
+              <select id="periodComparePeriodA" aria-label="Select Period A"><option value="">Select period</option></select>
+            </label>
+            <button type="button" class="period-compare-swap" data-period-compare-swap aria-label="Swap Period A and Period B" title="Swap Period A and Period B">⇄</button>
+            <label class="period-compare-select-card">
+              <span>Period B</span>
+              <select id="periodComparePeriodB" aria-label="Select Period B"><option value="">Select period</option></select>
+            </label>
+          </div>
+
+          <button type="button" class="period-compare-run-btn" data-period-compare-action="compare">Compare</button>
+        </section>
+
+        <div class="period-compare-tabs" role="tablist" aria-label="Period comparison views">
+          <button type="button" class="active" data-period-compare-tab="summary" role="tab" aria-selected="true">Summary</button>
+          <button type="button" data-period-compare-tab="chart" role="tab" aria-selected="false">Chart</button>
+        </div>
+
+        <section id="periodCompareSummaryPanel" class="period-compare-view-panel" role="tabpanel">
+          <div id="periodCompareSummaryCards" class="period-compare-summary-cards" aria-live="polite"></div>
+          <div id="periodCompareSummaryTable" class="period-compare-table-wrap" aria-live="polite"></div>
+        </section>
+
+        <section id="periodCompareChartPanel" class="period-compare-view-panel hidden" role="tabpanel">
+          <div id="periodCompareCharts" class="period-compare-charts" aria-live="polite"></div>
+        </section>
       </section>
 
       <section id="advancedFilterSection" class="page-section hidden">
@@ -798,7 +844,7 @@
 
     <section id="swingWorkspace" class="workspace hidden">
       <div class="section-heading"><div><h2>Swing Trading</h2><p>Swing trade journal</p></div></div>
-      <nav class="main-nav mode-dashboard-nav"><button class="nav-btn active" type="button" data-mode-dashboard="swingDashboardSection">Dashboard</button><button class="nav-btn" type="button" data-section="tradeFormSection">Add Trade</button><button class="nav-btn" type="button" data-section="tradeJournalSection">Journal</button><button class="nav-btn" type="button" data-section="swingTradingActivitySection">Trading Activity</button><button class="nav-btn" type="button" data-section="swingCorporateActionsSection">Corporate Actions</button><button class="nav-btn" type="button" data-section="periodOverviewSection">Period Overview</button><button class="nav-btn" type="button" data-section="reportsSection">Reports &amp; Analytics</button><button class="nav-btn" type="button" data-section="fieldManagerSection">Field Manager</button></nav>
+      <nav class="main-nav mode-dashboard-nav"><button class="nav-btn active" type="button" data-mode-dashboard="swingDashboardSection">Dashboard</button><button class="nav-btn" type="button" data-section="tradeFormSection">Add Trade</button><button class="nav-btn" type="button" data-section="tradeJournalSection">Journal</button><button class="nav-btn" type="button" data-section="periodCompareSection">Period Compare</button><button class="nav-btn" type="button" data-section="swingTradingActivitySection">Trading Activity</button><button class="nav-btn" type="button" data-section="swingCorporateActionsSection">Corporate Actions</button><button class="nav-btn" type="button" data-section="periodOverviewSection">Period Overview</button><button class="nav-btn" type="button" data-section="reportsSection">Reports &amp; Analytics</button><button class="nav-btn" type="button" data-section="fieldManagerSection">Field Manager</button></nav>
       <section id="swingDashboardSection" class="page-section active mode-dashboard-section">
         <div class="section-heading"><div><h2>Dashboard</h2></div></div>
         <div class="stats-grid dashboard-stats">
@@ -818,7 +864,7 @@
     </section>
     <section id="longtermWorkspace" class="workspace hidden">
       <div class="section-heading"><div><h2>Long Term Trading</h2><p>Long-term investment journal</p></div></div>
-      <nav class="main-nav mode-dashboard-nav"><button class="nav-btn active" type="button" data-mode-dashboard="longtermDashboardSection">Dashboard</button><button class="nav-btn" type="button" data-section="tradeFormSection">Add Trade</button><button class="nav-btn" type="button" data-section="tradeJournalSection">Journal</button><button class="nav-btn" type="button" data-section="longtermTradingActivitySection">Trading Activity</button><button class="nav-btn" type="button" data-section="longtermCorporateActionsSection">Corporate Actions</button><button class="nav-btn" type="button" data-section="periodOverviewSection">Period Overview</button><button class="nav-btn" type="button" data-section="reportsSection">Reports &amp; Analytics</button><button class="nav-btn" type="button" data-section="fieldManagerSection">Field Manager</button></nav>
+      <nav class="main-nav mode-dashboard-nav"><button class="nav-btn active" type="button" data-mode-dashboard="longtermDashboardSection">Dashboard</button><button class="nav-btn" type="button" data-section="tradeFormSection">Add Trade</button><button class="nav-btn" type="button" data-section="tradeJournalSection">Journal</button><button class="nav-btn" type="button" data-section="periodCompareSection">Period Compare</button><button class="nav-btn" type="button" data-section="longtermTradingActivitySection">Trading Activity</button><button class="nav-btn" type="button" data-section="longtermCorporateActionsSection">Corporate Actions</button><button class="nav-btn" type="button" data-section="periodOverviewSection">Period Overview</button><button class="nav-btn" type="button" data-section="reportsSection">Reports &amp; Analytics</button><button class="nav-btn" type="button" data-section="fieldManagerSection">Field Manager</button></nav>
       <section id="longtermDashboardSection" class="page-section active mode-dashboard-section">
         <div class="section-heading"><div><h2>Dashboard</h2></div></div>
         <div class="stats-grid dashboard-stats">
@@ -1174,7 +1220,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261209-data-quality-v1"></script>
+  <script src="app.js?v=20261209-period-compare-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1342,7 +1388,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261209-ghostscript-pdf-compression-v1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261209-period-compare-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }

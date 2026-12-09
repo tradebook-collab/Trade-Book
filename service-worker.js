@@ -100,8 +100,8 @@ try {
 
 
 /* TradeBook PWA Service Worker - v27 Local Export & Import update */
-const CACHE_NAME = "tradebook-pwa-v30-ghostscript-pdf-compression";
-const BUILD = "20261209-ghostscript-pdf-compression-v1";
+const CACHE_NAME = "tradebook-pwa-v31-period-compare";
+const BUILD = "20261209-period-compare-v1";
 const APP_SHELL = [
   "./",
   "./index.html",
