@@ -6,5 +6,5 @@
  */
 window.TRADEBOOK_FCM_CONFIG = {
   vapidPublicKey: "BDpSLn6qgzw4qjQOH_LN7ORn92htJrPlBefcBkBQX6cn8PVeW2MkJumh5YN2_UTBPYfMmA7RWIVXErCcXomtB7U",
-  apiBaseUrl: "https://tradebook-notification.tradebook2009.workers.dev"
+  apiBaseUrl: "https://tradebook-notification-worker.tradebook2009.workers.dev"
 };
