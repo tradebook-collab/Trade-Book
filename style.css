@@ -3124,3 +3124,40 @@ body.calendar-top-level-active .app-container {
 .dq-empty-state p{margin:0;font-size:12px}
 @media(max-width:700px){.dq-summary-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.dq-intro-card{grid-template-columns:auto 1fr}.dq-run-btn{grid-column:1/-1;width:100%}.dq-last-check{grid-column:1/-1}.dq-page-header h2{font-size:18px}}
 @media(max-width:480px){.dq-page-header{align-items:flex-start}.dq-back-home{padding:8px 9px;font-size:11px}.dq-category-heading{grid-template-columns:auto 1fr}.dq-category-count{grid-column:2;justify-self:start}.dq-issue-list-heading{align-items:flex-start;flex-direction:column}.dq-issue-list-heading span{text-align:left}.dq-issue-row{align-items:flex-start;grid-template-columns:minmax(0,1fr) auto;padding:10px}.dq-edit-btn{min-width:58px;padding:7px 10px}.dq-category-actions button{flex:1;padding:9px 8px;font-size:12px}}
+
+
+/* Requested TradeBook navigation and Data Quality refinements */
+body:not(.tradebook-home-active) .topbar .menu-open-btn{display:none!important}
+.trade-history-page-heading{justify-content:flex-start}
+.trade-history-tab{letter-spacing:0}
+.am-page-heading:has(> div:first-child:last-child){gap:0}
+.am-filter-btn{display:grid;place-items:center;padding:0}
+.am-filter-btn svg{width:22px;height:22px;display:block}
+.am-filter-btn:hover{border-color:#48bfff;background:#123c5e}
+.dq-page-header{display:block;margin:8px 0 16px;padding-bottom:10px}
+.dq-page-header h2{margin:0;font-size:22px}
+.dq-run-panel{display:grid;grid-template-columns:1fr;gap:10px;padding:15px}
+.dq-run-panel .dq-run-btn{width:100%;min-height:48px;font-size:15px}
+.dq-run-panel .dq-last-check{grid-column:auto;margin:0}
+.dq-scan-view{display:grid;gap:17px}
+.dq-scan-progress{display:grid;justify-items:center;text-align:center;padding:22px 14px 8px}
+.dq-progress-ring{--dq-progress:0%;width:172px;height:172px;display:grid;place-items:center;border-radius:50%;background:conic-gradient(#16b7f1 var(--dq-progress),#123b60 0);position:relative;margin-bottom:13px;box-shadow:0 0 22px rgba(0,166,255,.10)}
+.dq-progress-ring::before{content:"";position:absolute;inset:13px;border-radius:50%;background:#071626;border:1px solid #1b4669}
+.dq-progress-ring span{position:relative;z-index:1;color:#f5f9ff;font-size:31px;font-weight:800;font-variant-numeric:tabular-nums}
+.dq-progress-ring.is-complete{background:conic-gradient(#22c55e 100%,#123b60 0);box-shadow:0 0 24px rgba(34,197,94,.18)}
+.dq-scan-progress h3{margin:2px 0 5px;color:var(--text);font-size:19px}
+.dq-scan-progress p{margin:0;color:var(--muted);font-size:13px;line-height:1.4}
+.dq-scan-checklist{overflow:hidden;border:1px solid var(--border);border-radius:12px;background:var(--panel)}
+.dq-scan-step{display:flex;align-items:center;gap:11px;padding:12px 14px;border-bottom:1px solid var(--border);color:var(--muted);font-size:13px}
+.dq-scan-step:last-child{border-bottom:0}
+.dq-scan-step-state{width:24px;height:24px;display:grid;place-items:center;border-radius:50%;border:1px solid var(--border);color:#8396ad;font-size:15px;font-weight:800;flex:0 0 24px}
+.dq-scan-step.is-active{color:var(--text);background:rgba(14,165,233,.08)}
+.dq-scan-step.is-active .dq-scan-step-state{color:#38bdf8;border-color:#1689c7;animation:dqScanPulse 1s ease-in-out infinite}
+.dq-scan-step.is-done{color:#c7f9db}
+.dq-scan-step.is-done .dq-scan-step-state{color:#4ade80;background:rgba(34,197,94,.13);border-color:rgba(34,197,94,.45)}
+.dq-scan-ok-btn{width:100%;min-height:48px;font-size:15px}
+@keyframes dqScanPulse{50%{opacity:.45;transform:scale(.94)}}
+@media(max-width:700px){
+  .dq-page-header h2{font-size:19px}
+  .dq-progress-ring{width:154px;height:154px}
+}

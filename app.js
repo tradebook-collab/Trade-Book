@@ -231,6 +231,8 @@ let dataQualityReturnCategory = null;
 let dataQualityCurrentCategory = null;
 let dataQualityIssues = {errors:[],warnings:[],duplicates:[],missing:[]};
 let dataQualityLastCheckedAt = null;
+let dataQualityScanState = "idle";
+let dataQualityScanRunToken = 0;
 
 let currentReportPeriod = "daily";
 let selectedReportCell = null;
@@ -688,6 +690,8 @@ function setWorkspaceTitle(mode) {
 
 window.showTradeBookHome = showTradeBookHome;
 function showTradeBookHome(){
+  dataQualityScanRunToken++;
+  dataQualityScanState = "idle";
   dataQualityEditMode = false;
   dataQualityReturnCategory = null;
   dataQualityCurrentCategory = null;
@@ -707,6 +711,10 @@ function showTradeBookHome(){
   syncAccountUI(tradeBookAuthUser);
 }
 function hideTradeBookHome(){
+  if (dataQualityScanState === "running") {
+    dataQualityScanRunToken++;
+    dataQualityScanState = "idle";
+  }
   $("tradeBookHome")?.classList.add("hidden");
   document.body.classList.remove("tradebook-home-active");
   syncTopbarNavigation(false);
@@ -714,11 +722,15 @@ function hideTradeBookHome(){
 
 function syncTopbarNavigation(isHome){
   const homeBtn = $("newTradeBtn");
-  if(!homeBtn) return;
-  homeBtn.textContent = "Home";
-  homeBtn.setAttribute("aria-label", "Home");
-  homeBtn.title = "Go to Home";
-  homeBtn.classList.toggle("hidden", Boolean(isHome));
+  if(homeBtn){
+    homeBtn.textContent = "Home";
+    homeBtn.setAttribute("aria-label", "Home");
+    homeBtn.title = "Go to Home";
+    homeBtn.classList.toggle("hidden", Boolean(isHome));
+  }
+  // Keep the hamburger on the Home page only. The notification bell stays
+  // available from every page, as requested.
+  $("openDrawerBtn")?.classList.toggle("hidden", !isHome);
   $("notificationBtn")?.classList.remove("hidden");
 }
 function setTradingMode(mode) {
@@ -733,8 +745,9 @@ function setTradingMode(mode) {
     $("dataQualityWorkspace")?.classList.remove("hidden");
     document.body.classList.remove("tradebook-home-active","graph-top-level-active","calendar-top-level-active");
     currentSection = "dataQualityWorkspace";
+    dataQualityScanState = "idle";
+    dataQualityCurrentCategory = null;
     syncTopbarNavigation(false);
-    runDataQualityCheck();
     renderDataQualityPage();
     return;
   }
@@ -1092,15 +1105,22 @@ function dataQualityCategoryCount(key) {
 function renderDataQualityPage() {
   const overview = $("dataQualityOverviewView");
   const detail = $("dataQualityCategoryView");
-  if (!overview || !detail) return;
-  const isCategory = Boolean(dataQualityCurrentCategory && DATA_QUALITY_CATEGORIES[dataQualityCurrentCategory]);
-  overview.classList.toggle("hidden",isCategory);
-  detail.classList.toggle("hidden",!isCategory);
+  const scan = $("dataQualityScanView");
+  if (!overview || !detail || !scan) return;
+
+  const isScanning = dataQualityScanState === "running" || dataQualityScanState === "complete";
+  const isCategory = !isScanning && Boolean(dataQualityCurrentCategory && DATA_QUALITY_CATEGORIES[dataQualityCurrentCategory]);
+  overview.classList.toggle("hidden",isScanning || isCategory);
+  detail.classList.toggle("hidden",isScanning || !isCategory);
+  scan.classList.toggle("hidden",!isScanning);
+
+  if (isScanning) return;
   if (isCategory) {
     renderDataQualityCategory(dataQualityCurrentCategory);
     return;
   }
 
+  $("dataQualityResultsPanel")?.classList.toggle("hidden", !dataQualityLastCheckedAt);
   const scanned = $("dataQualityTradesScanned");
   if (scanned) scanned.textContent = String(Array.isArray(trades) ? trades.length : 0);
   const last = $("dataQualityLastCheck");
@@ -1125,6 +1145,62 @@ function renderDataQualityPage() {
         <span class="dq-category-total">${dataQualityCategoryCount(key)}</span><b aria-hidden="true">›</b>
       </button>`).join("");
   }
+}
+
+function updateDataQualityScanUI(progress, activeStep, complete=false) {
+  const ring = $("dataQualityProgressRing");
+  const percent = $("dataQualityProgressPercent");
+  const message = $("dataQualityScanMessage");
+  const status = $("dataQualityScanStatus");
+  const steps = document.querySelectorAll("[data-dq-scan-step]");
+  const total = Array.isArray(trades) ? trades.length : 0;
+
+  if (ring) {
+    ring.style.setProperty("--dq-progress", `${progress}%`);
+    ring.classList.toggle("is-complete", complete);
+  }
+  if (percent) percent.textContent = `${progress}%`;
+  if (message) message.textContent = complete
+    ? `Scanned ${total} trades. Your results are ready.`
+    : `Please wait, checking ${total} trades for data issues.`;
+  if (status) status.textContent = complete ? "Check Completed" : "Scanning Your Data…";
+
+  steps.forEach((step,index) => {
+    step.classList.toggle("is-done", complete || index < activeStep);
+    step.classList.toggle("is-active", !complete && index === activeStep);
+    const marker = step.querySelector(".dq-scan-step-state");
+    if (marker) marker.textContent = (complete || index < activeStep) ? "✓" : (index === activeStep ? "◌" : "○");
+  });
+  $("dataQualityScanOkBtn")?.classList.toggle("hidden", !complete);
+}
+
+async function startDataQualityScan() {
+  if (dataQualityScanState === "running") return;
+  const runToken = ++dataQualityScanRunToken;
+  const stages = [
+    "Loading trade data",
+    "Checking required fields",
+    "Validating data format",
+    "Finding duplicate trades",
+    "Checking logical errors",
+    "Verifying data consistency"
+  ];
+
+  dataQualityCurrentCategory = null;
+  dataQualityScanState = "running";
+  renderDataQualityPage();
+  updateDataQualityScanUI(0,0,false);
+
+  for (let index=0; index<stages.length; index++) {
+    if (runToken !== dataQualityScanRunToken) return;
+    updateDataQualityScanUI(Math.round(((index+1)/stages.length)*92),index,false);
+    await new Promise(resolve => setTimeout(resolve,160));
+  }
+
+  if (runToken !== dataQualityScanRunToken) return;
+  runDataQualityCheck();
+  dataQualityScanState = "complete";
+  updateDataQualityScanUI(100,stages.length,true);
 }
 
 function renderDataQualityCategory(key) {
@@ -1176,9 +1252,17 @@ function setupDataQualityInteractions() {
     const run = event.target.closest("[data-quality-run-check]");
     if (run) {
       event.preventDefault();
-      runDataQualityCheck();
+      startDataQualityScan();
+      return;
+    }
+    const scanOk = event.target.closest("[data-quality-scan-ok]");
+    if (scanOk) {
+      event.preventDefault();
+      if (dataQualityScanState !== "complete") return;
+      dataQualityScanState = "idle";
+      dataQualityCurrentCategory = null;
       renderDataQualityPage();
-      showToast("Data quality check completed.");
+      showToast("Data quality results are ready.");
       return;
     }
     const category = event.target.closest("[data-quality-category]");
@@ -1200,8 +1284,8 @@ function setupDataQualityInteractions() {
       const trade = trades.find(item => String(item?.id ?? "") === String(edit.dataset.dqEditTrade || ""));
       if (!trade) {
         showToast("This trade is no longer available. Run the check again.");
-        runDataQualityCheck();
-        renderDataQualityPage();
+        dataQualityCurrentCategory = null;
+        startDataQualityScan();
         return;
       }
       dataQualityEditMode = true;
@@ -10605,7 +10689,12 @@ function attachmentManagerSetPage(page){
   try{window.scrollTo({top:0,behavior:"instant"});}catch(e){window.scrollTo(0,0);}
 }
 function attachmentManagerHeader(title,back="home",subtitle=""){
-  return `<div class="am-page-heading"><button class="am-back-btn" type="button" data-am-back="${safeText(back)}" aria-label="Back">‹</button><div><h2>${safeText(title)}</h2>${subtitle?`<p>${safeText(subtitle)}</p>`:""}</div></div>`;
+  const headingText = String(title || "").trim();
+  const isTopLevelAttachmentPage = headingText === "Attachment Manager" || /^(Images|PDF) \(\d+\)$/.test(headingText);
+  const backButton = isTopLevelAttachmentPage
+    ? ""
+    : `<button class="am-back-btn" type="button" data-am-back="${safeText(back)}" aria-label="Back">‹</button>`;
+  return `<div class="am-page-heading">${backButton}<div><h2>${safeText(title)}</h2>${subtitle?`<p>${safeText(subtitle)}</p>`:""}</div></div>`;
 }
 function attachmentManagerRecordCard(record,index){
   const image=record.type==="image";
@@ -10642,7 +10731,7 @@ function renderAttachmentList(type, modeOverride=null){
   const summary=attachmentManagerState.filterApplied?`<div class="am-filter-summary"><span>Filtered: ${safeText(attachmentFilterSummary())}</span><button type="button" class="am-edit-filter-btn" data-am-edit-filter="1">✎ Edit Filter</button><button type="button" data-am-clear-filter="1" aria-label="Clear filter">×</button></div>`:"";
   const cards=records.length?records.map(attachmentManagerRecordCard).join(""):`<div class="am-empty">No ${label.toLowerCase()} found.</div>`;
   return `${attachmentManagerHeader(`${label} (${count})`,back)}
-    <div class="am-search-row"><input id="amSearchInput" type="search" value="${safeText(attachmentManagerState.search)}" placeholder="Search by Stock, Voucher or file name…"><button type="button" class="am-filter-btn" data-am-page="filter" aria-label="Filter attachments">☷</button></div>
+    <div class="am-search-row"><input id="amSearchInput" type="search" value="${safeText(attachmentManagerState.search)}" placeholder="Search by Stock, Voucher or file name…"><button type="button" class="am-filter-btn" data-am-page="filter" aria-label="Filter attachments" title="Filter attachments"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3.5 5.5h17L14 13v5.2l-4 2.3V13L3.5 5.5Z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/></svg></button></div>
     ${summary}<div class="am-file-grid">${cards}</div>`;
 }
 function renderAttachmentFilterPage(){

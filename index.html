@@ -1097,13 +1097,12 @@
     <section id="tradeHistoryWorkspace" class="workspace hidden trade-history-workspace">
       <section id="tradeHistoryListPage" class="page-section active">
         <div class="trade-history-page-heading">
-          <button id="tradeHistoryHomeBackBtn" class="icon-btn trade-history-back" type="button" aria-label="Back to Home">‹</button>
           <div><h2>Trade History</h2><p>View, track and recover your trading activity</p></div>
         </div>
         <div class="trade-history-tabs" role="tablist" aria-label="Trade history filters">
           <button class="trade-history-tab active" type="button" data-history-tab="all" role="tab" aria-selected="true">All Activity</button>
-          <button class="trade-history-tab" type="button" data-history-tab="modified" role="tab" aria-selected="false">✎ Modified</button>
-          <button class="trade-history-tab" type="button" data-history-tab="deleted" role="tab" aria-selected="false">▣ Deleted</button>
+          <button class="trade-history-tab" type="button" data-history-tab="modified" role="tab" aria-selected="false">Modified</button>
+          <button class="trade-history-tab" type="button" data-history-tab="deleted" role="tab" aria-selected="false">Deleted</button>
         </div>
         <label class="trade-history-search-wrap"><span aria-hidden="true">⌕</span><input id="tradeHistorySearch" type="search" placeholder="Search stock, voucher or date..." autocomplete="off"></label>
         <div id="tradeHistoryList" class="trade-history-list" aria-live="polite"><div class="trade-history-empty">Loading trade history...</div></div>
@@ -1126,20 +1125,37 @@
 
     <section id="dataQualityWorkspace" class="workspace hidden data-quality-workspace" aria-label="Data Quality and Error Detection">
       <div class="dq-page-header">
-        <button class="dq-back-home" type="button" data-quality-home aria-label="Back to Home">‹ Home</button>
-        <div><h2>Data Quality &amp; Error Detection</h2><p>Review and correct issues in your saved trading records.</p></div>
+        <h2>Data Quality &amp; Error Detection</h2>
       </div>
       <div id="dataQualityOverviewView" class="dq-overview-view">
-        <div class="dq-intro-card">
-          <div class="dq-intro-icon" aria-hidden="true">✓</div>
-          <div class="dq-intro-copy"><h3>Check Your Trading Data</h3><p>Find missing values, invalid entries, unusual records and possible duplicates. Nothing is changed until you edit and save a trade.</p></div>
-          <button id="dataQualityRunCheckBtn" class="primary-btn dq-run-btn" type="button">↻ Run Data Quality Check</button>
+        <div class="dq-intro-card dq-run-panel">
+          <button id="dataQualityRunCheckBtn" class="primary-btn dq-run-btn" type="button" data-quality-run-check>Run Data Quality Check</button>
           <p id="dataQualityLastCheck" class="dq-last-check">Not checked yet.</p>
         </div>
-        <div class="dq-scan-meta"><span>Trades scanned</span><strong id="dataQualityTradesScanned">0</strong></div>
-        <div id="dataQualitySummary" class="dq-summary-grid" aria-live="polite"></div>
-        <div class="dq-breakdown-heading"><div><h3>Issue Breakdown</h3><p>Select a category to review its records.</p></div></div>
-        <div id="dataQualityCategoryCards" class="dq-category-list"></div>
+        <div id="dataQualityResultsPanel" class="dq-results-panel hidden">
+          <div class="dq-scan-meta"><span>Trades scanned</span><strong id="dataQualityTradesScanned">0</strong></div>
+          <div id="dataQualitySummary" class="dq-summary-grid" aria-live="polite"></div>
+          <div class="dq-breakdown-heading"><div><h3>Issue Breakdown</h3><p>Select a category to review its records.</p></div></div>
+          <div id="dataQualityCategoryCards" class="dq-category-list"></div>
+        </div>
+      </div>
+      <div id="dataQualityScanView" class="dq-scan-view hidden" aria-live="polite">
+        <div class="dq-scan-progress">
+          <div id="dataQualityProgressRing" class="dq-progress-ring" style="--dq-progress:0%">
+            <span id="dataQualityProgressPercent">0%</span>
+          </div>
+          <h3 id="dataQualityScanStatus">Scanning Your Data…</h3>
+          <p id="dataQualityScanMessage">Please wait while TradeBook checks your saved trades.</p>
+        </div>
+        <div class="dq-scan-checklist">
+          <div class="dq-scan-step" data-dq-scan-step><span class="dq-scan-step-state">○</span><span>Loading trade data</span></div>
+          <div class="dq-scan-step" data-dq-scan-step><span class="dq-scan-step-state">○</span><span>Checking required fields</span></div>
+          <div class="dq-scan-step" data-dq-scan-step><span class="dq-scan-step-state">○</span><span>Validating data format</span></div>
+          <div class="dq-scan-step" data-dq-scan-step><span class="dq-scan-step-state">○</span><span>Finding duplicate trades</span></div>
+          <div class="dq-scan-step" data-dq-scan-step><span class="dq-scan-step-state">○</span><span>Checking logical errors</span></div>
+          <div class="dq-scan-step" data-dq-scan-step><span class="dq-scan-step-state">○</span><span>Verifying data consistency</span></div>
+        </div>
+        <button id="dataQualityScanOkBtn" class="primary-btn dq-scan-ok-btn hidden" type="button" data-quality-scan-ok>OK</button>
       </div>
       <div id="dataQualityCategoryView" class="dq-category-view hidden" aria-live="polite"></div>
     </section>
