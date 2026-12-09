@@ -99,9 +99,9 @@ try {
 
 
 
-/* TradeBook PWA Service Worker - v22 notification-only update */
-const CACHE_NAME = "tradebook-pwa-v23-notifications";
-const BUILD = "20261208-notification-v23.0";
+/* TradeBook PWA Service Worker - v23 Trading Activity update */
+const CACHE_NAME = "tradebook-pwa-v24-trading-activity";
+const BUILD = "20261209-trading-activity-v1";
 const APP_SHELL = [
   "./",
   "./index.html",

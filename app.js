@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261208-corporate-actions-v22";
+const TRADELEDGER_BUILD = "20261209-trading-activity-v1";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -194,6 +194,7 @@ const REPORTS_KEY = "TradeLedgerReports";
 const REPORT_SETTINGS_KEY = "TradeLedgerReportSettings";
 const BROKER_DATA_KEY = "TradeLedgerBrokerTransactions";
 const CORPORATE_ACTIONS_STORE = "corporateActions";
+const TRADE_ACTIVITIES_STORE = "tradeActivities";
 
 // Google Drive OAuth is handled by the authenticated Cloudflare Worker.
 // Keep the OAuth client secret and refresh-token encryption key off the client.
@@ -209,6 +210,9 @@ let db = null;
 let trades = [];
 let fields = [];
 let corporateActions = [];
+let tradeActivities = [];
+let tradingActivityUiState = {mode:null,screen:"list",view:"all",listFilter:"all",tradeId:null,formType:"buy",editId:null};
+let tradeActivityDetailTradeId = null;
 let corporateActionPageState = {mode:null,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type"};
 let currentMode = "intraday";
 let currentSection = "dashboardSection";
@@ -418,12 +422,15 @@ function createMissingStores(database) {
   if (!database.objectStoreNames.contains(CORPORATE_ACTIONS_STORE)) {
     database.createObjectStore(CORPORATE_ACTIONS_STORE,{keyPath:"id"});
   }
+  if (!database.objectStoreNames.contains(TRADE_ACTIVITIES_STORE)) {
+    database.createObjectStore(TRADE_ACTIVITIES_STORE,{keyPath:"id"});
+  }
 }
 
 async function openDatabase() {
   databaseReady = false;
   const first = await requestResult(indexedDB.open(activeDatabaseName));
-  const required = ["trades","fields","reports",CORPORATE_ACTIONS_STORE];
+  const required = ["trades","fields","reports",CORPORATE_ACTIONS_STORE,TRADE_ACTIVITIES_STORE];
   const missing = required.some(name => !first.objectStoreNames.contains(name));
 
   if (!missing) {
@@ -496,6 +503,7 @@ async function loadDatabaseData() {
   trades = await getAllFromStore("trades");
   fields = await getAllFromStore("fields");
   corporateActions = await getAllFromStore(CORPORATE_ACTIONS_STORE);
+  tradeActivities = await getAllFromStore(TRADE_ACTIVITIES_STORE);
   ensureModeFieldSettings();
   reportData = readJSON(REPORTS_KEY,{});
   reportSettings = readJSON(REPORT_SETTINGS_KEY,{});
@@ -1267,6 +1275,8 @@ function showSection(sectionId) {
     calculateTrade();
   }
   if (sectionId === "tradeJournalSection") renderJournal();
+  if (sectionId === "swingTradingActivitySection" || sectionId === "longtermTradingActivitySection") renderTradingActivityPage();
+  if (sectionId === "swingTradeActivityDetailSection" || sectionId === "longtermTradeActivityDetailSection") renderTradeActivityDetailPage();
   if (sectionId === "swingCorporateActionsSection" || sectionId === "longtermCorporateActionsSection") renderCorporateActionPage();
   if (sectionId === "periodOverviewSection") renderPeriodOverview();
   if (sectionId === "graphChartSection") {
@@ -1726,14 +1736,17 @@ async function removeTrade(id) {
 
   try {
     await waitForDatabase();
-    const transaction = db.transaction(["trades",CORPORATE_ACTIONS_STORE],"readwrite");
+    const linkedActivities = tradeActivities.filter(item => String(item.tradeId) === String(id));
+    const transaction = db.transaction(["trades",CORPORATE_ACTIONS_STORE,TRADE_ACTIVITIES_STORE],"readwrite");
     const done = transactionComplete(transaction);
     transaction.objectStore("trades").delete(id);
     linkedActions.forEach(item => transaction.objectStore(CORPORATE_ACTIONS_STORE).delete(item.id));
+    linkedActivities.forEach(item => transaction.objectStore(TRADE_ACTIVITIES_STORE).delete(item.id));
     await done;
     trades = trades.filter(item => String(item.id) !== String(id));
     corporateActions = corporateActions.filter(item => String(item.tradeId) !== String(id));
-    showToast("Trade and linked Corporate Action records deleted.");
+    tradeActivities = tradeActivities.filter(item => String(item.tradeId) !== String(id));
+    showToast("Trade and linked Corporate Action / Trading Activity records deleted.");
     await renderEverything();
   } catch(error) {
     showToast("Delete failed: " + error.message);
@@ -1746,8 +1759,9 @@ function attachmentSummary(trade) {
 }
 
 function formatJournalValue(field,trade) {
+  const displayTrade = ["swing","longterm"].includes(trade?.mode || currentMode) ? getTradeActivityAdjustedTrade(trade) : trade;
   let value;
-  if (field.standard) value = trade[field.key];
+  if (field.standard) value = displayTrade[field.key];
   else value = trade.customValues?.[field.customId];
   if (["buyPrice","sellPrice","capital","buyStockValue","buyCharge","extraBuyCharge","totalBuyCharges","totalBuyValue","sellStockValue","sellCharge","extraSellCharge","totalSellCharges","totalSellValue","priceMovement","grossPL","totalCharges","netPL"].includes(field.key)) return money(value);
   if (field.key === "attachments") return attachmentSummary(trade);
@@ -2036,9 +2050,529 @@ function renderJournal() {
       <button class="small-btn" data-view-trade="${safeText(trade.id)}">View</button>
       <button class="small-btn" data-edit-trade="${safeText(trade.id)}">Edit</button>
       <button class="small-btn" data-delete-trade="${safeText(trade.id)}">Delete</button>
-      ${["swing","longterm"].includes(currentMode) ? `<button class="small-btn ca-journal-action ${getCorporateActionsForTrade(trade.id).length ? "ca-has-action" : "ca-no-action"}" data-ca-trade="${safeText(trade.id)}" title="Corporate Action">CA</button>` : ""}
+      ${["swing","longterm"].includes(currentMode) ? `<button class="small-btn ca-journal-action ${getCorporateActionsForTrade(trade.id).length ? "ca-has-action" : "ca-no-action"}" data-ca-trade="${safeText(trade.id)}" title="Corporate Action">CA</button><button class="small-btn ta-journal-action ${getTradeActivitiesForTrade(trade.id).length ? "ta-has-action" : "ta-no-action"}" data-ta-trade="${safeText(trade.id)}" title="Trading Activity">TA</button>` : ""}
     </div></td>
   </tr>`).join("");
+}
+
+/* ==========================================
+   TRADING ACTIVITY (SWING + LONG TERM ONLY)
+   Activity records live in their own IndexedDB store.
+   Original trade records and manual Win/Loss results are preserved.
+========================================== */
+
+function getTradeActivitiesForTrade(tradeId, records = tradeActivities) {
+  return (Array.isArray(records) ? records : [])
+    .filter(item => String(item.tradeId) === String(tradeId))
+    .sort((a,b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")) || String(a.id).localeCompare(String(b.id)));
+}
+
+function getTradeActivityPosition(trade, records = tradeActivities) {
+  if (!trade) return null;
+  const baseBuyQty = Math.max(0, numberValue(trade.buyQty));
+  const baseSellQty = Math.max(0, numberValue(trade.sellQty));
+  const baseBuyPrice = Math.max(0, numberValue(trade.buyPrice));
+  const baseSellPrice = Math.max(0, numberValue(trade.sellPrice));
+  const baseBuyGross = Math.max(0, numberValue(trade.buyStockValue) || (baseBuyQty * baseBuyPrice));
+  const baseSellGross = Math.max(0, numberValue(trade.sellStockValue) || (baseSellQty * baseSellPrice));
+  const baseBuyCharges = Math.max(0, numberValue(trade.totalBuyCharges) || (numberValue(trade.buyCharge) + numberValue(trade.extraBuyCharge)));
+  const baseSellCharges = Math.max(0, numberValue(trade.totalSellCharges) || (numberValue(trade.sellCharge) + numberValue(trade.extraSellCharge)));
+
+  let currentQty = Math.max(0, baseBuyQty - baseSellQty);
+  let averageBuyPrice = baseBuyPrice;
+  let totalBuyQty = baseBuyQty;
+  let totalSellQty = baseSellQty;
+  let totalBuyGross = baseBuyGross;
+  let totalSellGross = baseSellGross;
+  let totalBuyCharges = baseBuyCharges;
+  let totalSellCharges = baseSellCharges;
+  let activityRealizedGross = 0;
+  let valid = true;
+
+  const linked = getTradeActivitiesForTrade(trade.id, records);
+  linked.forEach(activity => {
+    const quantity = Math.max(0, numberValue(activity.quantity));
+    const price = Math.max(0, numberValue(activity.price));
+    const charges = Math.max(0, numberValue(activity.charges));
+    if (!(quantity > 0) || !(price > 0)) { valid = false; return; }
+    if (activity.type === "buy") {
+      const nextQty = currentQty + quantity;
+      averageBuyPrice = nextQty > 0 ? ((currentQty * averageBuyPrice) + (quantity * price)) / nextQty : price;
+      currentQty = nextQty;
+      totalBuyQty += quantity;
+      totalBuyGross += quantity * price;
+      totalBuyCharges += charges;
+    } else if (activity.type === "sell") {
+      if (quantity > currentQty + 1e-8) { valid = false; return; }
+      activityRealizedGross += quantity * (price - averageBuyPrice);
+      currentQty = Math.max(0, currentQty - quantity);
+      totalSellQty += quantity;
+      totalSellGross += quantity * price;
+      totalSellCharges += charges;
+    } else {
+      valid = false;
+    }
+  });
+
+  const baseGrossPL = numberValue(trade.grossPL);
+  const savedBaseCharges = Number.isFinite(Number(trade.totalCharges)) && trade.totalCharges !== ""
+    ? numberValue(trade.totalCharges)
+    : (baseBuyCharges + baseSellCharges);
+  const totalCharges = savedBaseCharges + (totalBuyCharges - baseBuyCharges) + (totalSellCharges - baseSellCharges);
+  const grossPL = baseGrossPL + activityRealizedGross;
+  return {
+    valid,
+    currentQty,
+    averageBuyPrice,
+    totalBuyQty,
+    totalSellQty,
+    totalBuyGross,
+    totalSellGross,
+    totalBuyCharges,
+    totalSellCharges,
+    totalCharges,
+    currentAmount:currentQty * averageBuyPrice,
+    totalBuyAmount:totalBuyGross,
+    totalSellAmount:totalSellGross,
+    realizedActivityGross:activityRealizedGross,
+    grossPL,
+    netPL:grossPL - totalCharges,
+    averageSellPrice:totalSellQty > 0 ? totalSellGross / totalSellQty : baseSellPrice
+  };
+}
+
+function getTradeActivityAdjustedTrade(trade) {
+  const linked = getTradeActivitiesForTrade(trade?.id);
+  if (!trade || !linked.length) return trade;
+  const summary = getTradeActivityPosition(trade);
+  if (!summary) return trade;
+  const allocatedBuyCharges = summary.totalBuyQty > 0
+    ? summary.totalBuyCharges * (summary.currentQty / summary.totalBuyQty)
+    : 0;
+  return {
+    ...trade,
+    // Journal quantity/value columns show the latest open position, not the original entry quantity.
+    buyQty:summary.currentQty,
+    buyPrice:summary.averageBuyPrice,
+    buyStockValue:summary.currentAmount,
+    buyCharge:numberValue(trade.buyCharge),
+    extraBuyCharge:numberValue(trade.extraBuyCharge) + linked.filter(item => item.type === "buy").reduce((sum,item) => sum + numberValue(item.charges),0),
+    totalBuyCharges:summary.totalBuyCharges,
+    totalBuyValue:summary.currentAmount + allocatedBuyCharges,
+    sellQty:summary.totalSellQty,
+    sellPrice:summary.averageSellPrice,
+    sellStockValue:summary.totalSellGross,
+    sellCharge:numberValue(trade.sellCharge),
+    extraSellCharge:numberValue(trade.extraSellCharge) + linked.filter(item => item.type === "sell").reduce((sum,item) => sum + numberValue(item.charges),0),
+    totalSellCharges:summary.totalSellCharges,
+    totalSellValue:summary.totalSellGross - summary.totalSellCharges,
+    priceMovement:summary.averageSellPrice - summary.averageBuyPrice,
+    grossPL:summary.grossPL,
+    totalCharges:summary.totalCharges,
+    netPL:summary.netPL
+    // tradeResult is deliberately carried over unchanged from the saved trade.
+  };
+}
+
+function tradeActivityMoney(value) { return money(numberValue(value)); }
+function tradeActivityDateLabel(activity) {
+  const value = activity?.createdAt || activity?.date || "";
+  const date = value ? new Date(value) : null;
+  if (!date || Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString("en-IN", {day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+}
+function tradeActivityVoucherLabel(trade) {
+  return `${trade.voucherNumber || "No Voucher"} — ${trade.stockName || "Unnamed Stock"}`;
+}
+function getTradingActivityContentId(mode = currentMode) {
+  return mode === "longterm" ? "longtermTradingActivityContent" : "swingTradingActivityContent";
+}
+function getTradeActivityDetailContentId(mode = currentMode) {
+  return mode === "longterm" ? "longtermTradeActivityDetailContent" : "swingTradeActivityDetailContent";
+}
+function getTradeActivitySectionId(mode = currentMode) {
+  return mode === "longterm" ? "longtermTradingActivitySection" : "swingTradingActivitySection";
+}
+function getTradeActivityDetailSectionId(mode = currentMode) {
+  return mode === "longterm" ? "longtermTradeActivityDetailSection" : "swingTradeActivityDetailSection";
+}
+
+function renderTradeActivityRows(list) {
+  if (!list.length) return `<tr><td colspan="11" class="empty-cell">No trading activities recorded yet.</td></tr>`;
+  return list.map((item,index) => `
+    <tr>
+      <td>${index + 1}</td>
+      <td>${safeText(tradeActivityDateLabel(item))}</td>
+      <td>${safeText(item.voucherNumber || "—")}</td>
+      <td>${safeText(item.stockName || "—")}</td>
+      <td><span class="ta-type-badge ${item.type === "buy" ? "buy" : "sell"}">${item.type === "buy" ? "Buy" : "Sell"}</span></td>
+      <td>${numberValue(item.quantity).toLocaleString("en-IN")}</td>
+      <td>${tradeActivityMoney(item.price)}</td>
+      <td>${tradeActivityMoney(item.amount)}</td>
+      <td>${tradeActivityMoney(item.charges)}</td>
+      <td>${safeText(item.reason || "—")}</td>
+      <td><div class="table-action"><button type="button" class="small-btn" data-ta-edit="${safeText(item.id)}" aria-label="Edit activity">✎</button><button type="button" class="small-btn danger-small-btn" data-ta-delete="${safeText(item.id)}" aria-label="Delete activity">⌫</button></div></td>
+    </tr>`).join("");
+}
+
+function renderTradingActivityList() {
+  const state = tradingActivityUiState;
+  const modeActivities = tradeActivities.filter(item => item.mode === currentMode);
+  const voucherFilter = String($("taVoucherFilter")?.value || "");
+  const search = String($("taActivitySearch")?.value || "").trim().toLowerCase();
+  let filtered = modeActivities.slice();
+  if (state.view === "buy" || state.view === "sell") filtered = filtered.filter(item => item.type === state.view);
+  else if (state.listFilter === "buy" || state.listFilter === "sell") filtered = filtered.filter(item => item.type === state.listFilter);
+  if (voucherFilter) filtered = filtered.filter(item => String(item.tradeId) === voucherFilter);
+  if (search) filtered = filtered.filter(item => [item.voucherNumber,item.stockName,item.reason,item.type].join(" ").toLowerCase().includes(search));
+  filtered.sort((a,b) => String(b.createdAt || "").localeCompare(String(a.createdAt || "")));
+
+  const activeLabel = state.view === "buy" ? "Buy Activities" : state.view === "sell" ? "Sell Activities" : state.listFilter === "buy" ? "Buy Activities" : state.listFilter === "sell" ? "Sell Activities" : "All Activities";
+  const modeTrades = getVisibleTrades().slice().sort((a,b) => String(a.voucherNumber || "").localeCompare(String(b.voucherNumber || "")));
+  const voucherOptions = modeTrades.map(trade => `<option value="${safeText(trade.id)}" ${voucherFilter === String(trade.id) ? "selected" : ""}>${safeText(tradeActivityVoucherLabel(trade))}</option>`).join("");
+  const secondaryFilters = state.view === "all" ? `
+    <div class="ta-subfilters" role="group" aria-label="Filter all activities">
+      <button type="button" class="ta-subfilter ${state.listFilter === "buy" ? "active" : ""}" data-ta-list-filter="buy">Buy Activities</button>
+      <button type="button" class="ta-subfilter ${state.listFilter === "sell" ? "active" : ""}" data-ta-list-filter="sell">Sell Activities</button>
+    </div>` : `
+    <div class="ta-subfilters" role="group" aria-label="Activity list">
+      <span class="ta-subfilter active-static">All ${state.view === "buy" ? "Buy" : "Sell"} Activities</span>
+    </div>`;
+
+  const allBuy = modeActivities.filter(item => item.type === "buy");
+  const allSell = modeActivities.filter(item => item.type === "sell");
+  const totalBuyQty = allBuy.reduce((sum,item) => sum + numberValue(item.quantity),0);
+  const totalSellQty = allSell.reduce((sum,item) => sum + numberValue(item.quantity),0);
+  const totalCharges = modeActivities.reduce((sum,item) => sum + numberValue(item.charges),0);
+
+  return `
+    <div class="ta-page-shell">
+      <div class="section-heading ta-page-heading"><div><h2>Trading Activity</h2><p>Record and review additional Buy and Sell activity for ${currentMode === "longterm" ? "Long Term" : "Swing"} trades.</p></div></div>
+      <div class="ta-toolbar-row">
+        <div class="ta-main-tabs" role="tablist" aria-label="Trading activity views">
+          <button type="button" class="ta-main-tab ${state.view === "all" ? "active" : ""}" data-ta-view="all">All Activities</button>
+          <button type="button" class="ta-main-tab ${state.view === "buy" ? "active" : ""}" data-ta-view="buy">Buy</button>
+          <button type="button" class="ta-main-tab ${state.view === "sell" ? "active" : ""}" data-ta-view="sell">Sell</button>
+        </div>
+        <div class="ta-top-actions">
+          <button type="button" class="ta-action-btn buy" data-ta-add="buy">＋ Buy</button>
+          <button type="button" class="ta-action-btn sell" data-ta-add="sell">＋ Sell</button>
+        </div>
+      </div>
+      ${secondaryFilters}
+      <div class="ta-filter-row">
+        <label class="ta-voucher-filter">Voucher <select id="taVoucherFilter"><option value="">All Vouchers</option>${voucherOptions}</select></label>
+        <input id="taActivitySearch" type="search" placeholder="Search voucher, stock or reason..." value="${safeText($("taActivitySearch")?.value || "")}">
+      </div>
+      <div class="ta-table-card">
+        <div class="ta-table-heading"><h3>${safeText(activeLabel)}</h3><span>${filtered.length} record${filtered.length === 1 ? "" : "s"}</span></div>
+        <div class="table-wrap"><table class="ta-table"><thead><tr><th>#</th><th>Date &amp; Time</th><th>Voucher</th><th>Stock</th><th>Type</th><th>Qty</th><th>Price</th><th>Amount</th><th>Charges</th><th>Reason</th><th>Action</th></tr></thead><tbody>${renderTradeActivityRows(filtered)}</tbody></table></div>
+      </div>
+      <div class="ta-summary-strip">
+        <div><span>Total Buy Qty</span><strong>${totalBuyQty.toLocaleString("en-IN")}</strong></div>
+        <div><span>Total Sell Qty</span><strong>${totalSellQty.toLocaleString("en-IN")}</strong></div>
+        <div><span>Activities</span><strong>${modeActivities.length}</strong></div>
+        <div><span>Activity Charges</span><strong>${tradeActivityMoney(totalCharges)}</strong></div>
+      </div>
+    </div>`;
+}
+
+function renderTradeActivityForm() {
+  const state = tradingActivityUiState;
+  const type = state.formType === "sell" ? "sell" : "buy";
+  const editing = state.editId ? tradeActivities.find(item => String(item.id) === String(state.editId)) : null;
+  const selectedTradeId = editing?.tradeId || state.tradeId || "";
+  const selectedTrade = trades.find(item => String(item.id) === String(selectedTradeId) && (item.mode || "intraday") === currentMode);
+  const summary = selectedTrade ? getTradeActivityPosition(selectedTrade) : null;
+  const options = getVisibleTrades().slice().sort((a,b) => String(a.voucherNumber || "").localeCompare(String(b.voucherNumber || ""))).map(trade => `<option value="${safeText(trade.id)}" ${String(trade.id) === String(selectedTradeId) ? "selected" : ""}>${safeText(tradeActivityVoucherLabel(trade))}</option>`).join("");
+  const quantity = editing ? numberValue(editing.quantity) : "";
+  const price = editing ? numberValue(editing.price) : "";
+  const charges = editing ? numberValue(editing.charges) : "0.00";
+  const reason = editing ? editing.reason || "" : "";
+  const amount = numberValue(quantity) * numberValue(price);
+  const details = selectedTrade && summary ? `
+    <div class="ta-voucher-details">
+      <div class="ta-details-title">Selected Trade Details</div>
+      <div class="ta-details-grid">
+        <div><span>Stock Name</span><strong>${safeText(selectedTrade.stockName || "—")}</strong></div>
+        <div><span>Current Quantity</span><strong>${summary.currentQty.toLocaleString("en-IN")}</strong></div>
+        <div><span>Current Total Amount</span><strong>${tradeActivityMoney(summary.currentAmount)}</strong></div>
+        <div><span>Total Buy Amount</span><strong>${tradeActivityMoney(summary.totalBuyAmount)}</strong></div>
+        <div><span>Total Charges</span><strong>${tradeActivityMoney(summary.totalCharges)}</strong></div>
+      </div>
+    </div>` : `<div class="ta-voucher-placeholder">Select a Voucher Number to load its current trade details.</div>`;
+
+  return `
+    <div class="ta-page-shell">
+      <div class="ta-form-heading"><button type="button" class="icon-btn ta-back-btn" data-ta-back-list aria-label="Back to activities">←</button><div><h2>${editing ? "Edit" : "Add"} ${type === "buy" ? "Buy" : "Sell"} Activity</h2><p>Enter a new activity for an existing ${currentMode === "longterm" ? "Long Term" : "Swing"} trade.</p></div></div>
+      <form id="tradeActivityForm" class="ta-form" novalidate>
+        <input type="hidden" id="taActivityId" value="${safeText(editing?.id || "")}">
+        <input type="hidden" id="taActivityType" value="${type}">
+        <div class="ta-form-card">
+          <label class="ta-field ta-full-field">Voucher Number <span class="required-mark">*</span>
+            <select id="taTradeVoucher" required ${editing ? "disabled" : ""}><option value="">Select Voucher Number</option>${options}</select>
+          </label>
+          ${details}
+        </div>
+        <div class="ta-form-card ta-new-details ${type}">
+          <h3>New ${type === "buy" ? "Buy" : "Sell"} Details</h3>
+          <div class="ta-input-grid">
+            <label class="ta-field">${type === "buy" ? "Buy" : "Sell"} Quantity <span class="required-mark">*</span><input id="taActivityQuantity" type="number" min="0.000001" step="any" inputmode="decimal" value="${quantity === "" ? "" : safeText(quantity)}" required placeholder="Enter quantity"></label>
+            <label class="ta-field">${type === "buy" ? "Buy" : "Sell"} Price (per unit) <span class="required-mark">*</span><input id="taActivityPrice" type="number" min="0.000001" step="any" inputmode="decimal" value="${price === "" ? "" : safeText(price)}" required placeholder="Enter price"></label>
+            <label class="ta-field">${type === "buy" ? "New Buy" : "New Sell"} Amount<input id="taActivityAmount" type="text" value="${amount ? tradeActivityMoney(amount) : "₹0.00"}" readonly></label>
+            <label class="ta-field">Total Charges<input id="taActivityCharges" type="number" min="0" step="any" inputmode="decimal" value="${safeText(charges)}" placeholder="0.00"></label>
+            <label class="ta-field ta-reason-field">Reason <span class="required-mark">*</span><textarea id="taActivityReason" maxlength="300" rows="3" required placeholder="Type the reason for this ${type} activity...">${safeText(reason)}</textarea><small>Type your own reason. Up to 300 characters.</small></label>
+          </div>
+        </div>
+        <div class="ta-form-actions"><button type="button" class="secondary-btn" data-ta-cancel>Cancel</button><button type="submit" class="primary-btn ta-save-btn">✓ Save Activity</button></div>
+      </form>
+    </div>`;
+}
+
+function renderTradingActivityPage() {
+  const root = $(getTradingActivityContentId());
+  if (!root) return;
+  if (tradingActivityUiState.mode !== currentMode) {
+    tradingActivityUiState = {mode:currentMode,screen:"list",view:"all",listFilter:"all",tradeId:null,formType:"buy",editId:null};
+  }
+  root.innerHTML = tradingActivityUiState.screen === "form" ? renderTradeActivityForm() : renderTradingActivityList();
+}
+
+function getTradeActivityBeforeSummary(trade) {
+  const buyQty = Math.max(0,numberValue(trade.buyQty));
+  const sellQty = Math.max(0,numberValue(trade.sellQty));
+  const currentQty = Math.max(0,buyQty-sellQty);
+  const price = numberValue(trade.buyPrice);
+  return {
+    currentQty,
+    averageBuyPrice:price,
+    currentAmount:currentQty*price,
+    totalBuyAmount:numberValue(trade.buyStockValue) || buyQty*price,
+    totalCharges:numberValue(trade.totalCharges)
+  };
+}
+
+function renderTradeActivityDetailPage() {
+  const root = $(getTradeActivityDetailContentId());
+  if (!root) return;
+  const trade = trades.find(item => String(item.id) === String(tradeActivityDetailTradeId));
+  if (!trade) {
+    root.innerHTML = `<div class="ta-detail-page"><button type="button" class="icon-btn ta-back-btn" data-ta-detail-back>←</button><div class="ta-empty-state"><h2>Trade not found</h2><p>This journal entry may have been deleted.</p></div></div>`;
+    return;
+  }
+  const records = getTradeActivitiesForTrade(trade.id);
+  const modeName = trade.mode === "longterm" ? "Long Term" : "Swing";
+  if (!records.length) {
+    root.innerHTML = `
+      <div class="ta-detail-page">
+        <div class="ta-detail-heading"><button type="button" class="icon-btn ta-back-btn" data-ta-detail-back aria-label="Back to Journal">←</button><div><h2>Trade Activity (TA)</h2><p>${safeText(trade.voucherNumber || "")} · ${safeText(modeName)} Trading</p></div></div>
+        <div class="ta-empty-state"><div class="ta-empty-icon">▤</div><h3>No Activity in this Trade</h3><p>This trade has no Buy or Sell activity.</p></div>
+      </div>`;
+    return;
+  }
+  const latest = records[records.length-1];
+  const before = getTradeActivityBeforeSummary(trade);
+  const after = getTradeActivityPosition(trade);
+  const actionName = latest.type === "buy" ? "Buy" : "Sell";
+  root.innerHTML = `
+    <div class="ta-detail-page">
+      <div class="ta-detail-heading"><button type="button" class="icon-btn ta-back-btn" data-ta-detail-back aria-label="Back to Journal">←</button><div><h2>Trade Activity (TA)</h2><p>${safeText(trade.voucherNumber || "")} · ${safeText(modeName)} Trading</p></div></div>
+      <div class="ta-activity-title ${latest.type}">${latest.type === "buy" ? "🛒" : "↘"} <strong>${actionName} Activity</strong> – ${safeText(trade.stockName || "Trade")} (${safeText(trade.voucherNumber || "")})</div>
+      <div class="ta-before-after-grid">
+        <article class="ta-before-card"><h3>Before</h3><dl><div><dt>Quantity</dt><dd>${before.currentQty.toLocaleString("en-IN")}</dd></div><div><dt>Avg. Price</dt><dd>${tradeActivityMoney(before.averageBuyPrice)}</dd></div><div><dt>Total Amount</dt><dd>${tradeActivityMoney(before.currentAmount)}</dd></div></dl></article>
+        <div class="ta-change-arrow" aria-hidden="true">≫</div>
+        <article class="ta-after-card"><h3>After</h3><dl><div><dt>Quantity</dt><dd>${after.currentQty.toLocaleString("en-IN")}</dd></div><div><dt>Avg. Price</dt><dd>${tradeActivityMoney(after.averageBuyPrice)}</dd></div><div><dt>Total Amount</dt><dd>${tradeActivityMoney(after.currentAmount)}</dd></div></dl></article>
+      </div>
+    </div>`;
+}
+
+function openTradeActivityDetail(tradeId) {
+  const trade = trades.find(item => String(item.id) === String(tradeId));
+  if (!trade || !["swing","longterm"].includes(trade.mode || "intraday")) return;
+  currentMode = trade.mode;
+  tradeActivityDetailTradeId = String(trade.id);
+  showSection(getTradeActivityDetailSectionId(currentMode));
+}
+
+function openTradeActivityForm(type, editId = null) {
+  tradingActivityUiState = {
+    ...tradingActivityUiState,
+    mode:currentMode,
+    screen:"form",
+    formType:type === "sell" ? "sell" : "buy",
+    editId:editId ? String(editId) : null,
+    tradeId:editId ? (tradeActivities.find(item => String(item.id) === String(editId))?.tradeId || null) : null
+  };
+  renderTradingActivityPage();
+}
+
+function validateTradeActivitySequence(trade, records) {
+  const baseQty = Math.max(0,numberValue(trade?.buyQty)-numberValue(trade?.sellQty));
+  let qty = baseQty;
+  const sorted = (records || []).slice().sort((a,b) => String(a.createdAt || "").localeCompare(String(b.createdAt || "")) || String(a.id).localeCompare(String(b.id)));
+  for (const item of sorted) {
+    const amount = numberValue(item.quantity);
+    if (!(amount > 0)) return {ok:false,message:"Activity quantity must be greater than zero."};
+    if (item.type === "buy") qty += amount;
+    else if (item.type === "sell") {
+      if (amount > qty + 1e-8) return {ok:false,message:`This activity would sell more than the available quantity. Available at that point: ${qty}.`};
+      qty -= amount;
+    }
+  }
+  return {ok:true,remaining:qty};
+}
+
+async function saveTradeActivity(event) {
+  event.preventDefault();
+  const form = $("tradeActivityForm");
+  if (!form) return;
+  const id = String($("taActivityId")?.value || "").trim();
+  const existing = id ? tradeActivities.find(item => String(item.id) === id) : null;
+  const type = $("taActivityType")?.value === "sell" ? "sell" : "buy";
+  const tradeId = String($("taTradeVoucher")?.value || existing?.tradeId || "").trim();
+  const trade = trades.find(item => String(item.id) === tradeId && (item.mode || "intraday") === currentMode);
+  const quantity = numberValue($("taActivityQuantity")?.value);
+  const price = numberValue($("taActivityPrice")?.value);
+  const charges = numberValue($("taActivityCharges")?.value);
+  const reason = String($("taActivityReason")?.value || "").trim();
+  if (!trade) { showToast("Select a valid Voucher Number."); return; }
+  if (!(quantity > 0)) { showToast("Enter a quantity greater than zero."); return; }
+  if (!(price > 0)) { showToast("Enter a price greater than zero."); return; }
+  if (charges < 0) { showToast("Charges cannot be negative."); return; }
+  if (!reason) { showToast("Enter the reason for this activity."); $("taActivityReason")?.focus(); return; }
+
+  const candidate = {
+    id:existing?.id || makeId(),
+    tradeId:String(trade.id),
+    mode:currentMode,
+    type,
+    voucherNumber:String(trade.voucherNumber || ""),
+    stockName:String(trade.stockName || ""),
+    quantity,
+    price,
+    amount:quantity*price,
+    charges,
+    reason,
+    createdAt:existing?.createdAt || new Date().toISOString(),
+    updatedAt:new Date().toISOString()
+  };
+  const nextRecords = tradeActivities.filter(item => String(item.id) !== String(candidate.id));
+  nextRecords.push(candidate);
+  const sequence = validateTradeActivitySequence(trade,getTradeActivitiesForTrade(trade.id,nextRecords));
+  if (!sequence.ok) { showToast(sequence.message); return; }
+
+  const saveButton = form.querySelector('button[type="submit"]');
+  if (saveButton) { saveButton.disabled=true; saveButton.textContent="Saving..."; }
+  try {
+    await putIntoStore(TRADE_ACTIVITIES_STORE,candidate);
+    if (existing) tradeActivities = tradeActivities.map(item => String(item.id) === String(candidate.id) ? candidate : item);
+    else tradeActivities.push(candidate);
+    // Return to the All Activities page with the matching Buy/Sell sub-filter selected.
+    tradingActivityUiState = {...tradingActivityUiState,screen:"list",view:"all",listFilter:type,editId:null,tradeId:null};
+    renderJournal();
+    renderTradingActivityPage();
+    showToast(existing ? `${type === "buy" ? "Buy" : "Sell"} activity updated.` : `${type === "buy" ? "Buy" : "Sell"} activity saved.`);
+  } catch(error) {
+    console.error("Trade Activity save failed:",error);
+    showToast("Unable to save activity: " + (error?.message || "Unknown error"));
+    if (saveButton) { saveButton.disabled=false; saveButton.textContent="✓ Save Activity"; }
+  }
+}
+
+async function deleteTradeActivity(activityId) {
+  const activity = tradeActivities.find(item => String(item.id) === String(activityId));
+  if (!activity) return;
+  const trade = trades.find(item => String(item.id) === String(activity.tradeId));
+  if (!trade) { showToast("The linked trade could not be found."); return; }
+  if (!confirm(`Delete this ${activity.type} activity for ${activity.stockName || "this trade"}?`)) return;
+  const nextRecords = tradeActivities.filter(item => String(item.id) !== String(activity.id));
+  const sequence = validateTradeActivitySequence(trade,getTradeActivitiesForTrade(trade.id,nextRecords));
+  if (!sequence.ok) {
+    showToast("This activity cannot be deleted because later Sell activity would exceed the remaining quantity. Edit or remove the linked Sell activity first.",6500);
+    return;
+  }
+  try {
+    await deleteFromStore(TRADE_ACTIVITIES_STORE,activity.id);
+    tradeActivities = nextRecords;
+    renderJournal();
+    renderTradingActivityPage();
+    showToast("Trading activity deleted.");
+  } catch(error) {
+    showToast("Unable to delete activity: " + error.message);
+  }
+}
+
+function handleTradeActivityClick(event) {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return false;
+  const journalTa = target.closest("[data-ta-trade]");
+  if (journalTa) { openTradeActivityDetail(journalTa.dataset.taTrade); return true; }
+  const detailBack = target.closest("[data-ta-detail-back]");
+  if (detailBack) { showSection("tradeJournalSection"); return true; }
+  const viewButton = target.closest("[data-ta-view]");
+  if (viewButton) {
+    tradingActivityUiState = {...tradingActivityUiState,mode:currentMode,screen:"list",view:viewButton.dataset.taView,listFilter:"all"};
+    renderTradingActivityPage(); return true;
+  }
+  const listFilter = target.closest("[data-ta-list-filter]");
+  if (listFilter) {
+    tradingActivityUiState = {...tradingActivityUiState,listFilter:listFilter.dataset.taListFilter};
+    renderTradingActivityPage(); return true;
+  }
+  const addButton = target.closest("[data-ta-add]");
+  if (addButton) { openTradeActivityForm(addButton.dataset.taAdd); return true; }
+  const backList = target.closest("[data-ta-back-list], [data-ta-cancel]");
+  if (backList) {
+    tradingActivityUiState = {...tradingActivityUiState,screen:"list",editId:null,tradeId:null};
+    renderTradingActivityPage(); return true;
+  }
+  const edit = target.closest("[data-ta-edit]");
+  if (edit) { openTradeActivityForm(tradeActivities.find(item => String(item.id) === String(edit.dataset.taEdit))?.type || "buy",edit.dataset.taEdit); return true; }
+  const remove = target.closest("[data-ta-delete]");
+  if (remove) { deleteTradeActivity(remove.dataset.taDelete); return true; }
+  return false;
+}
+
+function setupTradeActivityEvents() {
+  document.addEventListener("submit",event => {
+    if (event.target?.id === "tradeActivityForm") saveTradeActivity(event);
+  });
+  document.addEventListener("change",event => {
+    if (event.target?.id === "taTradeVoucher") {
+      tradingActivityUiState = {...tradingActivityUiState,tradeId:event.target.value || null};
+      renderTradingActivityPage();
+    }
+    if (event.target?.id === "taVoucherFilter") {
+      const select = event.target;
+      const root = $(getTradingActivityContentId());
+      if (root) {
+        const y = window.scrollY;
+        renderTradingActivityPage();
+        window.scrollTo(0,y);
+      }
+    }
+  });
+  document.addEventListener("input",event => {
+    if (event.target?.id === "taActivityQuantity" || event.target?.id === "taActivityPrice") {
+      const amount = numberValue($("taActivityQuantity")?.value) * numberValue($("taActivityPrice")?.value);
+      if ($("taActivityAmount")) $("taActivityAmount").value = tradeActivityMoney(amount);
+    }
+    if (event.target?.id === "taActivitySearch") {
+      const root = $(getTradingActivityContentId());
+      if (root) {
+        const y = window.scrollY;
+        const start = event.target.selectionStart;
+        const end = event.target.selectionEnd;
+        renderTradingActivityPage();
+        const next = $("taActivitySearch");
+        if (next) { next.focus(); try { next.setSelectionRange(start,end); } catch(e){} }
+        window.scrollTo(0,y);
+      }
+    }
+  });
+  document.addEventListener("click",event => {
+    if (handleTradeActivityClick(event)) return;
+  });
 }
 
 /* ==========================================
@@ -2091,7 +2625,8 @@ function corporateRatioFactor(ratio, kind) {
   return kind === "Bonus Shares" ? (oldUnits + newUnits) / oldUnits : newUnits / oldUnits;
 }
 function getCorporateTradeRemainingQty(trade) {
-  return Math.max(0, numberValue(trade?.buyQty) - numberValue(trade?.sellQty));
+  const activitySummary = ["swing","longterm"].includes(trade?.mode || currentMode) ? getTradeActivityPosition(trade) : null;
+  return activitySummary ? activitySummary.currentQty : Math.max(0, numberValue(trade?.buyQty) - numberValue(trade?.sellQty));
 }
 function getCorporateTradeSnapshot(trade) {
   const fields = getAllJournalFields().map(field => ({
@@ -2301,7 +2836,8 @@ function calculateCorporateActionFormPreview() {
     const factor = corporateRatioFactor(ratio,type);
     const quantityBefore = getCorporateTradeRemainingQty(trade);
     const quantityAfter = factor > 0 ? quantityBefore * factor : 0;
-    const adjustedPrice = factor > 0 ? numberValue(trade.buyPrice) / factor : 0;
+    const currentSummary = ["swing","longterm"].includes(trade.mode || currentMode) ? getTradeActivityPosition(trade) : null;
+    const adjustedPrice = factor > 0 ? numberValue(currentSummary?.averageBuyPrice ?? trade.buyPrice) / factor : 0;
     const qty = $("caQuantityAfter");
     const price = $("caAdjustedBuyPrice");
     if (qty && qty.dataset.manual !== "1") qty.value = quantityAfter ? String(Number(quantityAfter.toFixed(6))) : "";
@@ -2310,8 +2846,9 @@ function calculateCorporateActionFormPreview() {
     const currentPrice = numberValue(price?.value);
     const market = numberValue($("caMarketPrice")?.value);
     const totalBuy = currentQty * currentPrice;
-    const originalBuyQty = numberValue(trade.buyQty);
-    const allocatedBuyCharges = originalBuyQty > 0 ? numberValue(trade.totalBuyCharges) * (quantityBefore / originalBuyQty) : 0;
+    const adjustedTrade = ["swing","longterm"].includes(trade.mode || currentMode) ? getTradeActivityAdjustedTrade(trade) : trade;
+    const originalBuyQty = numberValue(adjustedTrade.buyQty);
+    const allocatedBuyCharges = originalBuyQty > 0 ? numberValue(adjustedTrade.totalBuyCharges) * (quantityBefore / originalBuyQty) : 0;
     if ($("caHoldingValue")) $("caHoldingValue").value = market > 0 ? money(currentQty * market) : "—";
     if ($("caAdjustedBuyValue")) $("caAdjustedBuyValue").textContent = money(totalBuy);
     if ($("caAllocatedBuyCharges")) $("caAllocatedBuyCharges").textContent = money(allocatedBuyCharges);
@@ -2347,7 +2884,7 @@ async function saveCorporateAction(event) {
     details.factor = factor;
     details.quantityBefore = quantityBefore;
     details.quantityAfter = quantityAfter;
-    details.buyPriceBefore = numberValue(trade.buyPrice);
+    details.buyPriceBefore = numberValue(getTradeActivityPosition(trade)?.averageBuyPrice ?? trade.buyPrice);
     details.adjustedBuyPrice = adjustedBuyPrice;
     details.marketPrice = marketPrice;
     details.holdingValue = marketPrice > 0 ? quantityAfter * marketPrice : 0;
@@ -5344,11 +5881,13 @@ async function createDriveBackupData() {
 
   return {
     app:"TradeBook",
-    version:9,
+    version:10,
     backupDate:new Date().toISOString(),
     trades,
     fields,
     corporateActions,
+    tradeActivities,
+    
     // Keep the active-mode settings for older restore code and also include
     // the complete mode map so Intraday, Swing and Long Term settings survive.
     columnSettings:getFieldSettings(),
@@ -5362,7 +5901,8 @@ async function createDriveBackupData() {
       fieldSettingsStorage:"All trading modes",
       tradeModes:["intraday","swing","longterm"],
       includesTradeAttachments:true,
-      includesCorporateActions:true
+      includesCorporateActions:true,
+      includesTradingActivities:true
     }
   };
 }
@@ -5404,6 +5944,9 @@ function validateBackup(data) {
   if (data.corporateActions !== undefined && !Array.isArray(data.corporateActions)) {
     throw new Error("Invalid corporate actions list.");
   }
+  if (data.tradeActivities !== undefined && !Array.isArray(data.tradeActivities)) {
+    throw new Error("Invalid trading activities list.");
+  }
 
   data.trades.forEach((trade,index) => {
     if (!trade || typeof trade !== "object" || trade.id == null) {
@@ -5420,6 +5963,11 @@ function validateBackup(data) {
   (data.corporateActions || []).forEach((item,index) => {
     if (!item || typeof item !== "object" || item.id == null || item.tradeId == null || !item.type) {
       throw new Error("Invalid corporate action at row " + (index + 1));
+    }
+  });
+  (data.tradeActivities || []).forEach((item,index) => {
+    if (!item || typeof item !== "object" || item.id == null || item.tradeId == null || !["buy","sell"].includes(item.type) || !(numberValue(item.quantity) > 0) || !(numberValue(item.price) > 0)) {
+      throw new Error("Invalid trading activity at row " + (index + 1));
     }
   });
 
@@ -5522,7 +6070,7 @@ async function applyFullBackupToDatabase(data) {
   validateBackup(data);
   await waitForDatabase();
 
-  const requiredStores = ["trades","fields","reports",CORPORATE_ACTIONS_STORE];
+  const requiredStores = ["trades","fields","reports",CORPORATE_ACTIONS_STORE,TRADE_ACTIVITIES_STORE];
 
   for (const name of requiredStores) {
     if (!db.objectStoreNames.contains(name)) {
@@ -5533,6 +6081,7 @@ async function applyFullBackupToDatabase(data) {
   const backupTrades = data.trades;
   const backupFields = data.fields;
   const backupCorporateActions = Array.isArray(data.corporateActions) ? data.corporateActions : [];
+  const backupTradeActivities = Array.isArray(data.tradeActivities) ? data.tradeActivities : [];
 
   const restoredReports = data.reports || {
     daily:[],weekly:[],monthly:[],yearly:[]
@@ -5565,6 +6114,11 @@ async function applyFullBackupToDatabase(data) {
       backupCorporateActions,
       CORPORATE_ACTIONS_STORE
     );
+    validateStoreRecords(
+      checkTransaction.objectStore(TRADE_ACTIVITIES_STORE),
+      backupTradeActivities,
+      TRADE_ACTIVITIES_STORE
+    );
     await checkDone;
   } catch(error) {
     try { checkTransaction.abort(); } catch(ignore) {}
@@ -5579,11 +6133,13 @@ async function applyFullBackupToDatabase(data) {
   const fieldStore = transaction.objectStore("fields");
   const reportStore = transaction.objectStore("reports");
   const corporateActionStore = transaction.objectStore(CORPORATE_ACTIONS_STORE);
+  const tradeActivityStore = transaction.objectStore(TRADE_ACTIVITIES_STORE);
 
   tradeStore.clear();
   fieldStore.clear();
   reportStore.clear();
   corporateActionStore.clear();
+  tradeActivityStore.clear();
 
   backupTrades.forEach(record => putRestoreRecord(tradeStore,record));
   backupFields.forEach(record => putRestoreRecord(fieldStore,record));
@@ -5595,12 +6151,14 @@ async function applyFullBackupToDatabase(data) {
     updatedAt:new Date().toISOString()
   });
   backupCorporateActions.forEach(record => putRestoreRecord(corporateActionStore,record));
+  backupTradeActivities.forEach(record => putRestoreRecord(tradeActivityStore,record));
 
   await done;
 
   trades = backupTrades;
   fields = backupFields;
   corporateActions = backupCorporateActions;
+  tradeActivities = backupTradeActivities;
   corporateActionPageState={mode:currentMode,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
   reportData = restoredReports;
   reportSettings = restoredSettings;
@@ -5645,7 +6203,7 @@ async function restoreFromGoogleDrive() {
     return;
   }
   if (!confirm(
-    `Restore ${selectedFile.name}? This replaces the current Trades, Custom Fields, Reports and Broker Sheet data in this TradeBook account. Continue?`
+    `Restore ${selectedFile.name}? This replaces the current Trades, Custom Fields, Corporate Actions, Trading Activities, Reports and Broker Sheet data in this TradeBook account. Continue?`
   )) return;
 
   driveRequestInProgress = true;
@@ -6450,6 +7008,7 @@ function setupEventListeners() {
   setupPWAInstall();
   setupGraphControls();
   setupCorporateActionFormEvents();
+  setupTradeActivityEvents();
 
   document.querySelectorAll(".report-tab").forEach(button => {
     button.addEventListener("click",() => {
@@ -6946,7 +7505,9 @@ async function ensureTradeBookStarted(user=auth?.currentUser){
     if(db){ try{db.close();}catch(e){} db=null; }
     databaseReady=false;
     databaseReadyPromise=null;
-    trades=[]; fields=[]; corporateActions=[];
+    trades=[]; fields=[]; corporateActions=[]; tradeActivities=[];
+    tradingActivityUiState={mode:null,screen:"list",view:"all",listFilter:"all",tradeId:null,formType:"buy",editId:null};
+    tradeActivityDetailTradeId=null;
     corporateActionPageState={mode:null,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
     reportData={}; reportSettings={};
     brokerData={headings:['Date','Amount Received','Amount Paid'],rows:[],widths:[120,120,120],rowHeights:{},cells:{},columnStyles:{},defaultStyle:{}};
@@ -6996,7 +7557,9 @@ function lockTradeBookDataContext(){
   activeStorageUid=null;
   legacyDataOwnerUid=null;
   activeDatabaseName=DB_NAME;
-  trades=[]; fields=[]; corporateActions=[];
+  trades=[]; fields=[]; corporateActions=[]; tradeActivities=[];
+  tradingActivityUiState={mode:null,screen:"list",view:"all",listFilter:"all",tradeId:null,formType:"buy",editId:null};
+  tradeActivityDetailTradeId=null;
   corporateActionPageState={mode:null,screen:"home",type:"Stock Split",tradeId:null,actionId:null,origin:"type",beforeAfter:"before"};
   reportData={}; reportSettings={};
 }
