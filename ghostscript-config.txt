@@ -1,0 +1,31 @@
+# WASM Zoo Ghostscript configure summary
+# Ghostscript 10.08.0 / builder 0.7.2
+# host=wasm32-unknown-emscripten build=x86_64-pc-linux-gnu
+# driver groups=BMP,JPEG,PNG,PS,TIFF
+GS_LIB_DEFAULT=$(gsdatadir)/Resource/Init:$(gsdatadir)/lib:$(gsdatadir)/Resource/Font:$(gsdir)/fonts:${datarootdir}/fonts/default/ghostscript:${datarootdir}/fonts/default/Type1:${datarootdir}/fonts/default/TrueType:/usr/lib/DPS/outline/base:/usr/openwin/lib/X11/fonts/Type1:/usr/openwin/lib/X11/fonts/TrueType
+CC=/emsdk/upstream/emscripten/emcc
+CFLAGS=$(CFLAGS_STANDARD) $(GCFLAGS) $(AC_CFLAGS) $(XCFLAGS) 
+LDFLAGS=-Os -g0 -flto -ffunction-sections -fdata-sections -sDEFAULT_TO_CXX=1 -sFILESYSTEM=1 -sFORCE_FILESYSTEM=1 -sEXPORTED_RUNTIME_METHODS=FS,callMain -sMODULARIZE=1 -sEXPORT_NAME=createGhostscriptCore -sINVOKE_RUN=0 -sALLOW_MEMORY_GROWTH=1 -sINITIAL_MEMORY=134217728 -sMAXIMUM_MEMORY=2147483648 -sENVIRONMENT=web,worker -sINCOMING_MODULE_JS_API=wasmBinary,print,printErr
+FEATURE_DEVS=$(GLD)pipe.dev $(GLD)gsnogc.dev $(GLD)htxlib.dev $(GLD)psl3lib.dev $(GLD)psl2lib.dev \
+DEVICE_DEVS=$(DISPLAY_DEV) 
+DEVICE_DEVS1=$(DD)PCLm.dev $(DD)PCLm8.dev $(DD)bmp16.dev $(DD)bmp16m.dev $(DD)bmp256.dev $(DD)bmp32b.dev $(DD)bmpgray.dev $(DD)bmpmono.dev $(DD)bmpsep1.dev $(DD)bmpsep8.dev $(DD)docxwrite.dev $(DD)eps2write.dev $(DD)fpng.dev $(DD)ink_cov.dev $(DD)inkcov.dev $(DD)jpeg.dev $(DD)jpegcmyk.dev $(DD)jpeggray.dev $(DD)pdfimage24.dev $(DD)pdfimage32.dev $(DD)pdfimage8.dev $(DD)pdfwrite.dev $(DD)ps2write.dev $(DD)psdcmyk.dev $(DD)psdcmyk16.dev $(DD)psdcmykog.dev $(DD)psdcmyktags.dev $(DD)psdcmyktags16.dev $(DD)psdf.dev $(DD)psdrgb.dev $(DD)psdrgb16.dev $(DD)psdrgbtags.dev $(DD)tiff12nc.dev $(DD)tiff24nc.dev $(DD)tiff32nc.dev $(DD)tiff48nc.dev $(DD)tiff64nc.dev $(DD)tiffcrle.dev $(DD)tiffgray.dev $(DD)tifflzw.dev $(DD)tiffpack.dev $(DD)tiffs.dev $(DD)tiffscaled.dev $(DD)tiffscaled24.dev $(DD)tiffscaled32.dev $(DD)tiffscaled4.dev $(DD)tiffscaled8.dev $(DD)tiffsep.dev $(DD)tiffsep1.dev $(DD)txtwrite.dev 
+DEVICE_DEVS2=
+DEVICE_DEVS3=
+DEVICE_DEVS4=
+DEVICE_DEVS5=
+DEVICE_DEVS6=$(DD)png16.dev $(DD)png16m.dev $(DD)png16malpha.dev $(DD)png256.dev $(DD)png48.dev $(DD)pngalpha.dev $(DD)pnggray.dev $(DD)pngmono.dev $(DD)pngmonod.dev 
+DEVICE_DEVS7=
+DEVICE_DEVS8=
+DEVICE_DEVS9=
+DEVICE_DEVS10=
+DEVICE_DEVS11=
+DEVICE_DEVS12=
+DEVICE_DEVS13=
+DEVICE_DEVS14=
+DEVICE_DEVS15=
+DEVICE_DEVS16=
+DEVICE_DEVS17=
+DEVICE_DEVS18=
+DEVICE_DEVS19=
+DEVICE_DEVS20=
+DEVICE_DEVS21=

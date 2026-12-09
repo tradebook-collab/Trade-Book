@@ -1,0 +1,25 @@
+TradeBook PDF Compression - Ghostscript notice
+================================================
+
+This application includes the Ghostscript 10.08.0 browser-full WebAssembly
+runtime from WASM Zoo 0.7.2.
+
+License: GNU Affero General Public License, version 3 or later (AGPL-3.0-or-later).
+The complete Ghostscript license text is in LICENSE-Ghostscript.txt.
+Third-party notices are in the files whose names begin with
+GHOSTSCRIPT-THIRD-PARTY-; see GHOSTSCRIPT-THIRD-PARTY-INDEX.txt.
+
+Upstream Ghostscript source:
+https://github.com/ArtifexSoftware/ghostpdl
+Source revision: 4d175558193ad50d6fbc329fe28dbb48af626126 (gs10.08.0)
+
+WASM Zoo build recipe/provenance:
+https://github.com/ttomohisa/wasm-zoo/tree/b557dd168027b795bee72648c5596a751e059448/builders/ghostscript
+
+The Ghostscript runtime is used locally in the browser to process PDFs.
+No PDF is sent to an external compression service by this integration.
+
+AGPL compliance matters when you distribute or make this combined application
+available over a network. Keep these notices and make the corresponding source
+code available under the applicable AGPL terms, or obtain a suitable commercial
+license from the relevant rights holder. This notice is not legal advice.
