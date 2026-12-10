@@ -8,6 +8,243 @@
 
 const $ = id => document.getElementById(id);
 
+/* ==========================================
+   TRADE BOOK GLOBAL LOADING CONTROLLER
+   - Shows for every meaningful app action, including very short actions.
+   - Waits for related fetch/XHR/IndexedDB work when it was started by an action.
+   - Does not change application data or the IndexedDB schema.
+========================================== */
+window.TradeBookLoading = (() => {
+  const overlay = document.getElementById("tradebookLoadingScreen");
+  if (!overlay) return { begin(){}, finishInitial(){}, isVisible(){ return false; } };
+
+  const MIN_VISIBLE_MS = 360;
+  const RECENT_ACTION_WINDOW_MS = 2500;
+  let initialPending = true;
+  let activeAsyncOperations = 0;
+  let visibleUntil = 0;
+  let recentActionUntil = 0;
+  let hideTimer = null;
+
+  function show() {
+    overlay.classList.remove("is-hidden");
+    overlay.classList.add("is-visible");
+    overlay.setAttribute("aria-hidden", "false");
+  }
+
+  function hide() {
+    overlay.classList.remove("is-visible");
+    overlay.classList.add("is-hidden");
+    overlay.setAttribute("aria-hidden", "true");
+  }
+
+  function scheduleHide() {
+    if (hideTimer) clearTimeout(hideTimer);
+    const wait = Math.max(0, visibleUntil - Date.now());
+    hideTimer = setTimeout(() => {
+      if (initialPending || activeAsyncOperations > 0) {
+        hideTimer = setTimeout(scheduleHide, 180);
+        return;
+      }
+      const remaining = visibleUntil - Date.now();
+      if (remaining > 0) {
+        hideTimer = setTimeout(scheduleHide, remaining);
+        return;
+      }
+      hide();
+    }, wait);
+  }
+
+  function begin() {
+    const now = Date.now();
+    recentActionUntil = Math.max(recentActionUntil, now + RECENT_ACTION_WINDOW_MS);
+    visibleUntil = Math.max(visibleUntil, now + MIN_VISIBLE_MS);
+    show();
+    scheduleHide();
+  }
+
+  function finishInitial() {
+    if (!initialPending) return;
+    initialPending = false;
+    visibleUntil = Math.max(visibleUntil, Date.now() + 180);
+    scheduleHide();
+  }
+
+  function beginAsyncOperation() {
+    const shouldTrack = initialPending || Date.now() <= recentActionUntil;
+    if (!shouldTrack) return null;
+    activeAsyncOperations += 1;
+    show();
+    let finished = false;
+    return () => {
+      if (finished) return;
+      finished = true;
+      activeAsyncOperations = Math.max(0, activeAsyncOperations - 1);
+      scheduleHide();
+    };
+  }
+
+  function trackPromise(promise) {
+    const finish = beginAsyncOperation();
+    if (!finish) return promise;
+    return Promise.resolve(promise).then(
+      value => { finish(); return value; },
+      error => { finish(); throw error; }
+    );
+  }
+
+  // Track promises returned directly from UI event handlers too. This covers
+  // longer local work (for example PDF processing) even when it is not waiting
+  // on a network request or IndexedDB transaction.
+  const trackedEventTypes = new Set(["click", "submit", "change"]);
+  const nativeAddEventListener = EventTarget.prototype.addEventListener;
+  const nativeRemoveEventListener = EventTarget.prototype.removeEventListener;
+  const eventListenerWrappers = new WeakMap();
+
+  function getEventListenerWrapper(target, type, listener, options, create) {
+    if (!listener || !trackedEventTypes.has(type)) return listener;
+    const capture = typeof options === "boolean" ? options : Boolean(options && options.capture);
+    let targetMap = eventListenerWrappers.get(target);
+    if (!targetMap && create) {
+      targetMap = new WeakMap();
+      eventListenerWrappers.set(target, targetMap);
+    }
+    if (!targetMap) return listener;
+    let listenerMap = targetMap.get(listener);
+    if (!listenerMap && create) {
+      listenerMap = new Map();
+      targetMap.set(listener, listenerMap);
+    }
+    if (!listenerMap) return listener;
+    const key = `${type}:${capture ? 1 : 0}`;
+    if (listenerMap.has(key)) return listenerMap.get(key);
+    if (!create) return listener;
+
+    const observeResult = result => {
+      if (!result || typeof result.then !== "function") return;
+      const finish = beginAsyncOperation();
+      if (finish) Promise.resolve(result).then(finish, finish);
+    };
+    let wrapper;
+    if (typeof listener === "function") {
+      wrapper = function(event) {
+        const result = listener.call(this, event);
+        observeResult(result);
+        return result;
+      };
+    } else if (listener && typeof listener.handleEvent === "function") {
+      wrapper = {
+        handleEvent(event) {
+          const result = listener.handleEvent.call(listener, event);
+          observeResult(result);
+          return result;
+        }
+      };
+    } else {
+      return listener;
+    }
+    listenerMap.set(key, wrapper);
+    return wrapper;
+  }
+
+  EventTarget.prototype.addEventListener = function(type, listener, options) {
+    const wrapped = getEventListenerWrapper(this, type, listener, options, true);
+    return nativeAddEventListener.call(this, type, wrapped, options);
+  };
+  EventTarget.prototype.removeEventListener = function(type, listener, options) {
+    const wrapped = getEventListenerWrapper(this, type, listener, options, false);
+    return nativeRemoveEventListener.call(this, type, wrapped, options);
+  };
+
+  // App startup remains covered until Firebase decides whether to show the
+  // login gate or the signed-in workspace.
+  document.addEventListener("click", event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest("#tradebookLoadingScreen")) return;
+
+    // Do not cover the keyboard/native picker while the user is merely focusing
+    // a text field, selecting a file/color, or opening a select. Their actual
+    // value change is handled below.
+    if (target.closest('input[type="file"],input[type="color"]')) return;
+    const editable = target.closest(
+      'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]), textarea, select, [contenteditable="true"]'
+    );
+    if (editable) return;
+    const label = target.closest("label");
+    if (label && label.querySelector("input,select,textarea")) return;
+
+    // All remaining page clicks represent navigation, a button/action, a
+    // spreadsheet/chart selection, or a close/open interaction.
+    begin();
+  }, true);
+
+  document.addEventListener("change", event => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (target.matches('select,input[type="checkbox"],input[type="radio"],input[type="file"],input[type="color"],input[type="date"],input[type="month"],input[type="datetime-local"],input[type="range"]')) begin();
+  }, true);
+
+  document.addEventListener("submit", () => begin(), true);
+  window.addEventListener("popstate", begin);
+  window.addEventListener("hashchange", begin);
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") begin();
+  }, true);
+
+  // Hold the screen for relevant network calls triggered by startup or a
+  // recent user action. Background requests do not independently open it.
+  if (typeof window.fetch === "function" && !window.__tradeBookLoadingFetchWrapped) {
+    const originalFetch = window.fetch.bind(window);
+    window.fetch = function(...args) {
+      const finish = beginAsyncOperation();
+      let request;
+      try { request = originalFetch(...args); }
+      catch (error) { if (finish) finish(); throw error; }
+      if (!finish) return request;
+      return request.then(
+        response => { finish(); return response; },
+        error => { finish(); throw error; }
+      );
+    };
+    window.__tradeBookLoadingFetchWrapped = true;
+  }
+
+  // Firebase compatibility builds may use XMLHttpRequest instead of fetch.
+  if (window.XMLHttpRequest && !XMLHttpRequest.prototype.__tradeBookLoadingWrapped) {
+    const originalSend = XMLHttpRequest.prototype.send;
+    XMLHttpRequest.prototype.send = function(...args) {
+      const finish = beginAsyncOperation();
+      if (finish) this.addEventListener("loadend", finish, { once: true });
+      try { return originalSend.apply(this, args); }
+      catch (error) { if (finish) finish(); throw error; }
+    };
+    XMLHttpRequest.prototype.__tradeBookLoadingWrapped = true;
+  }
+
+  // Track IndexedDB transactions without changing stores, keys, versions,
+  // records, or the existing TradeLedgerDB database.
+  if (window.IDBDatabase && !IDBDatabase.prototype.__tradeBookLoadingWrapped) {
+    const originalTransaction = IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction = function(...args) {
+      const transaction = originalTransaction.apply(this, args);
+      const finish = beginAsyncOperation();
+      if (finish) {
+        transaction.addEventListener("complete", finish, { once: true });
+        transaction.addEventListener("abort", finish, { once: true });
+        transaction.addEventListener("error", finish, { once: true });
+      }
+      return transaction;
+    };
+    IDBDatabase.prototype.__tradeBookLoadingWrapped = true;
+  }
+
+  return {
+    begin,
+    finishInitial,
+    isVisible() { return overlay.classList.contains("is-visible"); }
+  };
+})();
+
 // Global state for PWA installation and the three-step account deletion flow.
 // The file runs in strict mode, so these must be explicitly declared.
 let deferredInstallPrompt = window.__tradeBookBeforeInstallPrompt || null;
@@ -756,6 +993,7 @@ function setWorkspaceTitle(mode) {
 
 window.showTradeBookHome = showTradeBookHome;
 function showTradeBookHome(){
+  window.TradeBookLoading?.begin();
   dataQualityScanRunToken++;
   dataQualityScanState = "idle";
   dataQualityEditMode = false;
@@ -801,6 +1039,7 @@ function syncTopbarNavigation(isHome){
   $("notificationBtn")?.classList.toggle("hidden", !isHome);
 }
 function setTradingMode(mode) {
+  window.TradeBookLoading?.begin();
   hideTradeBookHome();
   if (!['intraday','swing','longterm','graph','calendar','broker','backup','install','notifications','history','attachments','dataquality','customreports'].includes(mode)) return;
 
@@ -2188,6 +2427,7 @@ function renderModeWorkspace() {
 }
 
 function showSection(sectionId) {
+  window.TradeBookLoading?.begin();
   if (sectionId === "graphChartSection") {
     setTradingMode("graph");
     return;
@@ -9956,6 +10196,7 @@ function authConfigReady(){
   return Boolean(c.apiKey && c.authDomain && c.projectId && c.appId);
 }
 function showAuthView(id){
+  window.TradeBookLoading?.finishInitial();
   document.querySelectorAll('#authGate .auth-view').forEach(v=>v.classList.add('hidden'));
   $(id)?.classList.remove('hidden');
   ['authLoginError','authSignupError','authOtpError','authResetMessage'].forEach(k=>{if($(k)) $(k).textContent='';});
@@ -10017,7 +10258,7 @@ function resizeProfileImage(file){
   });
 }
 function openAuthGate(view='authLoginView'){ $('authGate')?.classList.remove('hidden'); showAuthView(view); }
-function closeAuthGate(){ $('authGate')?.classList.add('hidden'); }
+function closeAuthGate(){ $('authGate')?.classList.add('hidden'); window.TradeBookLoading?.finishInitial(); }
 function openDrawer(){ syncAccountUI(tradeBookAuthUser); $('sideDrawer')?.classList.remove('hidden'); $('drawerBackdrop')?.classList.remove('hidden'); }
 function closeDrawer(){ $('sideDrawer')?.classList.add('hidden'); $('drawerBackdrop')?.classList.add('hidden'); }
 window.openSettings = openSettings;

@@ -492,7 +492,7 @@ input,select,textarea{width:100%;min-width:0;min-height:39px;padding:9px 10px;co
 .graph-mode-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-bottom:15px}
 .graph-choice{min-height:42px;padding:10px 13px;border:1px solid var(--border);border-radius:9px;background:transparent;color:var(--text);font-weight:600}
 .graph-choice:hover{background:var(--panel2)}
-.graph-choice.active{background:var(--primary);border-color:#60a5fa;color:#fff}
+.graph-choice.active{background:var(--primary);border-color:#3b82f6;color:#fff}
 .graph-controls{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(180px,.85fr);gap:12px;align-items:end}
 .graph-control-block{min-width:0}
 .graph-control-block label{display:block;color:var(--text);font-weight:600;margin-bottom:7px}
@@ -1551,7 +1551,7 @@ body.graph-top-level-active #graphChartSection.active { display:block !important
   --tb-panel:#0d1b2f;
   --tb-panel2:#10233d;
   --tb-border:#285276;
-  --tb-blue:#119cff;
+  --tb-blue:#3b82f6;
   --tb-blue2:#1478ff;
   --tb-text:#f4f7fb;
   --tb-muted:#94a9c2;
@@ -2779,7 +2779,7 @@ body.calendar-top-level-active .app-container {
 .ta-form-heading,.ta-detail-heading{display:flex;align-items:center;gap:12px}
 .ta-form-heading h2,.ta-detail-heading h2{margin:0;font-size:21px}
 .ta-form-heading p,.ta-detail-heading p{margin:4px 0 0;color:var(--muted);font-size:13px}
-.ta-back-btn{flex:0 0 auto;color:#60a5fa!important;font-size:22px!important}
+.ta-back-btn{flex:0 0 auto;color:#3b82f6!important;font-size:22px!important}
 .ta-form{display:flex;flex-direction:column;gap:14px}
 .ta-form-card{padding:16px;display:flex;flex-direction:column;gap:14px}
 .ta-form-card>h3{margin:-16px -16px 0;padding:12px 16px;background:#0d5a2d;color:#d1fae5;font-size:16px}
@@ -2818,7 +2818,7 @@ body.calendar-top-level-active .app-container {
 .ta-before-card dl div,.ta-after-card dl div{display:flex;justify-content:space-between;gap:10px}
 .ta-before-card dt,.ta-after-card dt{color:var(--muted)}
 .ta-before-card dd,.ta-after-card dd{margin:0;text-align:right;font-weight:800;overflow-wrap:anywhere}
-.ta-change-arrow{text-align:center;color:#60a5fa;font-size:28px;font-weight:900}
+.ta-change-arrow{text-align:center;color:#3b82f6;font-size:28px;font-weight:900}
 @media(max-width:760px){
   .ta-toolbar-row{align-items:stretch}
   .ta-main-tabs{width:100%;display:grid;grid-template-columns:repeat(3,minmax(0,1fr))}
@@ -3610,4 +3610,128 @@ button.health-check-item:active{border-color:#209dff}
  .cr-layout-option{min-height:138px}
  .cr-form-actions{gap:8px}
  .cr-form-actions button{padding:10px 8px;font-size:13px}
+}
+
+
+/* ==========================================
+   TRADE BOOK GLOBAL LOADING SCREEN
+   Uses the existing dark-navy / blue theme.
+========================================== */
+.tradebook-loading-screen{
+  position:fixed;
+  inset:0;
+  z-index:2147483000;
+  display:grid;
+  place-items:center;
+  overflow:hidden;
+  padding:24px;
+  background:
+    radial-gradient(ellipse at 50% 43%,rgba(59,130,246,.13) 0%,rgba(11,18,32,0) 48%),
+    linear-gradient(145deg,var(--bg) 0%,var(--panel) 52%,var(--bg) 100%);
+  opacity:1;
+  visibility:visible;
+  pointer-events:auto;
+  transition:opacity .18s ease,visibility .18s ease;
+}
+.tradebook-loading-screen::before,
+.tradebook-loading-screen::after{
+  content:"";
+  position:absolute;
+  z-index:0;
+  pointer-events:none;
+  width:78vw;
+  height:24vw;
+  min-height:150px;
+  max-height:340px;
+  border:1px solid rgba(59,130,246,.36);
+  border-left:0;
+  border-right:0;
+  border-radius:50%;
+  transform:rotate(-17deg);
+  background:linear-gradient(90deg,rgba(59,130,246,0),rgba(59,130,246,.07),rgba(59,130,246,.02));
+  box-shadow:0 0 36px rgba(59,130,246,.08);
+}
+.tradebook-loading-screen::before{
+  top:-15vw;
+  left:-31vw;
+}
+.tradebook-loading-screen::after{
+  right:-30vw;
+  bottom:-15vw;
+  transform:rotate(-17deg);
+  border-color:rgba(59,130,246,.38);
+  box-shadow:0 0 46px rgba(59,130,246,.12);
+}
+.tradebook-loading-screen.is-hidden{
+  opacity:0;
+  visibility:hidden;
+  pointer-events:none;
+}
+.tradebook-loading-content{
+  position:relative;
+  z-index:1;
+  display:flex;
+  width:min(100%,520px);
+  flex-direction:column;
+  align-items:center;
+  justify-content:center;
+  gap:0;
+  text-align:center;
+  transform:translateY(-1vh);
+}
+.tradebook-loading-brand{
+  display:flex;
+  align-items:baseline;
+  justify-content:center;
+  gap:.22em;
+  margin:0 0 44px;
+  color:#edf3fc;
+  font-family:Arial,Helvetica,sans-serif;
+  font-size:clamp(32px,5.2vw,58px);
+  font-weight:800;
+  line-height:1.08;
+  letter-spacing:-.045em;
+  text-shadow:0 5px 25px rgba(0,0,0,.35);
+}
+.tradebook-loading-brand-accent{
+  color:#3b82f6;
+  background:linear-gradient(110deg,var(--primary-hover) 0%,var(--primary) 100%);
+  -webkit-background-clip:text;
+  background-clip:text;
+  -webkit-text-fill-color:transparent;
+}
+.tradebook-loading-spinner{
+  width:74px;
+  height:74px;
+  flex:0 0 auto;
+  border:7px solid rgba(37,99,235,.25);
+  border-top-color:#3b82f6;
+  border-right-color:#3b82f6;
+  border-radius:50%;
+  box-shadow:0 0 20px rgba(59,130,246,.16),inset 0 0 12px rgba(59,130,246,.06);
+  animation:tradebook-loading-spin .82s linear infinite;
+}
+.tradebook-loading-label{
+  margin-top:23px;
+  color:#edf3fc;
+  font-family:Arial,Helvetica,sans-serif;
+  font-size:clamp(19px,2.3vw,25px);
+  font-weight:700;
+  line-height:1.35;
+  letter-spacing:.01em;
+  text-shadow:0 3px 14px rgba(0,0,0,.38);
+}
+@keyframes tradebook-loading-spin{to{transform:rotate(360deg)}}
+@media(max-width:600px){
+  .tradebook-loading-screen{padding:20px;background:radial-gradient(ellipse at 50% 43%,rgba(59,130,246,.11) 0%,rgba(11,18,32,0) 48%),linear-gradient(155deg,var(--bg) 0%,var(--panel) 55%,var(--bg) 100%)}
+  .tradebook-loading-screen::before,.tradebook-loading-screen::after{width:125vw;height:44vw;min-height:130px;max-height:230px}
+  .tradebook-loading-screen::before{top:-26vw;left:-58vw}
+  .tradebook-loading-screen::after{right:-55vw;bottom:-25vw}
+  .tradebook-loading-brand{margin-bottom:38px;font-size:clamp(32px,9vw,43px)}
+  .tradebook-loading-spinner{width:66px;height:66px;border-width:6px}
+  .tradebook-loading-label{margin-top:20px;font-size:21px}
+}
+@media(prefers-reduced-motion:reduce){
+  .tradebook-loading-spinner{animation-duration:1.8s}
+  .tradebook-loading-screen{transition:none}
 }
