@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261209-ghostscript-pdf-compression-v1";
+const TRADELEDGER_BUILD = "20261210-trade-notes-templates-v1";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -193,6 +193,7 @@ const DRIVE_CONNECTION_KEY = "TradeLedgerDriveConnection";
 const REPORTS_KEY = "TradeLedgerReports";
 const REPORT_SETTINGS_KEY = "TradeLedgerReportSettings";
 const BROKER_DATA_KEY = "TradeLedgerBrokerTransactions";
+const NOTE_TEMPLATES_KEY = "TradeBookTradeNotesTemplates";
 const CORPORATE_ACTIONS_STORE = "corporateActions";
 const TRADE_ACTIVITIES_STORE = "tradeActivities";
 const TRADE_HISTORY_STORE = "tradeHistory";
@@ -213,6 +214,13 @@ let fields = [];
 let corporateActions = [];
 let tradeActivities = [];
 let tradeHistory = [];
+let noteTemplates = [];
+let selectedNoteTemplateId = "";
+let selectedNoteTemplateAnswers = {};
+let selectedNoteTemplateSnapshot = null;
+let noteTemplateEditorDraft = null;
+let noteTemplateModalPage = "list";
+let noteTemplatePreviewId = "";
 let tradeHistoryUiState = {tab:"all",page:"list",selectedId:null,search:""};
 let tradingActivityUiState = {mode:null,screen:"list",view:"all",listFilter:"all",tradeId:null,formType:"buy",editId:null};
 let tradeActivityDetailTradeId = null;
@@ -304,6 +312,50 @@ const STANDARD_FIELDS = [
   {key:"totalCharges",label:"Total Charges",section:"pl",type:"number"},
   {key:"netPL",label:"Net Profit / Loss",section:"pl",type:"number"},
   {key:"notes",label:"Notes",section:"attachments",type:"textarea"}
+];
+
+const BUILTIN_NOTE_TEMPLATES = [
+  {id:"builtin:breakout",name:"Breakout Trade",description:"Support / Resistance breakout based trade",modes:["intraday","swing","longterm"],questions:[
+    {id:"breakout-level",label:"Did price break the key resistance / support?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"breakout-volume",label:"Was volume higher at the breakout?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"breakout-trend",label:"Was the overall trend in your favour?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"breakout-rr",label:"Was the Risk-to-Reward ratio acceptable?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"breakout-confirm",label:"Was the breakout confirmed (candle close / retest)?",type:"choice",options:["Yes","No","Not sure"]}
+  ]},
+  {id:"builtin:reversal",name:"Reversal Trade",description:"Trend reversal based trade",modes:["intraday","swing","longterm"],questions:[
+    {id:"reversal-signal",label:"Was there a clear reversal signal?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"reversal-zone",label:"Was the reversal at a key support / resistance zone?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"reversal-volume",label:"Did volume support the reversal?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"reversal-stop",label:"Was the stop loss placed logically?",type:"choice",options:["Yes","No","Not sure"]}
+  ]},
+  {id:"builtin:trend",name:"Trend Following",description:"In-trend continuation trade",modes:["intraday","swing","longterm"],questions:[
+    {id:"trend-identified",label:"Was the overall trend clearly identified?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"trend-entry",label:"Did you enter on a pullback / continuation?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"trend-timeframe",label:"Did the higher timeframe confirm the trend?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"trend-risk",label:"Was the Risk-to-Reward ratio planned?",type:"choice",options:["Yes","No","Not sure"]}
+  ]},
+  {id:"builtin:news",name:"News-based Trade",description:"Trade based on news or market events",modes:["intraday","swing","longterm"],questions:[
+    {id:"news-event",label:"What was the news / event?",type:"text",options:[]},
+    {id:"news-impact",label:"Was the news impact positive, negative or neutral?",type:"single",options:["Positive","Negative","Neutral"]},
+    {id:"news-reaction",label:"Did the price react as expected?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"news-risk",label:"Was risk managed properly?",type:"choice",options:["Yes","No","Not sure"]}
+  ]},
+  {id:"builtin:failed",name:"Failed Trade Review",description:"Analyse the reason for loss",modes:["intraday","swing","longterm"],questions:[
+    {id:"failed-reason",label:"What was the main reason for the loss?",type:"single",options:["Poor entry","No stop loss","Market reversal","News impact","Overtrading","Other"]},
+    {id:"failed-entry",label:"Was the entry valid as per your setup?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"failed-plan",label:"Did you follow your trading plan?",type:"choice",options:["Yes","No","Not sure"]},
+    {id:"failed-improve",label:"What can be improved in the next trade?",type:"paragraph",options:[]}
+  ]}
+];
+
+const NOTE_TEMPLATE_QUESTION_TYPES = [
+  {value:"choice",label:"Multiple Choice (Yes / No / Not sure)"},
+  {value:"single",label:"Single Choice (Dropdown)"},
+  {value:"multi",label:"Multiple Select (Checkboxes)"},
+  {value:"text",label:"Text (Short Answer)"},
+  {value:"paragraph",label:"Paragraph (Long Answer)"},
+  {value:"number",label:"Number"},
+  {value:"date",label:"Date"}
 ];
 
 const REPORT_HEADINGS = {
@@ -527,6 +579,7 @@ async function deleteFromStore(storeName,id) {
 async function loadDatabaseData() {
   trades = await getAllFromStore("trades");
   fields = await getAllFromStore("fields");
+  noteTemplates = sanitizeNoteTemplates(readJSON(NOTE_TEMPLATES_KEY,[]));
   corporateActions = await getAllFromStore(CORPORATE_ACTIONS_STORE);
   tradeActivities = await getAllFromStore(TRADE_ACTIVITIES_STORE);
   tradeHistory = await getAllFromStore(TRADE_HISTORY_STORE);
@@ -889,6 +942,14 @@ function setTradingMode(mode) {
   }
 
   currentMode = mode;
+  if (["intraday","swing","longterm"].includes(mode) && selectedNoteTemplateId && !selectedNoteTemplateSnapshot) {
+    const selectedTemplate = getSelectedTradeNoteTemplate();
+    if (selectedTemplate && Array.isArray(selectedTemplate.modes) && selectedTemplate.modes.length && !selectedTemplate.modes.includes(mode)) {
+      selectedNoteTemplateId = "";
+      selectedNoteTemplateAnswers = {};
+      selectedNoteTemplateSnapshot = null;
+    }
+  }
   // Returning from any top-level page (especially Graph / Chart) must always
   // land on the selected trading workspace dashboard. Never reuse the old
   // top-level section id, because that can route Intraday back to Graph.
@@ -1885,7 +1946,405 @@ function createStandardInput(field) {
   // but the user can type a charge directly without first deleting a visible 0.
   if (["buyCharge","extraBuyCharge","sellCharge","extraSellCharge"].includes(field.key)) input.value = "";
   labelElement.appendChild(input);
+
+  if (field.key === "notes") {
+    // Notes remain one field in the existing shared Add Trade form. The
+    // optional template chooser and generated prompts are placed directly
+    // above the existing free-text Notes area, before Chart/Contract files.
+    input.required = false;
+    input.rows = 4;
+    const block = document.createElement("div");
+    block.className = "full-width trade-note-template-block";
+    const head = document.createElement("div");
+    head.className = "trade-note-template-head";
+    const chooser = document.createElement("label");
+    chooser.className = "trade-note-template-select-label";
+    chooser.textContent = "Select Template (Optional)";
+    const select = document.createElement("select");
+    select.id = "tradeNoteTemplateSelect";
+    select.innerHTML = buildTradeNoteTemplateOptions();
+    select.value = selectedNoteTemplateId || "";
+    chooser.appendChild(select);
+    const manage = document.createElement("button");
+    manage.type = "button";
+    manage.className = "secondary-btn trade-note-template-manage";
+    manage.dataset.noteTemplateManage = "1";
+    manage.textContent = "Manage Custom Templates";
+    head.append(chooser,manage);
+    const questions = document.createElement("div");
+    questions.id = "tradeNoteTemplateQuestions";
+    questions.className = "trade-note-template-questions";
+    block.append(head,questions,labelElement);
+    renderTradeNoteTemplateQuestions(questions);
+    return block;
+  }
   return labelElement;
+}
+
+/* ==========================================
+   TRADE NOTES TEMPLATES
+   Built-in + account-scoped custom templates.
+   Templates are saved alongside the existing account settings; answers are
+   stored on the matching trade record. No IndexedDB schema/version change.
+========================================== */
+function sanitizeNoteTemplates(value) {
+  if (!Array.isArray(value)) return [];
+  return value.filter(item => item && typeof item === "object" && item.id && String(item.name || "").trim())
+    .map(item => ({
+      id:String(item.id),
+      name:String(item.name || "").trim().slice(0,80),
+      description:String(item.description || "").slice(0,300),
+      modes:Array.isArray(item.modes) ? item.modes.filter(mode => ["intraday","swing","longterm"].includes(mode)) : ["intraday","swing","longterm"],
+      questions:Array.isArray(item.questions) ? item.questions.filter(question => question && question.id && String(question.label || "").trim()).map(question => ({
+        id:String(question.id),label:String(question.label || "").trim().slice(0,180),
+        type:NOTE_TEMPLATE_QUESTION_TYPES.some(type => type.value === question.type) ? question.type : "text",
+        options:Array.isArray(question.options) ? question.options.map(option => String(option).trim()).filter(Boolean).slice(0,30) : [],
+        required:Boolean(question.required)
+      })) : [],
+      createdAt:String(item.createdAt || new Date().toISOString()),
+      updatedAt:String(item.updatedAt || new Date().toISOString())
+    }));
+}
+
+function saveCustomNoteTemplates() {
+  noteTemplates = sanitizeNoteTemplates(noteTemplates);
+  writeJSON(NOTE_TEMPLATES_KEY,noteTemplates);
+}
+
+function getAvailableTradeNoteTemplates() {
+  const available = template => !Array.isArray(template.modes) || template.modes.length === 0 || template.modes.includes(currentMode);
+  return {
+    builtins:BUILTIN_NOTE_TEMPLATES.filter(available),
+    custom:noteTemplates.filter(available)
+  };
+}
+
+function buildTradeNoteTemplateOptions() {
+  const {builtins,custom} = getAvailableTradeNoteTemplates();
+  return '<option value="">Choose Template</option>' +
+    (builtins.length ? '<optgroup label="Built-in Templates">' + builtins.map(template => `<option value="${safeText(template.id)}">${safeText(template.name)}</option>`).join("") + '</optgroup>' : "") +
+    (custom.length ? '<optgroup label="My Custom Templates">' + custom.map(template => `<option value="${safeText("custom:"+template.id)}">${safeText(template.name)}</option>`).join("") + '</optgroup>' : "");
+}
+
+function refreshTradeNoteTemplateSelect() {
+  const select = $("tradeNoteTemplateSelect");
+  if (select) {
+    const previous = selectedNoteTemplateId;
+    select.innerHTML = buildTradeNoteTemplateOptions();
+    if ([...select.options].some(option => option.value === previous)) select.value = previous;
+    else if (previous && !selectedNoteTemplateSnapshot) {
+      selectedNoteTemplateId = "";
+      selectedNoteTemplateAnswers = {};
+    }
+  }
+  renderTradeNoteTemplateQuestions();
+}
+
+function getSelectedTradeNoteTemplate() {
+  if (!selectedNoteTemplateId) return null;
+  const isCustom = selectedNoteTemplateId.startsWith("custom:");
+  const id = isCustom ? selectedNoteTemplateId.slice(7) : selectedNoteTemplateId;
+  const found = isCustom ? noteTemplates.find(item => item.id === id) : BUILTIN_NOTE_TEMPLATES.find(item => item.id === id);
+  if (found) return found;
+  const snapshot = selectedNoteTemplateSnapshot;
+  if (snapshot && snapshot.id === selectedNoteTemplateId) {
+    return {id:snapshot.id,name:snapshot.name || "Saved Template",questions:Array.isArray(snapshot.questions)?snapshot.questions:[]};
+  }
+  return null;
+}
+
+function setSelectedTradeNoteTemplate(value,restoreAnswers={}) {
+  selectedNoteTemplateId = String(value || "");
+  selectedNoteTemplateAnswers = restoreAnswers && typeof restoreAnswers === "object" ? deepClone(restoreAnswers) : {};
+  selectedNoteTemplateSnapshot = null;
+  const select = $("tradeNoteTemplateSelect");
+  if (select && select.value !== selectedNoteTemplateId) select.value = selectedNoteTemplateId;
+  renderTradeNoteTemplateQuestions();
+}
+
+function renderTradeNoteTemplateQuestions(root=$("tradeNoteTemplateQuestions")) {
+  if (!root) return;
+  const template = getSelectedTradeNoteTemplate();
+  if (!template || !Array.isArray(template.questions) || !template.questions.length) {
+    root.innerHTML = selectedNoteTemplateId ? '<div class="note-template-empty">This template is no longer available. The saved answers on older trades remain preserved.</div>' : "";
+    return;
+  }
+  const answers = selectedNoteTemplateAnswers || {};
+  root.innerHTML = `<div class="note-template-selected-head"><strong>${safeText(template.name)}</strong><span>${template.questions.length} question(s)</span></div>` + template.questions.map((question,index) => {
+    const id = String(question.id), value = answers[id];
+    const name = `note-template-${safeText(id)}`;
+    const required = question.required ? ' data-template-required="1"' : '';
+    let control = "";
+    if (question.type === "choice") {
+      const options = question.options?.length ? question.options : ["Yes","No","Not sure"];
+      control = `<div class="note-template-choice-row">${options.map(option => `<label class="note-template-choice"><input type="radio" name="${name}" data-note-template-answer="${safeText(id)}" value="${safeText(option)}"${String(value||"")===String(option)?" checked":""}${required}><span>${safeText(option)}</span></label>`).join("")}</div>`;
+    } else if (question.type === "single") {
+      control = `<select data-note-template-answer="${safeText(id)}"${required}><option value="">Choose an option</option>${(question.options||[]).map(option => `<option value="${safeText(option)}"${String(value||"")===String(option)?" selected":""}>${safeText(option)}</option>`).join("")}</select>`;
+    } else if (question.type === "multi") {
+      const selected = Array.isArray(value) ? value.map(String) : [];
+      control = `<div class="note-template-multi-options">${(question.options||[]).map(option => `<label class="checkbox-label"><input type="checkbox" data-note-template-answer="${safeText(id)}" value="${safeText(option)}"${selected.includes(String(option))?" checked":""}><span>${safeText(option)}</span></label>`).join("")}</div>`;
+    } else if (question.type === "paragraph") {
+      control = `<textarea rows="3" data-note-template-answer="${safeText(id)}" placeholder="Write your answer..."${required}>${safeText(value||"")}</textarea>`;
+    } else {
+      const type = question.type === "number" ? "number" : question.type === "date" ? "date" : "text";
+      control = `<input type="${type}" data-note-template-answer="${safeText(id)}" value="${safeText(value||"")}" placeholder="${type==="text"?"Enter your answer...":""}"${required}>`;
+    }
+    return `<div class="note-template-question"><label>${index+1}. ${safeText(question.label)}${question.required?'<span class="note-template-required">Required</span>':''}</label>${control}</div>`;
+  }).join("");
+}
+
+function collectCurrentTradeNoteTemplateAnswers() {
+  const template = getSelectedTradeNoteTemplate();
+  if (!template) return {};
+  const answers = {};
+  template.questions.forEach(question => {
+    const controls = [...document.querySelectorAll("[data-note-template-answer]")].filter(control => control.getAttribute("data-note-template-answer") === String(question.id));
+    if (question.type === "choice") answers[question.id] = controls.find(control => control.checked)?.value || "";
+    else if (question.type === "multi") answers[question.id] = controls.filter(control => control.checked).map(control => control.value);
+    else answers[question.id] = controls[0]?.value || "";
+  });
+  selectedNoteTemplateAnswers = answers;
+  return answers;
+}
+
+function collectTradeNoteTemplateSnapshot() {
+  const template = getSelectedTradeNoteTemplate();
+  if (!template) return null;
+  const answers = collectCurrentTradeNoteTemplateAnswers();
+  return {
+    id:selectedNoteTemplateId,
+    templateId:template.id,
+    name:template.name,
+    kind:selectedNoteTemplateId.startsWith("builtin:") ? "builtin" : "custom",
+    answers,
+    questions:template.questions.map(question => ({...question,options:Array.isArray(question.options)?question.options.slice():[]})),
+    savedAt:new Date().toISOString()
+  };
+}
+
+function formatTradeNoteTemplateSummary(snapshot) {
+  if (!snapshot || typeof snapshot !== "object") return "—";
+  const questions = Array.isArray(snapshot.questions) ? snapshot.questions : [];
+  const answers = snapshot.answers && typeof snapshot.answers === "object" ? snapshot.answers : {};
+  const lines = questions.map(question => {
+    const value = answers[question.id];
+    const text = Array.isArray(value) ? value.join(", ") : String(value ?? "").trim();
+    return text ? `${question.label}: ${text}` : "";
+  }).filter(Boolean);
+  return [snapshot.name || "Template",...lines].join(" | ") || (snapshot.name || "Template selected; no answers recorded.");
+}
+
+function ensureTradeNoteTemplateModal() {
+  let modal = $("tradeNoteTemplateModal");
+  if (modal) return modal;
+  modal = document.createElement("div");
+  modal.id = "tradeNoteTemplateModal";
+  modal.className = "modal hidden note-template-modal";
+  modal.innerHTML = '<div class="modal-card note-template-modal-card"><div id="tradeNoteTemplateModalContent"></div></div>';
+  document.body.appendChild(modal);
+  return modal;
+}
+
+function openTradeNoteTemplateManager(page="list",templateId="") {
+  collectCurrentTradeNoteTemplateAnswers();
+  noteTemplateModalPage = page;
+  noteTemplatePreviewId = templateId;
+  if (page === "edit") {
+    const current = noteTemplates.find(item => item.id === templateId);
+    noteTemplateEditorDraft = current ? deepClone(current) : {id:"",name:"",description:"",modes:["intraday","swing","longterm"],questions:[]};
+  }
+  ensureTradeNoteTemplateModal().classList.remove("hidden");
+  renderTradeNoteTemplateModal();
+}
+
+function closeTradeNoteTemplateManager() {
+  $("tradeNoteTemplateModal")?.classList.add("hidden");
+}
+
+function renderTradeNoteTemplateModal() {
+  const modal = ensureTradeNoteTemplateModal();
+  const content = $("tradeNoteTemplateModalContent");
+  if (!content) return;
+  if (noteTemplateModalPage === "editor") {
+    const draft = noteTemplateEditorDraft || {id:"",name:"",description:"",modes:["intraday","swing","longterm"],questions:[]};
+    const modeNames = {intraday:"Intraday",swing:"Swing",longterm:"Long-Term"};
+    content.innerHTML = `<div class="note-template-modal-heading"><div><h2>${draft.id?"Edit":"Create"} Custom Template</h2><p>Build your own checklist for Add Trade.</p></div><button type="button" class="icon-btn" data-note-template-action="close" aria-label="Close">×</button></div>
+      <form id="noteTemplateEditorForm" class="note-template-editor-form">
+        <label>Template Name *<input id="noteTemplateEditorName" maxlength="80" required value="${safeText(draft.name||"")}" placeholder="e.g. My Intraday Setup"></label>
+        <label>Description (Optional)<textarea id="noteTemplateEditorDescription" rows="2" maxlength="300" placeholder="Describe when you use this template...">${safeText(draft.description||"")}</textarea></label>
+        <fieldset class="note-template-mode-scope"><legend>Use for Trading Type</legend>${Object.entries(modeNames).map(([mode,label])=>`<label class="checkbox-label"><input type="checkbox" name="noteTemplateMode" value="${mode}"${(draft.modes||[]).includes(mode)?" checked":""}><span>${label}</span></label>`).join("")}</fieldset>
+        <div class="note-template-question-editor-head"><strong>Questions</strong><span>${(draft.questions||[]).length} added</span></div>
+        <div id="noteTemplateEditorQuestions">${(draft.questions||[]).map((question,index)=>renderTradeNoteTemplateEditorQuestion(question,index)).join("")}</div>
+        <button type="button" class="secondary-btn" data-note-template-action="add-question">＋ Add Question</button>
+        <div class="note-template-modal-actions"><button type="button" class="secondary-btn" data-note-template-action="back-list">Cancel</button><button type="submit" class="primary-btn">Save Template</button></div>
+        <div id="noteTemplateEditorError" class="note-template-error" role="alert"></div>
+      </form>`;
+    return;
+  }
+  if (noteTemplateModalPage === "preview") {
+    const template = noteTemplates.find(item => item.id === noteTemplatePreviewId);
+    if (!template) { noteTemplateModalPage="list"; renderTradeNoteTemplateModal(); return; }
+    content.innerHTML = `<div class="note-template-modal-heading"><div><h2>Template Preview</h2><p>${safeText(template.name)}</p></div><button type="button" class="icon-btn" data-note-template-action="back-list" aria-label="Back">×</button></div>
+      <div class="note-template-description">${safeText(template.description||"Custom trade notes template")}</div>
+      ${(template.questions||[]).map((question,index)=>`<div class="note-template-preview-question"><strong>${index+1}. ${safeText(question.label)}</strong><small>${safeText((NOTE_TEMPLATE_QUESTION_TYPES.find(type=>type.value===question.type)||{}).label||question.type)}${question.required?" · Required":" · Optional"}</small>${(question.options||[]).length?`<span>${safeText(question.options.join(" · "))}</span>`:""}</div>`).join("")}
+      <div class="note-template-modal-actions"><button type="button" class="secondary-btn" data-note-template-action="back-list">Back</button><button type="button" class="primary-btn" data-note-template-action="use-preview" data-template-id="${safeText(template.id)}">Use This Template</button></div>`;
+    return;
+  }
+
+  content.innerHTML = `<div class="note-template-modal-heading"><div><h2>Custom Templates</h2><p>Create and manage your own trade note templates.</p></div><button type="button" class="icon-btn" data-note-template-action="close" aria-label="Close">×</button></div>
+    <div class="note-template-manager-list">${noteTemplates.length ? noteTemplates.map(template=>`<article class="note-template-manager-card"><div class="note-template-manager-copy"><strong>${safeText(template.name)}</strong><small>${(template.questions||[]).length} question(s) · ${safeText((template.modes||[]).map(mode=>({intraday:"Intraday",swing:"Swing",longterm:"Long-Term"}[mode]||mode)).join(", ")||"All trading types")}</small>${template.description?`<p>${safeText(template.description)}</p>`:""}</div><div class="note-template-manager-actions"><button type="button" data-note-template-action="preview" data-template-id="${safeText(template.id)}">Preview</button><button type="button" data-note-template-action="edit" data-template-id="${safeText(template.id)}">Edit</button><button type="button" data-note-template-action="duplicate" data-template-id="${safeText(template.id)}">Duplicate</button><button type="button" class="danger" data-note-template-action="delete" data-template-id="${safeText(template.id)}">Delete</button></div></article>`).join("") : '<div class="note-template-empty">No custom templates yet. Create one for your own trading checklist.</div>'}</div>
+    <div class="note-template-modal-actions"><button type="button" class="secondary-btn" data-note-template-action="close">Close</button><button type="button" class="primary-btn" data-note-template-action="create">＋ Create New Template</button></div>`;
+}
+
+function renderTradeNoteTemplateEditorQuestion(question,index) {
+  const typeOptions = NOTE_TEMPLATE_QUESTION_TYPES.map(type=>`<option value="${type.value}"${question.type===type.value?" selected":""}>${safeText(type.label)}</option>`).join("");
+  return `<article class="note-template-editor-question" data-template-question-row="${index}" data-question-id="${safeText(question.id||"")}">
+    <div class="note-template-editor-question-top"><strong>Question ${index+1}</strong><button type="button" class="danger-link" data-note-template-action="remove-question" data-question-index="${index}">Remove</button></div>
+    <label>Question *<input data-template-question-label="${index}" maxlength="180" value="${safeText(question.label||"")}" placeholder="Enter your question"></label>
+    <label>Question Type<select data-template-question-type="${index}">${typeOptions}</select></label>
+    <label>Options (one per line, used for choice questions)<textarea rows="3" data-template-question-options="${index}" placeholder="Yes&#10;No&#10;Not sure">${safeText((question.options||[]).join("\n"))}</textarea></label>
+    <label class="checkbox-label"><input type="checkbox" data-template-question-required="${index}"${question.required?" checked":""}><span>Required question</span></label>
+  </article>`;
+}
+
+function collectTradeNoteTemplateEditorDraftFromDom() {
+  if (!$("noteTemplateEditorForm")) return noteTemplateEditorDraft;
+  const draft = noteTemplateEditorDraft || {};
+  draft.name = String($("noteTemplateEditorName")?.value||"").trim();
+  draft.description = String($("noteTemplateEditorDescription")?.value||"").trim();
+  draft.modes = [...document.querySelectorAll('input[name="noteTemplateMode"]:checked')].map(input=>input.value);
+  draft.questions = [...document.querySelectorAll("[data-template-question-row]")].map(row=>{
+    const index = Number(row.dataset.templateQuestionRow);
+    const type = row.querySelector(`[data-template-question-type="${index}"]`)?.value || "text";
+    return {
+      id:row.dataset.questionId || `q-${makeId()}`,
+      label:String(row.querySelector(`[data-template-question-label="${index}"]`)?.value||"").trim(),
+      type,
+      options:String(row.querySelector(`[data-template-question-options="${index}"]`)?.value||"").split(/\r?\n/).map(value=>value.trim()).filter(Boolean),
+      required:Boolean(row.querySelector(`[data-template-question-required="${index}"]`)?.checked)
+    };
+  });
+  return draft;
+}
+
+function saveTradeNoteTemplateEditor() {
+  const draft = collectTradeNoteTemplateEditorDraftFromDom();
+  const error = $("noteTemplateEditorError");
+  if (!draft?.name) { if(error)error.textContent="Enter a template name."; return; }
+  if (!draft.modes?.length) { if(error)error.textContent="Select at least one trading type."; return; }
+  if (!draft.questions?.length) { if(error)error.textContent="Add at least one question."; return; }
+  for (let index=0; index<draft.questions.length; index++) {
+    const question=draft.questions[index];
+    if (!question.label) { if(error)error.textContent=`Enter the text for Question ${index+1}.`; return; }
+    if (["choice","single","multi"].includes(question.type) && question.options.length<2) {
+      if(error)error.textContent=`Add at least two options for Question ${index+1}.`; return;
+    }
+  }
+  const now = new Date().toISOString();
+  const saved = {
+    id:draft.id || `NT-${makeId()}`,
+    name:draft.name,
+    description:draft.description||"",
+    modes:draft.modes,
+    questions:draft.questions.map(question=>({...question,id:question.id||`q-${makeId()}`})),
+    createdAt:draft.createdAt||now,
+    updatedAt:now
+  };
+  const previousTemplates = noteTemplates;
+  const index = noteTemplates.findIndex(item=>item.id===saved.id);
+  if(index>=0) noteTemplates[index]=saved; else noteTemplates.push(saved);
+  try { saveCustomNoteTemplates(); }
+  catch(error) { noteTemplates=previousTemplates; if($("noteTemplateEditorError"))$("noteTemplateEditorError").textContent="Could not save this template in browser storage: "+error.message; return; }
+  noteTemplateEditorDraft=null;
+  noteTemplateModalPage="list";
+  renderTradeNoteTemplateModal();
+  refreshTradeNoteTemplateSelect();
+  showToast("Custom template saved.");
+}
+
+function handleTradeNoteTemplateModalAction(button) {
+  const action=button.dataset.noteTemplateAction;
+  const id=button.dataset.templateId||"";
+  if(action==="close"){closeTradeNoteTemplateManager();return;}
+  if(action==="back-list"){noteTemplateModalPage="list";noteTemplateEditorDraft=null;renderTradeNoteTemplateModal();return;}
+  if(action==="create"){
+    noteTemplateEditorDraft={id:"",name:"",description:"",modes:["intraday","swing","longterm"],questions:[],createdAt:""};
+    noteTemplateModalPage="editor";renderTradeNoteTemplateModal();return;
+  }
+  if(action==="add-question"){
+    noteTemplateEditorDraft=collectTradeNoteTemplateEditorDraftFromDom()||noteTemplateEditorDraft;
+    noteTemplateEditorDraft.questions.push({id:`q-${makeId()}`,label:"",type:"choice",options:["Yes","No","Not sure"],required:false});
+    renderTradeNoteTemplateModal();return;
+  }
+  if(action==="remove-question"){
+    noteTemplateEditorDraft=collectTradeNoteTemplateEditorDraftFromDom()||noteTemplateEditorDraft;
+    noteTemplateEditorDraft.questions.splice(Number(button.dataset.questionIndex),1);
+    renderTradeNoteTemplateModal();return;
+  }
+  if(action==="edit"){
+    noteTemplateEditorDraft=deepClone(noteTemplates.find(item=>item.id===id)||{});
+    noteTemplateModalPage="editor";renderTradeNoteTemplateModal();return;
+  }
+  if(action==="preview"){
+    noteTemplatePreviewId=id;noteTemplateModalPage="preview";renderTradeNoteTemplateModal();return;
+  }
+  if(action==="duplicate"){
+    const original=noteTemplates.find(item=>item.id===id);if(!original)return;
+    const previous=noteTemplates;
+    const copy=deepClone(original);copy.id=`NT-${makeId()}`;copy.name=(copy.name+" Copy").slice(0,80);copy.createdAt=new Date().toISOString();copy.updatedAt=copy.createdAt;
+    copy.questions=copy.questions.map(question=>({...question,id:`q-${makeId()}`}));
+    noteTemplates=[...noteTemplates,copy];
+    try { saveCustomNoteTemplates(); }
+    catch(error) { noteTemplates=previous; showToast("Could not duplicate template: "+error.message); return; }
+    refreshTradeNoteTemplateSelect();renderTradeNoteTemplateModal();showToast("Template duplicated.");return;
+  }
+  if(action==="delete"){
+    const template=noteTemplates.find(item=>item.id===id);if(!template)return;
+    if(!window.confirm(`Delete the custom template “${template.name}”? Saved notes on existing trades will remain.`))return;
+    const previous=noteTemplates;
+    noteTemplates=noteTemplates.filter(item=>item.id!==id);
+    try { saveCustomNoteTemplates(); }
+    catch(error) { noteTemplates=previous; showToast("Could not delete template: "+error.message); return; }
+    if(selectedNoteTemplateId===`custom:${id}`){selectedNoteTemplateId="";selectedNoteTemplateAnswers={};selectedNoteTemplateSnapshot=null;}
+    refreshTradeNoteTemplateSelect();
+    renderTradeNoteTemplateModal();showToast("Template deleted. Existing saved trade notes were preserved.");return;
+  }
+  if(action==="use-preview"){
+    setSelectedTradeNoteTemplate(`custom:${id}`,{});
+    closeTradeNoteTemplateManager();
+    return;
+  }
+}
+
+function setupTradeNoteTemplateEvents() {
+  if (window.__tradeBookTradeNoteTemplatesBound) return;
+  window.__tradeBookTradeNoteTemplatesBound = true;
+  document.addEventListener("change",event=>{
+    if(event.target?.id==="tradeNoteTemplateSelect") {
+      setSelectedTradeNoteTemplate(event.target.value,{});
+      return;
+    }
+  });
+  document.addEventListener("input",event=>{
+    if(event.target?.hasAttribute("data-note-template-answer")) collectCurrentTradeNoteTemplateAnswers();
+  });
+  document.addEventListener("change",event=>{
+    if(event.target?.hasAttribute("data-note-template-answer")) collectCurrentTradeNoteTemplateAnswers();
+  });
+  document.addEventListener("click",event=>{
+    const button=event.target.closest("[data-note-template-action]");
+    if(button){handleTradeNoteTemplateModalAction(button);return;}
+    const manage=event.target.closest("[data-note-template-manage]");
+    if(manage){openTradeNoteTemplateManager("list");return;}
+  });
+  document.addEventListener("click",event=>{
+    if(event.target?.id==="tradeNoteTemplateModal") closeTradeNoteTemplateManager();
+  });
+  document.addEventListener("submit",event=>{
+    if(event.target?.id==="noteTemplateEditorForm"){
+      event.preventDefault();saveTradeNoteTemplateEditor();
+    }
+  });
 }
 
 function renderStandardFormFields() {
@@ -2004,6 +2463,7 @@ function collectTradeData() {
     totalCharges:calculated.totalCharges,
     netPL:calculated.netPL,
     notes:getFormValue("notes"),
+    noteTemplate:collectTradeNoteTemplateSnapshot(),
     customValues:getCustomFieldValues(),
     attachments:currentAttachments,
     updatedAt:new Date().toISOString()
@@ -2020,7 +2480,8 @@ function validateTradeFormBeforeSave() {
   controls.forEach(control => {
     const type = String(control.type || "").toLowerCase();
     if (control.disabled || type === "hidden" || control.readOnly) return;
-    if (type === "file") return;
+    if (type === "file" || control.id === "tradeNoteTemplateSelect" || control.hasAttribute("data-note-template-answer")) return;
+    if (control.id === "notes") return;
 
     const label = control.closest("label");
     const labelText = label?.firstChild?.textContent?.trim() ||
@@ -2030,6 +2491,24 @@ function validateTradeFormBeforeSave() {
 
     if (!String(control.value || "").trim()) missing.push(labelText.replace(/\s+\(₹\)$/, ""));
   });
+
+  const freeNotes = String(getFormValue("notes") || "").trim();
+  const selectedTemplate = getSelectedTradeNoteTemplate();
+  const templateAnswers = collectCurrentTradeNoteTemplateAnswers();
+  const hasTemplateAnswer = Object.values(templateAnswers).some(value => {
+    if (Array.isArray(value)) return value.some(item => String(item).trim());
+    return String(value ?? "").trim() !== "";
+  });
+  if (!freeNotes && !hasTemplateAnswer) missing.push("Notes or at least one template answer");
+
+  if (selectedTemplate) {
+    selectedTemplate.questions.forEach(question => {
+      if (!question.required) return;
+      const value = templateAnswers[question.id];
+      const filled = Array.isArray(value) ? value.length > 0 : String(value ?? "").trim() !== "";
+      if (!filled) missing.push("Template: " + question.label);
+    });
+  }
 
   // Keep the normal Add Trade attachment requirement unchanged. Data Quality
   // edits may correct an older record that has no attachment; do not force an
@@ -2115,7 +2594,11 @@ async function saveTrade(event) {
 }
 
 function resetForm() {
+  selectedNoteTemplateId = "";
+  selectedNoteTemplateAnswers = {};
+  selectedNoteTemplateSnapshot = null;
   $("tradeForm")?.reset();
+  renderTradeNoteTemplateQuestions();
   dataQualityEditMode = false;
   dataQualityReturnCategory = null;
   editingTradeId = null;
@@ -2142,7 +2625,12 @@ function editTrade(id) {
 
   editingTradeId = id;
   currentMode = trade.mode || "intraday";
+  selectedNoteTemplateId = String(trade.noteTemplate?.id || "");
+  selectedNoteTemplateAnswers = deepClone(trade.noteTemplate?.answers || {});
+  selectedNoteTemplateSnapshot = trade.noteTemplate ? deepClone(trade.noteTemplate) : null;
+  currentAttachments = Array.isArray(trade.attachments) ? [...trade.attachments] : [];
   setTradingMode(currentMode);
+  showSection("tradeFormSection");
 
   const mapping = {
     tradeDate:trade.date,
@@ -2164,27 +2652,22 @@ function editTrade(id) {
     extraSellCharge:trade.extraSellCharge || "",
     notes:trade.notes
   };
-
   Object.entries(mapping).forEach(([key,value]) => {
     if ($(key)) $(key).value = value ?? "";
   });
-
   if ($("tradeId")) $("tradeId").value = trade.id;
 
-  currentAttachments = Array.isArray(trade.attachments)
-    ? [...trade.attachments] : [];
-
   renderCustomFormFields();
-
   fields.filter(field => (field.mode || "intraday") === currentMode).forEach(field => {
     const element = $("custom_" + field.id);
     if (element) element.value = trade.customValues?.[field.id] ?? "";
   });
-
+  const templateSelect = $("tradeNoteTemplateSelect");
+  if (templateSelect) templateSelect.value = selectedNoteTemplateId;
+  renderTradeNoteTemplateQuestions();
   calculateTrade();
   if ($("tradeFormTitle")) $("tradeFormTitle").textContent = dataQualityEditMode ? "Fix Data Quality Issue" : "Edit Trade";
   if ($("saveTradeBtn")) $("saveTradeBtn").textContent = dataQualityEditMode ? "Save Changes" : "Update Trade";
-  showSection("tradeFormSection");
 }
 
 async function removeTrade(id) {
@@ -2697,6 +3180,9 @@ function renderTradeDetailsView(trade) {
 
   const fieldsForView = getAllJournalFields();
   const rows = fieldsForView.map(field => [field.label,formatJournalValue(field,trade)]);
+  if (trade.noteTemplate && typeof trade.noteTemplate === "object") {
+    rows.push(["Notes Template",formatTradeNoteTemplateSummary(trade.noteTemplate)]);
+  }
   rows.push(["Chart / Contract Attachments",attachmentSummary(trade)]);
 
   content.innerHTML = `
@@ -7327,6 +7813,7 @@ async function createDriveBackupData() {
     backupDate:new Date().toISOString(),
     trades,
     fields,
+    noteTemplates:sanitizeNoteTemplates(noteTemplates),
     corporateActions,
     tradeActivities,
     tradeHistory,
@@ -7361,6 +7848,14 @@ function validateBackup(data) {
   if (!Array.isArray(data.fields)) {
     throw new Error("Backup does not contain a valid fields list.");
   }
+  if (data.noteTemplates !== undefined && !Array.isArray(data.noteTemplates)) {
+    throw new Error("Backup does not contain a valid custom note templates list.");
+  }
+  (data.noteTemplates || []).forEach((template,index) => {
+    if (!template || typeof template !== "object" || !template.id || !String(template.name || "").trim() || !Array.isArray(template.questions)) {
+      throw new Error("Invalid custom note template at row " + (index + 1));
+    }
+  });
   if (data.reports !== undefined &&
       (!data.reports || typeof data.reports !== "object" ||
        Array.isArray(data.reports))) {
@@ -7634,6 +8129,18 @@ async function applyFullBackupToDatabase(data) {
     brokerData.columnStyles = {0:os[0]||{},1:os[2]||{},2:os[1]||{}};
   }
   writeJSON(BROKER_DATA_KEY, brokerData);
+
+  if (Array.isArray(data.noteTemplates)) {
+    const previousTemplates = noteTemplates;
+    noteTemplates = sanitizeNoteTemplates(data.noteTemplates);
+    try {
+      writeJSON(NOTE_TEMPLATES_KEY,noteTemplates);
+    } catch(error) {
+      noteTemplates = previousTemplates;
+      console.warn("Trade data was restored, but custom note templates could not be saved to browser storage.",error);
+      showToast("Backup restored. Custom templates were not updated because browser storage is full.");
+    }
+  }
 
   if (restoredModeSettings) {
     const completeModeSettings = {};
@@ -8582,6 +9089,7 @@ function setupEventListeners() {
   updateHistoryButtons();
   setupPeriodOverview();
   setupPeriodCompareEvents();
+  setupTradeNoteTemplateEvents();
 
   // Delegated actions: remain active after dynamic HTML rendering.
   document.addEventListener("click",event => {
@@ -9016,7 +9524,8 @@ function exportImportCounts(data){
     trades:Array.isArray(data?.trades)?data.trades.length:0,
     journalNotes:Array.isArray(data?.tradeActivities)?data.tradeActivities.length:0,
     reports:Object.values(data?.reports||{}).reduce((n,value)=>n+(Array.isArray(value)?value.length:0),0),
-    customFields:Array.isArray(data?.fields)?data.fields.length:0
+    customFields:Array.isArray(data?.fields)?data.fields.length:0,
+    noteTemplates:Array.isArray(data?.noteTemplates)?data.noteTemplates.length:0
   };
 }
 
@@ -9029,6 +9538,7 @@ function renderImportPreview(data){
     `${counts.journalNotes.toLocaleString()} Trading Activities`,
     `${counts.reports.toLocaleString()} Report records`,
     `${counts.customFields.toLocaleString()} Custom Fields`,
+    `${counts.noteTemplates.toLocaleString()} Custom Note Templates`,
     `${(Array.isArray(data?.corporateActions)?data.corporateActions.length:0).toLocaleString()} Corporate Actions`,
     `${(Array.isArray(data?.tradeHistory)?data.tradeHistory.length:0).toLocaleString()} Trade History entries`
   ].map(text=>`<li>${safeText(text)}</li>`).join("");
@@ -9146,6 +9656,7 @@ function buildMergedLocalBackup(incoming){
     columnSettings:getFieldSettings(),
     modeFieldSettings:readJSON(MODE_SETTINGS_KEY,{}),
     legacyFieldSettings:readJSON(SETTINGS_KEY,{}),
+    noteTemplates:sanitizeNoteTemplates(noteTemplates),
     brokerData
   };
   const merged={...incoming};
@@ -9159,6 +9670,7 @@ function buildMergedLocalBackup(incoming){
   merged.columnSettings=mergeNestedBackupValue(current.columnSettings,incoming.columnSettings||{});
   merged.modeFieldSettings=mergeNestedBackupValue(current.modeFieldSettings,incoming.modeFieldSettings||{});
   merged.legacyFieldSettings=mergeNestedBackupValue(current.legacyFieldSettings,incoming.legacyFieldSettings||{});
+  merged.noteTemplates=mergeUniqueRecords(current.noteTemplates,incoming.noteTemplates||[]);
   merged.brokerData=mergeBrokerBackupData(current.brokerData,incoming.brokerData);
   return merged;
 }
@@ -9185,6 +9697,7 @@ async function runLocalTradeBookImport(){
         `Trading Activities: ${currentCounts.notes.toLocaleString()}`,
         `Reports: ${currentCounts.reports.toLocaleString()}`,
         `Custom Fields: ${currentCounts.fields.toLocaleString()}`,
+        `Custom Note Templates: ${noteTemplates.length.toLocaleString()}`,
         `Import mode: ${strategy==="merge"?"Merge":"Replace"}`
       ].map(text=>`<li>${safeText(text)}</li>`).join("");
     }
@@ -9295,6 +9808,9 @@ async function ensureTradeBookStarted(user=auth?.currentUser){
     databaseReady=false;
     databaseReadyPromise=null;
     trades=[]; fields=[]; corporateActions=[]; tradeActivities=[]; tradeHistory=[];
+    noteTemplates=[]; selectedNoteTemplateId=""; selectedNoteTemplateAnswers={}; selectedNoteTemplateSnapshot=null;
+    noteTemplateEditorDraft=null; noteTemplateModalPage="list"; noteTemplatePreviewId="";
+    $("tradeNoteTemplateModal")?.classList.add("hidden");
     tradeHistoryUiState={tab:"all",page:"list",selectedId:null,search:""};
     tradingActivityUiState={mode:null,screen:"list",view:"all",listFilter:"all",tradeId:null,formType:"buy",editId:null};
     tradeActivityDetailTradeId=null;
@@ -9348,6 +9864,9 @@ function lockTradeBookDataContext(){
   legacyDataOwnerUid=null;
   activeDatabaseName=DB_NAME;
   trades=[]; fields=[]; corporateActions=[]; tradeActivities=[]; tradeHistory=[];
+  noteTemplates=[]; selectedNoteTemplateId=""; selectedNoteTemplateAnswers={}; selectedNoteTemplateSnapshot=null;
+  noteTemplateEditorDraft=null; noteTemplateModalPage="list"; noteTemplatePreviewId="";
+  $("tradeNoteTemplateModal")?.classList.add("hidden");
   tradeHistoryUiState={tab:"all",page:"list",selectedId:null,search:""};
   tradingActivityUiState={mode:null,screen:"list",view:"all",listFilter:"all",tradeId:null,formType:"buy",editId:null};
   tradeActivityDetailTradeId=null;

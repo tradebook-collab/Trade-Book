@@ -99,9 +99,9 @@ try {
 
 
 
-/* TradeBook PWA Service Worker - v27 Local Export & Import update */
-const CACHE_NAME = "tradebook-pwa-v32-app-health-monitor";
-const BUILD = "20261210-app-health-monitor-v1";
+/* TradeBook PWA Service Worker - v33 Trade Notes Templates update */
+const CACHE_NAME = "tradebook-pwa-v33-trade-notes-templates";
+const BUILD = "20261210-trade-notes-templates-v1";
 const APP_SHELL = [
   "./",
   "./index.html",
