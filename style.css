@@ -3446,3 +3446,47 @@ button.health-check-item:active{border-color:#209dff}
   .note-template-modal-actions>*{flex:1 1 120px}
   .note-template-manager-actions button{flex:1 1 auto}
 }
+
+
+/* Trade Notes Templates v2: compact launcher, modal chooser and answer controls */
+.trade-note-template-block{display:grid;gap:10px;min-width:0}
+.trade-note-template-launch{width:100%;min-height:48px;display:flex;align-items:center;justify-content:center;gap:10px;border-color:#2388d9;background:linear-gradient(135deg,#102c49,#14263d);font-weight:700}
+.trade-note-template-launch-arrow{margin-left:auto;font-size:24px;line-height:1;color:#9bc8f8}
+.trade-note-template-selected-summary{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;border:1px solid #28517b;border-radius:10px;background:#10233a;min-width:0}
+.trade-note-template-selected-summary.hidden{display:none}
+.trade-note-template-summary-copy{display:grid;gap:3px;min-width:0}
+.trade-note-template-summary-copy strong{color:#e5f1ff;font-size:13px;overflow-wrap:anywhere}
+.trade-note-template-summary-copy small{color:#9bb0c9;font-size:11px;line-height:1.4}
+.trade-note-template-summary-actions{display:flex;gap:6px;flex-wrap:wrap;flex-shrink:0}
+.trade-note-template-summary-actions button{padding:6px 9px;font-size:11px}
+.note-template-catalog-tabs{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin:12px 0}
+.note-template-catalog-tabs button{min-height:42px;border:1px solid var(--border);border-radius:9px;background:#102139;color:var(--muted);font-weight:700;padding:8px}
+.note-template-catalog-tabs button.active{color:#fff;border-color:#168cf2;background:#0876d7}
+.note-template-catalog-list{display:grid;gap:8px;max-height:56vh;overflow:auto;padding-right:2px}
+.note-template-catalog-card{display:flex;width:100%;align-items:center;justify-content:space-between;gap:12px;text-align:left;padding:12px;background:var(--panel2);border:1px solid var(--border);border-radius:10px;color:var(--text)}
+.note-template-catalog-card:active{border-color:#28a7ff;background:#122b45}
+.note-template-catalog-copy{display:grid;gap:4px;min-width:0}
+.note-template-catalog-copy strong{font-size:14px;overflow-wrap:anywhere}
+.note-template-catalog-copy small{font-size:11px;color:var(--muted);line-height:1.4}
+.note-template-catalog-copy em{font-style:normal;color:#69bbff;font-size:10px}
+.note-template-current-selection{display:grid;gap:5px;padding:10px 12px;border:1px solid #2372b7;border-radius:9px;background:#0d2844}
+.note-template-current-selection span{font-size:10px;color:#8eb5d8;text-transform:uppercase;letter-spacing:.04em}
+.note-template-current-selection strong{font-size:14px;color:#fff}
+.note-template-current-selection button{justify-self:start;padding:5px 9px;border:1px solid #2c81c9;border-radius:7px;background:#12395d;color:#cde8ff;font-size:11px}
+.note-template-question-instructions{margin:0 0 10px;padding:9px 11px;border:1px solid #28517b;border-radius:8px;background:#10243b;color:#aac0d8;font-size:12px;line-height:1.5}
+.note-template-question-instructions strong{color:#e7f3ff}
+.note-template-choice-toggle{min-width:72px;min-height:39px;padding:8px 12px;border:1px solid #38516d;border-radius:22px;background:#12253c;color:#d9e7f7;font-size:12px;font-weight:600}
+.note-template-choice-toggle.is-selected{border-color:#18ba66;background:#0d663d;color:#fff;box-shadow:0 0 0 1px rgba(34,197,94,.2) inset}
+.note-template-question.has-error{border-color:#e05263;box-shadow:0 0 0 1px rgba(224,82,99,.15)}
+.note-template-answer-error{margin-top:7px;color:#fecaca;line-height:1.45}
+.note-template-answer-actions{position:sticky;bottom:-13px;padding:10px 0 2px;background:linear-gradient(180deg,rgba(12,25,42,.92),#0c192a 45%);z-index:2}
+.note-template-answer-actions button{min-height:44px;flex:1 1 120px}
+.note-template-manager-list{max-height:55vh}
+@media(max-width:560px){
+ .trade-note-template-selected-summary{align-items:flex-start;flex-direction:column}
+ .trade-note-template-summary-actions{width:100%}
+ .trade-note-template-summary-actions button{flex:1}
+ .note-template-catalog-card{padding:11px}
+ .note-template-choice-toggle{min-width:70px;flex:1 1 auto}
+ .note-template-answer-actions{bottom:-13px}
+}
