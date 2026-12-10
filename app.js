@@ -10,63 +10,80 @@ const $ = id => document.getElementById(id);
 
 /* ==========================================
    TRADE BOOK GLOBAL LOADING CONTROLLER
-   - Shows for every meaningful app action, including very short actions.
-   - Waits for related fetch/XHR/IndexedDB work when it was started by an action.
-   - Does not change application data or the IndexedDB schema.
+   Show the full-screen loading page only when an operation lasts >250ms.
+   Very short actions complete without flashing the overlay.
+   Existing application data and IndexedDB schema are not changed.
 ========================================== */
 window.TradeBookLoading = (() => {
   const overlay = document.getElementById("tradebookLoadingScreen");
   if (!overlay) return { begin(){}, finishInitial(){}, isVisible(){ return false; } };
 
-  const MIN_VISIBLE_MS = 360;
-  const RECENT_ACTION_WINDOW_MS = 2500;
+  const SHOW_AFTER_MS = 250;
+  const MIN_VISIBLE_MS = 280;
+  const RECENT_ACTION_WINDOW_MS = 3000;
   let initialPending = true;
   let activeAsyncOperations = 0;
-  let visibleUntil = 0;
   let recentActionUntil = 0;
+  let shownAt = 0;
+  let showTimer = null;
   let hideTimer = null;
+  let displayed = false;
 
   function show() {
+    if (displayed) return;
+    displayed = true;
+    shownAt = Date.now();
     overlay.classList.remove("is-hidden");
     overlay.classList.add("is-visible");
     overlay.setAttribute("aria-hidden", "false");
   }
 
   function hide() {
+    if (!displayed) return;
+    displayed = false;
     overlay.classList.remove("is-visible");
     overlay.classList.add("is-hidden");
     overlay.setAttribute("aria-hidden", "true");
   }
 
-  function scheduleHide() {
-    if (hideTimer) clearTimeout(hideTimer);
-    const wait = Math.max(0, visibleUntil - Date.now());
-    hideTimer = setTimeout(() => {
-      if (initialPending || activeAsyncOperations > 0) {
-        hideTimer = setTimeout(scheduleHide, 180);
-        return;
-      }
-      const remaining = visibleUntil - Date.now();
-      if (remaining > 0) {
-        hideTimer = setTimeout(scheduleHide, remaining);
-        return;
-      }
-      hide();
-    }, wait);
+  function cancelShowTimer() {
+    if (showTimer) clearTimeout(showTimer);
+    showTimer = null;
   }
 
+  function scheduleShow() {
+    if (displayed || showTimer) return;
+    showTimer = setTimeout(() => {
+      showTimer = null;
+      if (initialPending || activeAsyncOperations > 0) show();
+    }, SHOW_AFTER_MS);
+  }
+
+  function scheduleHide() {
+    if (initialPending || activeAsyncOperations > 0) return;
+    cancelShowTimer();
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = null;
+    if (!displayed) return;
+    const remaining = Math.max(0, MIN_VISIBLE_MS - (Date.now() - shownAt));
+    hideTimer = setTimeout(() => {
+      hideTimer = null;
+      if (initialPending || activeAsyncOperations > 0) return;
+      hide();
+    }, remaining);
+  }
+
+  // Called at the beginning of a user-initiated action or page transition.
+  // It starts a 250ms grace period; only tracked work still active afterwards
+  // will make the loading screen visible.
   function begin() {
-    const now = Date.now();
-    recentActionUntil = Math.max(recentActionUntil, now + RECENT_ACTION_WINDOW_MS);
-    visibleUntil = Math.max(visibleUntil, now + MIN_VISIBLE_MS);
-    show();
-    scheduleHide();
+    recentActionUntil = Math.max(recentActionUntil, Date.now() + RECENT_ACTION_WINDOW_MS);
+    scheduleShow();
   }
 
   function finishInitial() {
     if (!initialPending) return;
     initialPending = false;
-    visibleUntil = Math.max(visibleUntil, Date.now() + 180);
     scheduleHide();
   }
 
@@ -74,7 +91,9 @@ window.TradeBookLoading = (() => {
     const shouldTrack = initialPending || Date.now() <= recentActionUntil;
     if (!shouldTrack) return null;
     activeAsyncOperations += 1;
-    show();
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = null;
+    scheduleShow();
     let finished = false;
     return () => {
       if (finished) return;
@@ -84,18 +103,6 @@ window.TradeBookLoading = (() => {
     };
   }
 
-  function trackPromise(promise) {
-    const finish = beginAsyncOperation();
-    if (!finish) return promise;
-    return Promise.resolve(promise).then(
-      value => { finish(); return value; },
-      error => { finish(); throw error; }
-    );
-  }
-
-  // Track promises returned directly from UI event handlers too. This covers
-  // longer local work (for example PDF processing) even when it is not waiting
-  // on a network request or IndexedDB transaction.
   const trackedEventTypes = new Set(["click", "submit", "change"]);
   const nativeAddEventListener = EventTarget.prototype.addEventListener;
   const nativeRemoveEventListener = EventTarget.prototype.removeEventListener;
@@ -156,15 +163,9 @@ window.TradeBookLoading = (() => {
     return nativeRemoveEventListener.call(this, type, wrapped, options);
   };
 
-  // App startup remains covered until Firebase decides whether to show the
-  // login gate or the signed-in workspace.
   document.addEventListener("click", event => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || target.closest("#tradebookLoadingScreen")) return;
-
-    // Do not cover the keyboard/native picker while the user is merely focusing
-    // a text field, selecting a file/color, or opening a select. Their actual
-    // value change is handled below.
     if (target.closest('input[type="file"],input[type="color"]')) return;
     const editable = target.closest(
       'input:not([type="button"]):not([type="submit"]):not([type="reset"]):not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="color"]), textarea, select, [contenteditable="true"]'
@@ -172,9 +173,6 @@ window.TradeBookLoading = (() => {
     if (editable) return;
     const label = target.closest("label");
     if (label && label.querySelector("input,select,textarea")) return;
-
-    // All remaining page clicks represent navigation, a button/action, a
-    // spreadsheet/chart selection, or a close/open interaction.
     begin();
   }, true);
 
@@ -183,16 +181,13 @@ window.TradeBookLoading = (() => {
     if (!(target instanceof Element)) return;
     if (target.matches('select,input[type="checkbox"],input[type="radio"],input[type="file"],input[type="color"],input[type="date"],input[type="month"],input[type="datetime-local"],input[type="range"]')) begin();
   }, true);
-
-  document.addEventListener("submit", () => begin(), true);
+  document.addEventListener("submit", begin, true);
   window.addEventListener("popstate", begin);
   window.addEventListener("hashchange", begin);
   document.addEventListener("keydown", event => {
     if (event.key === "Escape") begin();
   }, true);
 
-  // Hold the screen for relevant network calls triggered by startup or a
-  // recent user action. Background requests do not independently open it.
   if (typeof window.fetch === "function" && !window.__tradeBookLoadingFetchWrapped) {
     const originalFetch = window.fetch.bind(window);
     window.fetch = function(...args) {
@@ -209,7 +204,6 @@ window.TradeBookLoading = (() => {
     window.__tradeBookLoadingFetchWrapped = true;
   }
 
-  // Firebase compatibility builds may use XMLHttpRequest instead of fetch.
   if (window.XMLHttpRequest && !XMLHttpRequest.prototype.__tradeBookLoadingWrapped) {
     const originalSend = XMLHttpRequest.prototype.send;
     XMLHttpRequest.prototype.send = function(...args) {
@@ -221,8 +215,6 @@ window.TradeBookLoading = (() => {
     XMLHttpRequest.prototype.__tradeBookLoadingWrapped = true;
   }
 
-  // Track IndexedDB transactions without changing stores, keys, versions,
-  // records, or the existing TradeLedgerDB database.
   if (window.IDBDatabase && !IDBDatabase.prototype.__tradeBookLoadingWrapped) {
     const originalTransaction = IDBDatabase.prototype.transaction;
     IDBDatabase.prototype.transaction = function(...args) {
@@ -238,10 +230,13 @@ window.TradeBookLoading = (() => {
     IDBDatabase.prototype.__tradeBookLoadingWrapped = true;
   }
 
+  // Initial navigation uses the same 250ms threshold as later actions.
+  scheduleShow();
+
   return {
     begin,
     finishInitial,
-    isVisible() { return overlay.classList.contains("is-visible"); }
+    isVisible() { return displayed; }
   };
 })();
 
@@ -2393,6 +2388,7 @@ function countManualTradeResults(list) {
 }
 
 function renderModeDashboard(mode) {
+  if (typeof customDashboardApplyToSection === "function" && customDashboardApplyToSection(mode)) return;
   const list = trades.filter(trade => (trade.mode || "intraday") === mode);
   const total = list.length;
   const gross = list.reduce((s,t) => s + numberValue(t.grossPL),0);
@@ -2418,6 +2414,653 @@ function renderModeDashboard(mode) {
   const netEl = $(`${prefix}DashNetPL`);
   if (netEl) netEl.className = net >= 0 ? "profit" : "loss";
 }
+
+
+
+/* ==========================================
+   CUSTOM DASHBOARD BUILDER
+   Separate configuration for Intraday, Swing and Long-Term.
+   Saves only account-scoped dashboard presentation settings. It does not
+   rewrite trades, manual Win/Loss results, P&L values or IndexedDB records.
+========================================== */
+const CUSTOM_DASHBOARD_STORAGE_KEY = "TradeBookCustomDashboardSettings";
+const CUSTOM_DASHBOARD_WIDGETS = [
+  {key:"totalTrades",label:"Total Trades",group:"Performance",kind:"metric",format:"number",icon:"▦",description:"All recorded trades for this trading type."},
+  {key:"winningTrades",label:"Winning Trades",group:"Performance",kind:"metric",format:"number",icon:"↗",description:"Trades manually marked Win."},
+  {key:"losingTrades",label:"Losing Trades",group:"Performance",kind:"metric",format:"number",icon:"↘",description:"Trades manually marked Loss."},
+  {key:"breakevenTrades",label:"Breakeven Trades",group:"Performance",kind:"metric",format:"number",icon:"＝",description:"Trades manually marked Breakeven."},
+  {key:"unmarkedTrades",label:"Unmarked Results",group:"Performance",kind:"metric",format:"number",icon:"…",description:"Trades without a manual Win/Loss result."},
+  {key:"winRate",label:"Win Rate",group:"Performance",kind:"metric",format:"percent",icon:"◎",description:"Manually marked wins divided by total trades."},
+  {key:"lossRate",label:"Loss Rate",group:"Performance",kind:"metric",format:"percent",icon:"◉",description:"Manually marked losses divided by total trades."},
+  {key:"grossProfit",label:"Gross Profit",group:"Profit & Loss",kind:"metric",format:"money",icon:"＋",description:"Sum of positive Gross P&L values."},
+  {key:"grossLoss",label:"Gross Loss",group:"Profit & Loss",kind:"metric",format:"money",icon:"−",description:"Absolute sum of negative Gross P&L values."},
+  {key:"netProfit",label:"Net Profit / Loss",group:"Profit & Loss",kind:"metric",format:"moneySigned",icon:"₹",description:"Sum of recorded Net P&L values."},
+  {key:"totalCharges",label:"Total Charges",group:"Profit & Loss",kind:"metric",format:"money",icon:"⌑",description:"Sum of recorded trade charges."},
+  {key:"averageProfit",label:"Average Profit / Winning Trade",group:"Profit & Loss",kind:"metric",format:"money",icon:"↗",description:"Average positive Net P&L for manually marked wins."},
+  {key:"averageLoss",label:"Average Loss / Losing Trade",group:"Profit & Loss",kind:"metric",format:"money",icon:"↘",description:"Average absolute negative Net P&L for manually marked losses."},
+  {key:"profitFactor",label:"Profit Factor",group:"Profit & Loss",kind:"metric",format:"factor",icon:"ƒ",description:"Gross Profit divided by Gross Loss."},
+  {key:"bestTrade",label:"Best Trade",group:"Trade Quality",kind:"metric",format:"moneySigned",icon:"★",description:"Highest recorded Net P&L trade."},
+  {key:"worstTrade",label:"Worst Trade",group:"Trade Quality",kind:"metric",format:"moneySigned",icon:"☆",description:"Lowest recorded Net P&L trade."},
+  {key:"averageRiskReward",label:"Average Risk / Reward",group:"Trade Quality",kind:"metric",format:"factor",icon:"⚖",description:"Average parsed Risk / Reward field where it is recorded."},
+  {key:"averageHoldingDays",label:"Average Holding Period",group:"Trade Quality",kind:"metric",format:"days",icon:"◷",description:"Average difference between trade date and exit date where both exist."},
+  {key:"averageTradesPerMonth",label:"Average Trades / Month",group:"Trade Quality",kind:"metric",format:"decimal",icon:"▤",description:"Average number of recorded trades per active calendar month."},
+  {key:"totalCapital",label:"Total Capital Recorded",group:"Capital & Risk",kind:"metric",format:"money",icon:"▣",description:"Sum of Capital fields recorded on trades."},
+  {key:"averageCapital",label:"Average Capital / Trade",group:"Capital & Risk",kind:"metric",format:"money",icon:"◫",description:"Average of non-zero Capital fields recorded on trades."},
+  {key:"maxDrawdown",label:"Maximum Drawdown",group:"Capital & Risk",kind:"metric",format:"money",icon:"⌄",description:"Largest peak-to-trough decline in cumulative recorded Net P&L, starting at zero."},
+  {key:"longestWinStreak",label:"Longest Winning Streak",group:"Trading Behaviour",kind:"metric",format:"number",icon:"⇈",description:"Longest consecutive sequence of manually marked wins."},
+  {key:"longestLossStreak",label:"Longest Losing Streak",group:"Trading Behaviour",kind:"metric",format:"number",icon:"⇊",description:"Longest consecutive sequence of manually marked losses."},
+  {key:"equityCurve",label:"Equity Curve",group:"Charts & Analysis",kind:"chart",chart:"equity",icon:"⌁",description:"Cumulative Net P&L in date order."},
+  {key:"dailyPnl",label:"Daily P&L",group:"Charts & Analysis",kind:"chart",chart:"daily",icon:"▥",description:"Net P&L grouped by performance date."},
+  {key:"monthlyPnl",label:"Monthly P&L",group:"Charts & Analysis",kind:"chart",chart:"monthly",icon:"▥",description:"Net P&L grouped by month."},
+  {key:"yearlyPnl",label:"Yearly P&L",group:"Charts & Analysis",kind:"chart",chart:"yearly",icon:"▥",description:"Net P&L grouped by year."},
+  {key:"winLossDistribution",label:"Win / Loss Distribution",group:"Charts & Analysis",kind:"chart",chart:"distribution",icon:"◒",description:"Counts from manually marked Win, Loss and Breakeven results."},
+  {key:"tradingActivity",label:"Trading Activity",group:"Charts & Analysis",kind:"chart",chart:"activity",icon:"▦",description:"Trade counts grouped by month."},
+  {key:"recentTrades",label:"Recent Trades",group:"Trade History",kind:"list",icon:"☷",description:"Latest recorded trades for this trading type."},
+  {key:"monthlySummary",label:"Monthly Summary",group:"Trade History",kind:"list",icon:"▤",description:"Net P&L and trade count for recent months."}
+];
+
+const CUSTOM_DASHBOARD_ACCENTS = [
+  {key:"blue",label:"Blue",value:"#3b82f6"},
+  {key:"cyan",label:"Cyan",value:"#119cff"},
+  {key:"green",label:"Green",value:"#22c55e"},
+  {key:"purple",label:"Purple",value:"#a78bfa"},
+  {key:"orange",label:"Orange",value:"#f59e0b"},
+  {key:"red",label:"Red",value:"#ef4444"}
+];
+const CUSTOM_DASHBOARD_DEFAULT_SELECTION = ["totalTrades","winningTrades","losingTrades","winRate","lossRate","grossProfit","totalCharges","netProfit"];
+let customDashboardState = { page:"types", mode:"intraday", tab:"widgets", draft:null, draggedKey:"", returnView:null };
+
+function customDashboardTypeLabel(mode){
+  return mode === "swing" ? "Swing Trading" : mode === "longterm" ? "Long-Term Trading" : "Intraday Trading";
+}
+function customDashboardDefaultConfig(mode){
+  const name = mode === "swing" ? "My Swing Dashboard" : mode === "longterm" ? "My Long-Term Dashboard" : "My Intraday Dashboard";
+  const spans = {};
+  CUSTOM_DASHBOARD_WIDGETS.forEach(widget => {
+    if(widget.kind === "chart" || widget.kind === "list") spans[widget.key] = 2;
+  });
+  return {
+    dashboardName:name,
+    selectedWidgets:[...CUSTOM_DASHBOARD_DEFAULT_SELECTION],
+    order:[...CUSTOM_DASHBOARD_DEFAULT_SELECTION],
+    columns:2,
+    widgetSpans:spans,
+    cardStyle:"default",
+    accent:"blue",
+    chartStyle:"line",
+    showIcons:true,
+    showBorders:true,
+    compactMode:false,
+    enabled:false
+  };
+}
+function customDashboardNormalizeConfig(source, mode){
+  const base = customDashboardDefaultConfig(mode);
+  const input = source && typeof source === "object" ? source : {};
+  const validKeys = new Set(CUSTOM_DASHBOARD_WIDGETS.map(widget => widget.key));
+  const selected = Array.isArray(input.selectedWidgets) ? input.selectedWidgets.filter(key => validKeys.has(key)) : base.selectedWidgets;
+  const uniqueSelected = [...new Set(selected)];
+  const rawOrder = Array.isArray(input.order) ? input.order.filter(key => validKeys.has(key) && uniqueSelected.includes(key)) : uniqueSelected;
+  const order = [...new Set(rawOrder)];
+  uniqueSelected.forEach(key => { if(!order.includes(key)) order.push(key); });
+  const rawSpans = input.widgetSpans && typeof input.widgetSpans === "object" ? input.widgetSpans : {};
+  const widgetSpans = {};
+  order.forEach(key => { widgetSpans[key] = [1,2,3].includes(Number(rawSpans[key])) ? Number(rawSpans[key]) : (base.widgetSpans[key] || 1); });
+  const allowedCards = ["default","elevated","glass","border"];
+  const allowedAccents = CUSTOM_DASHBOARD_ACCENTS.map(item => item.key);
+  const allowedCharts = ["line","bar","area","mixed"];
+  return {
+    dashboardName:String(input.dashboardName || base.dashboardName).trim().slice(0,60) || base.dashboardName,
+    selectedWidgets:uniqueSelected,
+    order,
+    columns:[1,2,3].includes(Number(input.columns)) ? Number(input.columns) : base.columns,
+    widgetSpans,
+    cardStyle:allowedCards.includes(input.cardStyle) ? input.cardStyle : base.cardStyle,
+    accent:allowedAccents.includes(input.accent) ? input.accent : base.accent,
+    chartStyle:allowedCharts.includes(input.chartStyle) ? input.chartStyle : base.chartStyle,
+    showIcons:input.showIcons !== false,
+    showBorders:input.showBorders !== false,
+    compactMode:input.compactMode === true,
+    enabled:input.enabled === true
+  };
+}
+function customDashboardReadAllSettings(){
+  const saved = readJSON(CUSTOM_DASHBOARD_STORAGE_KEY,{});
+  return saved && typeof saved === "object" && !Array.isArray(saved) ? saved : {};
+}
+function customDashboardLoadConfig(mode){
+  const saved = customDashboardReadAllSettings();
+  return customDashboardNormalizeConfig(saved[mode],mode);
+}
+function customDashboardPersist(mode, config){
+  const all = customDashboardReadAllSettings();
+  all[mode] = customDashboardNormalizeConfig({...config,enabled:true},mode);
+  writeJSON(CUSTOM_DASHBOARD_STORAGE_KEY,all);
+  return all[mode];
+}
+function customDashboardResetSaved(mode){
+  const all = customDashboardReadAllSettings();
+  delete all[mode];
+  writeJSON(CUSTOM_DASHBOARD_STORAGE_KEY,all);
+}
+function customDashboardWidget(key){
+  return CUSTOM_DASHBOARD_WIDGETS.find(widget => widget.key === key) || null;
+}
+function customDashboardModeTradeDate(trade, mode){
+  if(mode === "swing" || mode === "longterm"){
+    return String(trade.exitDate || trade.customValues?.exitDate || trade.customValues?.exit_date || trade.date || "").slice(0,10);
+  }
+  return String(trade.date || "").slice(0,10);
+}
+function customDashboardRiskRewardValue(trade){
+  const raw = trade.riskReward ?? trade.customValues?.riskReward ?? trade.customValues?.risk_reward ?? "";
+  const text = String(raw).trim();
+  if(!text) return null;
+  const pair = text.match(/([0-9]*\.?[0-9]+)\s*[:/]\s*([0-9]*\.?[0-9]+)/);
+  if(pair){
+    const risk = Number(pair[1]), reward = Number(pair[2]);
+    return risk > 0 && reward >= 0 ? reward/risk : null;
+  }
+  const numeric = Number(text);
+  return Number.isFinite(numeric) && numeric > 0 ? numeric : null;
+}
+function customDashboardSummarize(mode){
+  const list = trades.filter(trade => String(trade.mode || "intraday").toLowerCase() === mode);
+  const chronological = list.slice().sort((a,b) => customDashboardModeTradeDate(a,mode).localeCompare(customDashboardModeTradeDate(b,mode)) || String(a.voucherNumber||"").localeCompare(String(b.voucherNumber||"")));
+  const results = list.map(getManualTradeResult);
+  const wins = list.filter(trade => getManualTradeResult(trade) === "win");
+  const losses = list.filter(trade => getManualTradeResult(trade) === "loss");
+  const breakevens = list.filter(trade => getManualTradeResult(trade) === "breakeven");
+  const unmarked = list.filter(trade => getManualTradeResult(trade) === "unmarked");
+  const grossProfit = list.reduce((sum,trade) => sum + Math.max(0,numberValue(trade.grossPL)),0);
+  const grossLoss = list.reduce((sum,trade) => sum + Math.abs(Math.min(0,numberValue(trade.grossPL))),0);
+  const netProfit = list.reduce((sum,trade) => sum + numberValue(trade.netPL),0);
+  const totalCharges = list.reduce((sum,trade) => sum + numberValue(trade.totalCharges),0);
+  const winNet = wins.reduce((sum,trade) => sum + Math.max(0,numberValue(trade.netPL)),0);
+  const lossNet = losses.reduce((sum,trade) => sum + Math.abs(Math.min(0,numberValue(trade.netPL))),0);
+  const riskRewardValues = list.map(customDashboardRiskRewardValue).filter(value => value !== null);
+  const capitalValues = list.map(trade => numberValue(trade.capital)).filter(value => value > 0);
+  const holdingValues = list.map(trade => {
+    const entry = String(trade.date || "").slice(0,10);
+    const exit = String(trade.exitDate || trade.customValues?.exitDate || trade.customValues?.exit_date || "").slice(0,10);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(entry) || !/^\d{4}-\d{2}-\d{2}$/.test(exit)) return null;
+    return Math.max(0,Math.round((new Date(exit+"T00:00:00")-new Date(entry+"T00:00:00"))/86400000));
+  }).filter(value => value !== null);
+
+  let running = 0, peak = 0, maxDrawdown = 0;
+  const equity = chronological.map(trade => {
+    running += numberValue(trade.netPL);
+    peak = Math.max(peak,running);
+    maxDrawdown = Math.max(maxDrawdown,peak-running);
+    return {label:customDashboardFormatDate(customDashboardModeTradeDate(trade,mode)),value:running};
+  });
+
+  let currentWin = 0, currentLoss = 0, longestWin = 0, longestLoss = 0;
+  chronological.forEach(trade => {
+    const result = getManualTradeResult(trade);
+    if(result === "win"){
+      currentWin++; currentLoss=0; longestWin=Math.max(longestWin,currentWin);
+    }else if(result === "loss"){
+      currentLoss++; currentWin=0; longestLoss=Math.max(longestLoss,currentLoss);
+    }else{
+      currentWin=0; currentLoss=0;
+    }
+  });
+
+  const daily = new Map(), monthly = new Map(), yearly = new Map(), activity = new Map();
+  chronological.forEach(trade => {
+    const date = customDashboardModeTradeDate(trade,mode);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    const month = date.slice(0,7), year = date.slice(0,4), net = numberValue(trade.netPL);
+    daily.set(date,(daily.get(date)||0)+net);
+    monthly.set(month,(monthly.get(month)||0)+net);
+    yearly.set(year,(yearly.get(year)||0)+net);
+    activity.set(month,(activity.get(month)||0)+1);
+  });
+  const countMap = new Map();
+  chronological.forEach(trade => {
+    const date=customDashboardModeTradeDate(trade,mode);
+    if(/^\d{4}-\d{2}-\d{2}$/.test(date)) countMap.set(date.slice(0,7),(countMap.get(date.slice(0,7))||0)+1);
+  });
+  const monthCount = Math.max(1,monthly.size);
+  const netValues = list.map(trade=>numberValue(trade.netPL));
+  const bestTrade = netValues.length ? Math.max(...netValues) : null;
+  const worstTrade = netValues.length ? Math.min(...netValues) : null;
+  const monthlyPoints = [...monthly.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([key,value])=>({label:customDashboardMonthLabel(key),value}));
+  const yearlyPoints = [...yearly.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([key,value])=>({label:key,value}));
+  const dailyPoints = [...daily.entries()].sort((a,b)=>a[0].localeCompare(b[0])).slice(-14).map(([key,value])=>({label:key.slice(5),value}));
+  const activityPoints = [...activity.entries()].sort((a,b)=>a[0].localeCompare(b[0])).slice(-12).map(([key,value])=>({label:customDashboardMonthLabel(key),value}));
+  const monthlySummary = monthlyPoints.slice(-6).reverse().map(point=>({label:point.label,netProfit:point.value,trades:countMap.get(monthlyPoints.find(item=>item.label===point.label)?.key)||0}));
+  const recentTrades = list.slice().sort((a,b)=>customDashboardModeTradeDate(b,mode).localeCompare(customDashboardModeTradeDate(a,mode))).slice(0,6);
+  const total = list.length;
+  return {
+    list, chronological, total,
+    winningTrades:wins.length, losingTrades:losses.length, breakevenTrades:breakevens.length, unmarkedTrades:unmarked.length,
+    winRate:total?wins.length/total*100:0, lossRate:total?losses.length/total*100:0,
+    grossProfit,grossLoss,netProfit,totalCharges,
+    averageProfit:wins.length?winNet/wins.length:0,
+    averageLoss:losses.length?lossNet/losses.length:0,
+    profitFactor:grossLoss>0?grossProfit/grossLoss:(grossProfit>0?Infinity:0),
+    bestTrade,worstTrade,
+    averageRiskReward:riskRewardValues.length?riskRewardValues.reduce((a,b)=>a+b,0)/riskRewardValues.length:null,
+    averageHoldingDays:holdingValues.length?holdingValues.reduce((a,b)=>a+b,0)/holdingValues.length:null,
+    averageTradesPerMonth:total/monthCount,
+    totalCapital:capitalValues.reduce((a,b)=>a+b,0),
+    averageCapital:capitalValues.length?capitalValues.reduce((a,b)=>a+b,0)/capitalValues.length:null,
+    maxDrawdown,
+    longestWinStreak:longestWin,longestLossStreak:longestLoss,
+    equityPoints:equity.slice(-24),dailyPoints,monthlyPoints:monthlyPoints.slice(-12),yearlyPoints:yearlyPoints.slice(-8),activityPoints,
+    distribution:[{label:"Wins",value:wins.length,color:"#22c55e"},{label:"Losses",value:losses.length,color:"#ef4444"},{label:"Breakeven",value:breakevens.length,color:"#f59e0b"},{label:"Unmarked",value:unmarked.length,color:"#64748b"}],
+    recentTrades,
+    monthlySummary:monthlySummary.map((point,index)=>({...point,monthKey:monthlyPoints.slice(-6).reverse()[index]?.label||""}))
+  };
+}
+function customDashboardFormatDate(value){
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(value||""))) return "—";
+  const date=new Date(value+"T00:00:00");
+  return date.toLocaleDateString("en-IN",{day:"2-digit",month:"short"});
+}
+function customDashboardMonthLabel(value){
+  const match=String(value||"").match(/^(\d{4})-(\d{2})$/);
+  if(!match) return value;
+  return new Date(Number(match[1]),Number(match[2])-1,1).toLocaleDateString("en-IN",{month:"short",year:"2-digit"});
+}
+function customDashboardMoney(value, signed=false){
+  const amount=Number(value);
+  if(!Number.isFinite(amount)) return "—";
+  const abs=Math.abs(amount).toLocaleString("en-IN",{minimumFractionDigits:2,maximumFractionDigits:2});
+  if(amount<0) return `-₹${abs}`;
+  if(signed && amount>0) return `+₹${abs}`;
+  return `₹${abs}`;
+}
+function customDashboardFormatMetric(key,summary){
+  const value=summary[key];
+  const definition=customDashboardWidget(key);
+  if(value===null || value===undefined) return "—";
+  if(definition?.format==="money") return customDashboardMoney(value);
+  if(definition?.format==="moneySigned") return customDashboardMoney(value,true);
+  if(definition?.format==="percent") return `${Number(value).toFixed(1)}%`;
+  if(definition?.format==="factor") return Number.isFinite(Number(value))?Number(value).toFixed(2):(Number(value)===Infinity?"∞":"—");
+  if(definition?.format==="days") return `${Number(value).toFixed(1)} days`;
+  if(definition?.format==="decimal") return Number(value).toFixed(1);
+  return Number(value).toLocaleString("en-IN");
+}
+function customDashboardTone(key,summary){
+  if(["netProfit","bestTrade","worstTrade"].includes(key)) return numberValue(summary[key])>=0?"positive":"negative";
+  if(key==="grossProfit" || key==="winningTrades" || key==="winRate") return "positive";
+  if(key==="grossLoss" || key==="losingTrades" || key==="maxDrawdown") return "negative";
+  return "";
+}
+function customDashboardSvgChart(points,chartStyle,accent,kind="money"){
+  if(!Array.isArray(points) || !points.length) return `<div class="cdb-chart-empty">No trading data available yet.</div>`;
+  const width=620,height=205,left=34,right=15,top=12,bottom=38;
+  const plotW=width-left-right,plotH=height-top-bottom;
+  const values=points.map(point=>Number(point.value)||0);
+  const minVal=Math.min(0,...values),maxVal=Math.max(0,...values);
+  const range=Math.max(1,maxVal-minVal);
+  const xAt=index=>left+(points.length===1?plotW/2:index*plotW/(points.length-1));
+  const yAt=value=>top+(maxVal-value)/range*plotH;
+  const zeroY=yAt(0);
+  const bars=points.map((point,index)=>{
+    const x=points.length===1?left+plotW*.35:left+index*plotW/points.length+plotW/points.length*.18;
+    const barW=Math.max(6,Math.min(26,plotW/points.length*.62));
+    const y=yAt(point.value),base=zeroY,h=Math.max(1,Math.abs(base-y));
+    return `<rect x="${x.toFixed(1)}" y="${Math.min(y,base).toFixed(1)}" width="${barW.toFixed(1)}" height="${h.toFixed(1)}" rx="3" fill="${Number(point.value)>=0?accent:"#ef4444"}" opacity=".88"/>`;
+  }).join("");
+  const path=points.map((point,index)=>`${index===0?"M":"L"}${xAt(index).toFixed(1)},${yAt(point.value).toFixed(1)}`).join(" ");
+  const area=`${path} L${xAt(points.length-1).toFixed(1)},${zeroY.toFixed(1)} L${xAt(0).toFixed(1)},${zeroY.toFixed(1)} Z`;
+  const labels=points.map((point,index)=>{
+    if(points.length>8 && index%Math.ceil(points.length/6)!==0 && index!==points.length-1) return "";
+    return `<text x="${xAt(index).toFixed(1)}" y="${height-12}" text-anchor="middle">${safeText(String(point.label||"").slice(0,10))}</text>`;
+  }).join("");
+  let plot="";
+  if(chartStyle==="bar") plot=bars;
+  else if(chartStyle==="area") plot=`<path d="${area}" fill="${accent}" opacity=".18"/><path d="${path}" fill="none" stroke="${accent}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+  else if(chartStyle==="mixed") plot=`${bars}<path d="${path}" fill="none" stroke="#dbeafe" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>`;
+  else plot=`<path d="${path}" fill="none" stroke="${accent}" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/>`;
+  return `<svg class="cdb-chart-svg" viewBox="0 0 ${width} ${height}" role="img" aria-label="Dashboard chart"><g class="cdb-chart-grid"><line x1="${left}" y1="${top}" x2="${width-right}" y2="${top}"/><line x1="${left}" y1="${top+plotH/2}" x2="${width-right}" y2="${top+plotH/2}"/><line x1="${left}" y1="${top+plotH}" x2="${width-right}" y2="${top+plotH}"/><line x1="${left}" y1="${zeroY}" x2="${width-right}" y2="${zeroY}"/></g><g>${plot}</g><g class="cdb-chart-labels">${labels}</g></svg>`;
+}
+function customDashboardRenderDistribution(summary){
+  const total=summary.total||1;
+  return `<div class="cdb-distribution-list">${summary.distribution.map(item=>`<div class="cdb-distribution-row"><div><span class="cdb-dot" style="background:${item.color}"></span><span>${item.label}</span></div><strong>${item.value}</strong><div class="cdb-distribution-track"><i style="width:${Math.min(100,item.value/total*100)}%;background:${item.color}"></i></div></div>`).join("")}</div>`;
+}
+function customDashboardRenderRecentTrades(summary,mode){
+  if(!summary.recentTrades.length) return `<div class="cdb-chart-empty">No trades recorded for this dashboard.</div>`;
+  return `<div class="cdb-table-wrap"><table class="cdb-table"><thead><tr><th>Date</th><th>Stock</th><th>Result</th><th>Net P&amp;L</th></tr></thead><tbody>${summary.recentTrades.map(trade=>{
+    const result=getManualTradeResult(trade);
+    const status=result==="unmarked"?"Unmarked":result.charAt(0).toUpperCase()+result.slice(1);
+    return `<tr><td>${safeText(customDashboardFormatDate(customDashboardModeTradeDate(trade,mode)))}</td><td>${safeText(trade.stockName||trade.voucherNumber||"—")}</td><td><span class="cdb-result-pill ${safeText(result)}">${safeText(status)}</span></td><td class="${numberValue(trade.netPL)>=0?"positive":"negative"}">${safeText(customDashboardMoney(trade.netPL,true))}</td></tr>`;
+  }).join("")}</tbody></table></div>`;
+}
+function customDashboardRenderMonthlySummary(summary){
+  const points=summary.monthlyPoints.slice(-6).reverse();
+  if(!points.length) return `<div class="cdb-chart-empty">No monthly summary available yet.</div>`;
+  return `<div class="cdb-monthly-list">${points.map(point=>`<div><span>${safeText(point.label)}</span><strong class="${point.value>=0?"positive":"negative"}">${safeText(customDashboardMoney(point.value,true))}</strong></div>`).join("")}</div>`;
+}
+function customDashboardRenderWidget(key,summary,config,mode){
+  const widget=customDashboardWidget(key);
+  if(!widget) return "";
+  const span=Math.min(config.columns,Math.max(1,Number(config.widgetSpans[key])||((widget.kind==="chart"||widget.kind==="list")?2:1)));
+  const classes=["cdb-widget",`cdb-widget-${widget.kind}`,`cdb-card-${config.cardStyle}`,config.showBorders?"cdb-borders":"cdb-no-borders",config.compactMode?"cdb-compact":""].filter(Boolean).join(" ");
+  const icon=config.showIcons?`<span class="cdb-widget-icon" aria-hidden="true">${widget.icon}</span>`:"";
+  if(widget.kind==="metric"){
+    const value=customDashboardFormatMetric(key,summary);
+    const tone=customDashboardTone(key,summary);
+    return `<article class="${classes} cdb-metric-widget" data-widget-key="${key}" style="--cdb-span:${span}"><div class="cdb-widget-heading">${icon}<span>${safeText(widget.label)}</span></div><strong class="cdb-metric-value ${tone}">${safeText(value)}</strong></article>`;
+  }
+  let body="";
+  if(key==="equityCurve") body=customDashboardSvgChart(summary.equityPoints,config.chartStyle,customDashboardAccentValue(config.accent));
+  else if(key==="dailyPnl") body=customDashboardSvgChart(summary.dailyPoints,config.chartStyle,customDashboardAccentValue(config.accent));
+  else if(key==="monthlyPnl") body=customDashboardSvgChart(summary.monthlyPoints,config.chartStyle,customDashboardAccentValue(config.accent));
+  else if(key==="yearlyPnl") body=customDashboardSvgChart(summary.yearlyPoints,config.chartStyle,customDashboardAccentValue(config.accent));
+  else if(key==="tradingActivity") body=customDashboardSvgChart(summary.activityPoints,config.chartStyle,customDashboardAccentValue(config.accent),"number");
+  else if(key==="winLossDistribution") body=customDashboardRenderDistribution(summary);
+  else if(key==="recentTrades") body=customDashboardRenderRecentTrades(summary,mode);
+  else if(key==="monthlySummary") body=customDashboardRenderMonthlySummary(summary);
+  const title=widget.label;
+  return `<article class="${classes} cdb-wide-widget" data-widget-key="${key}" style="--cdb-span:${span}"><div class="cdb-widget-heading">${icon}<span>${safeText(title)}</span></div><div class="cdb-widget-body">${body}</div></article>`;
+}
+function customDashboardAccentValue(key){
+  return CUSTOM_DASHBOARD_ACCENTS.find(item=>item.key===key)?.value || "#3b82f6";
+}
+function customDashboardRenderWidgetsMarkup(mode,config,applied=false){
+  const safeConfig=customDashboardNormalizeConfig(config,mode);
+  const summary=customDashboardSummarize(mode);
+  const keys=safeConfig.order.filter(key=>safeConfig.selectedWidgets.includes(key));
+  const widgets=keys.map(key=>customDashboardRenderWidget(key,summary,safeConfig,mode)).join("");
+  const title= safeConfig.dashboardName || `${customDashboardTypeLabel(mode)} Dashboard`;
+  return `<div class="cdb-dashboard-view cdb-accent-${safeConfig.accent} cdb-chart-${safeConfig.chartStyle} cdb-style-${safeConfig.cardStyle} ${safeConfig.compactMode?"cdb-dashboard-compact":""}" style="--cdb-accent:${customDashboardAccentValue(safeConfig.accent)};--cdb-columns:${safeConfig.columns}">
+    <div class="cdb-applied-heading"><div><span class="cdb-eyebrow">${safeText(customDashboardTypeLabel(mode))}</span><h3>${safeText(title)}</h3><p>All recorded trades · ${summary.total.toLocaleString("en-IN")} trades</p></div>${applied?`<button class="secondary-btn cdb-edit-applied-btn" data-cdb-action="edit-applied" data-cdb-mode="${mode}" type="button">Customize</button>`:""}</div>
+    ${keys.length?`<div class="cdb-widget-grid" style="--cdb-columns:${safeConfig.columns}">${widgets}</div>`:`<div class="cdb-empty-selection">No widgets selected. Open Edit Dashboard to add widgets.</div>`}
+  </div>`;
+}
+function customDashboardApplyToSection(mode){
+  const sectionId=mode==="swing"?"swingDashboardSection":mode==="longterm"?"longtermDashboardSection":"dashboardSection";
+  const section=$(sectionId);
+  if(!section) return false;
+  const settings=customDashboardReadAllSettings();
+  const saved=settings[mode];
+  let host=section.querySelector(":scope > .custom-dashboard-applied");
+  if(!saved || saved.enabled!==true){
+    if(host) host.remove();
+    Array.from(section.children).forEach(child=>{
+      if(child.dataset.cdbOriginalHidden!==undefined){
+        child.hidden=child.dataset.cdbOriginalHidden==="1";
+        delete child.dataset.cdbOriginalHidden;
+      }
+    });
+    return false;
+  }
+  if(!host){
+    host=document.createElement("div");
+    host.className="custom-dashboard-applied";
+    host.id=`customDashboardApplied-${mode}`;
+    section.appendChild(host);
+  }
+  Array.from(section.children).forEach(child=>{
+    if(child===host) return;
+    if(child.dataset.cdbOriginalHidden===undefined) child.dataset.cdbOriginalHidden=child.hidden?"1":"0";
+    child.hidden=true;
+  });
+  host.hidden=false;
+  host.innerHTML=customDashboardRenderWidgetsMarkup(mode,saved,true);
+  return true;
+}
+function customDashboardApplyAllSaved(){
+  ["intraday","swing","longterm"].forEach(customDashboardApplyToSection);
+}
+function customDashboardOpen(){
+  const visibleWorkspace=Array.from(document.querySelectorAll(".workspace")).find(workspace=>!workspace.classList.contains("hidden"));
+  const returnView={
+    wasHome:!$("tradeBookHome")?.classList.contains("hidden"),
+    workspaceId:visibleWorkspace?.id||"",
+    graphVisible:!$("graphChartSection")?.classList.contains("hidden"),
+    calendarVisible:!$("tradingCalendarSection")?.classList.contains("hidden")
+  };
+  closeSettings();
+  closeDrawer();
+  document.body.classList.remove("tradebook-home-active","graph-top-level-active","calendar-top-level-active");
+  $("tradeBookHome")?.classList.add("hidden");
+  document.querySelectorAll(".workspace").forEach(workspace=>workspace.classList.add("hidden"));
+  $("graphChartSection")?.classList.add("hidden");
+  $("tradingCalendarSection")?.classList.add("hidden");
+  $("notificationsPage")?.classList.add("hidden");
+  $("customDashboardWorkspace")?.classList.remove("hidden");
+  syncTopbarNavigation(false);
+  customDashboardState={page:"types",mode:"intraday",tab:"widgets",draft:null,draggedKey:"",returnView};
+  customDashboardRender();
+  window.scrollTo({top:0,behavior:"auto"});
+}
+function customDashboardCloseToSettings(){
+  $("customDashboardWorkspace")?.classList.add("hidden");
+  const previous=customDashboardState.returnView;
+  if(previous?.wasHome){
+    showTradeBookHome();
+  }else{
+    document.querySelectorAll(".workspace").forEach(workspace=>workspace.classList.add("hidden"));
+    if(previous?.workspaceId) $(previous.workspaceId)?.classList.remove("hidden");
+    $("graphChartSection")?.classList.toggle("hidden",!previous?.graphVisible);
+    $("tradingCalendarSection")?.classList.toggle("hidden",!previous?.calendarVisible);
+    document.body.classList.remove("tradebook-home-active");
+    document.body.classList.toggle("graph-top-level-active",Boolean(previous?.graphVisible));
+    document.body.classList.toggle("calendar-top-level-active",Boolean(previous?.calendarVisible));
+    syncTopbarNavigation(false);
+  }
+  openSettings();
+  window.scrollTo({top:0,behavior:"auto"});
+}
+function customDashboardOpenEditor(mode){
+  customDashboardState.mode=mode;
+  customDashboardState.page="editor";
+  customDashboardState.tab="widgets";
+  customDashboardState.draft=customDashboardLoadConfig(mode);
+  customDashboardRender();
+}
+function customDashboardRenderTypes(){
+  return `<div class="cdb-page-heading"><button class="icon-btn" data-cdb-action="back-settings" type="button" aria-label="Back to Settings">‹</button><div><h2>Edit Dashboard</h2><p>Choose a trading type to customize its dashboard.</p></div></div>
+    <div class="cdb-type-list">
+      <button class="cdb-type-card cdb-type-intraday" data-cdb-mode="intraday" type="button"><span class="cdb-type-icon">ϟ</span><span><strong>Intraday Trading</strong><small>Customize Intraday Dashboard</small></span><i>›</i></button>
+      <button class="cdb-type-card cdb-type-swing" data-cdb-mode="swing" type="button"><span class="cdb-type-icon">▥</span><span><strong>Swing Trading</strong><small>Customize Swing Dashboard</small></span><i>›</i></button>
+      <button class="cdb-type-card cdb-type-longterm" data-cdb-mode="longterm" type="button"><span class="cdb-type-icon">▱</span><span><strong>Long-Term Trading</strong><small>Customize Long-Term Dashboard</small></span><i>›</i></button>
+    </div>
+    <div class="cdb-info-panel"><strong>About Edit Dashboard</strong><p>Build a separate dashboard for each trading type. Choose the information you want, arrange the layout, adjust the visual style and save it without changing your trade records.</p></div>`;
+}
+function customDashboardRenderWidgetTab(){
+  const selected=new Set(customDashboardState.draft.selectedWidgets);
+  const groups=[...new Set(CUSTOM_DASHBOARD_WIDGETS.map(widget=>widget.group))];
+  return `<div class="cdb-tab-intro"><div><h3>Select Widgets</h3><p>Choose the trading metrics, charts and summaries shown on this dashboard.</p></div><div class="cdb-bulk-actions"><button class="secondary-btn small-btn" data-cdb-action="select-all" type="button">Select All</button><button class="secondary-btn small-btn" data-cdb-action="clear-all" type="button">Clear All</button></div></div>
+    <div class="cdb-widget-groups">${groups.map(group=>`<section class="cdb-widget-group"><h4>${safeText(group)}</h4><div class="cdb-widget-options">${CUSTOM_DASHBOARD_WIDGETS.filter(widget=>widget.group===group).map(widget=>`<label class="cdb-widget-option"><input type="checkbox" data-cdb-widget="${widget.key}" ${selected.has(widget.key)?"checked":""}><span class="cdb-option-icon">${widget.icon}</span><span class="cdb-option-copy"><strong>${safeText(widget.label)}</strong><small>${safeText(widget.description)}</small></span></label>`).join("")}</div></section>`).join("")}</div>
+    <p class="cdb-selection-count">${selected.size} of ${CUSTOM_DASHBOARD_WIDGETS.length} widgets selected</p>`;
+}
+function customDashboardRenderLayoutTab(){
+  const config=customDashboardState.draft;
+  const keys=config.order.filter(key=>config.selectedWidgets.includes(key));
+  const rows=keys.map((key,index)=>{
+    const widget=customDashboardWidget(key);
+    const span=Math.min(config.columns,Number(config.widgetSpans[key])||((widget.kind==="chart"||widget.kind==="list")?2:1));
+    return `<div class="cdb-layout-row" draggable="true" data-cdb-drag-key="${key}"><span class="cdb-drag-handle" aria-label="Drag to reorder">⠿</span><span class="cdb-layout-name"><strong>${safeText(widget.label)}</strong><small>${safeText(widget.group)}</small></span><label class="cdb-span-select"><span>Width</span><select data-cdb-span="${key}"><option value="1" ${span===1?"selected":""}>1 column</option><option value="2" ${span===2?"selected":""}>2 columns</option><option value="3" ${span===3?"selected":""}>Full width</option></select></label><div class="cdb-order-buttons"><button class="small-btn" data-cdb-move="up" data-cdb-key="${key}" type="button" ${index===0?"disabled":""} aria-label="Move ${safeText(widget.label)} up">↑</button><button class="small-btn" data-cdb-move="down" data-cdb-key="${key}" type="button" ${index===keys.length-1?"disabled":""} aria-label="Move ${safeText(widget.label)} down">↓</button></div></div>`;
+  }).join("");
+  return `<div class="cdb-tab-intro"><div><h3>Arrange Layout</h3><p>Drag and drop widgets to change their order. Use the arrows on mobile if dragging is difficult.</p></div></div>
+    <div class="cdb-layout-columns"><strong>Dashboard Columns</strong><div class="cdb-column-options">${[1,2,3].map(num=>`<button class="cdb-column-choice ${config.columns===num?"active":""}" data-cdb-columns="${num}" type="button"><span class="cdb-column-symbol cdb-column-${num}"><i></i><i></i><i></i></span><strong>${num} Column${num>1?"s":""}</strong></button>`).join("")}</div></div>
+    <div class="cdb-layout-list"><div class="cdb-layout-list-heading"><strong>Widget Order</strong><span>${keys.length} widgets</span></div>${rows||`<div class="cdb-empty-selection">Select widgets first to arrange the layout.</div>`}</div>`;
+}
+function customDashboardRenderStyleTab(){
+  const config=customDashboardState.draft;
+  return `<div class="cdb-tab-intro"><div><h3>Dashboard Style</h3><p>Change the visual appearance without changing your trading data.</p></div></div>
+    <section class="cdb-style-section"><h4>Card Style</h4><div class="cdb-style-card-options">${[["default","Default"],["elevated","Elevated"],["glass","Glass"],["border","Border"]].map(([key,label])=>`<button class="cdb-style-choice ${config.cardStyle===key?"active":""}" data-cdb-card-style="${key}" type="button"><span class="cdb-style-sample cdb-sample-${key}"></span><strong>${label}</strong></button>`).join("")}</div></section>
+    <section class="cdb-style-section"><h4>Accent Color</h4><div class="cdb-accent-options">${CUSTOM_DASHBOARD_ACCENTS.map(item=>`<button class="cdb-accent-choice ${config.accent===item.key?"active":""}" style="--cdb-choice:${item.value}" data-cdb-accent="${item.key}" type="button" aria-label="${item.label}" title="${item.label}"><span></span></button>`).join("")}</div></section>
+    <section class="cdb-style-section"><h4>Chart Style</h4><div class="cdb-chart-style-options">${[["line","Line"],["bar","Bar"],["area","Area"],["mixed","Mixed"]].map(([key,label])=>`<button class="cdb-chart-style-choice ${config.chartStyle===key?"active":""}" data-cdb-chart-style="${key}" type="button"><span class="cdb-chart-style-icon cdb-chart-icon-${key}"></span><strong>${label}</strong></button>`).join("")}</div></section>
+    <section class="cdb-style-section cdb-style-toggles"><label><span><strong>Show Widget Icons</strong><small>Display small icons beside widget titles.</small></span><input type="checkbox" data-cdb-setting="showIcons" ${config.showIcons?"checked":""}></label><label><span><strong>Show Widget Borders</strong><small>Show outlines around dashboard cards.</small></span><input type="checkbox" data-cdb-setting="showBorders" ${config.showBorders?"checked":""}></label><label><span><strong>Compact Mode</strong><small>Reduce spacing so more information fits on screen.</small></span><input type="checkbox" data-cdb-setting="compactMode" ${config.compactMode?"checked":""}></label></section>`;
+}
+function customDashboardRenderEditor(){
+  const config=customDashboardState.draft||customDashboardDefaultConfig(customDashboardState.mode);
+  const tab=customDashboardState.tab;
+  const tabContent=tab==="layout"?customDashboardRenderLayoutTab():tab==="style"?customDashboardRenderStyleTab():customDashboardRenderWidgetTab();
+  return `<div class="cdb-page-heading"><button class="icon-btn" data-cdb-action="back-types" type="button" aria-label="Back to trading types">‹</button><div><h2>Customize ${safeText(customDashboardTypeLabel(customDashboardState.mode))} Dashboard</h2><p>Add, remove and arrange widgets for your dashboard.</p></div></div>
+    <div class="cdb-editor-card"><label class="cdb-dashboard-name-label">Dashboard Name<input type="text" maxlength="60" value="${safeText(config.dashboardName)}" data-cdb-dashboard-name></label>
+      <div class="cdb-tabs" role="tablist" aria-label="Dashboard customization"><button class="cdb-tab ${tab==="widgets"?"active":""}" data-cdb-tab="widgets" type="button" role="tab" aria-selected="${tab==="widgets"}">Widgets</button><button class="cdb-tab ${tab==="layout"?"active":""}" data-cdb-tab="layout" type="button" role="tab" aria-selected="${tab==="layout"}">Layout</button><button class="cdb-tab ${tab==="style"?"active":""}" data-cdb-tab="style" type="button" role="tab" aria-selected="${tab==="style"}">Style</button></div>
+      <div class="cdb-tab-panel">${tabContent}</div>
+      <div class="cdb-editor-actions"><button class="secondary-btn" data-cdb-action="reset" type="button">Reset</button><button class="secondary-btn" data-cdb-action="preview" type="button">◎ Preview</button><button class="primary-btn" data-cdb-action="save" type="button">Save Changes</button></div>
+    </div>`;
+}
+function customDashboardRenderPreview(){
+  const mode=customDashboardState.mode;
+  const config=customDashboardNormalizeConfig(customDashboardState.draft,mode);
+  return `<div class="cdb-page-heading"><button class="icon-btn" data-cdb-action="back-editor" type="button" aria-label="Back to editor">‹</button><div><h2>Dashboard Preview</h2><p>Preview of your ${safeText(customDashboardTypeLabel(mode))} dashboard before saving.</p></div></div>
+    <div class="cdb-preview-actions"><span>Preview · Changes are not saved yet</span><button class="primary-btn" data-cdb-action="save" type="button">Save Changes</button></div>
+    ${customDashboardRenderWidgetsMarkup(mode,config,false)}`;
+}
+function customDashboardRender(){
+  const root=$("customDashboardContent");
+  if(!root) return;
+  if(customDashboardState.page==="types") root.innerHTML=customDashboardRenderTypes();
+  else if(customDashboardState.page==="editor") root.innerHTML=customDashboardRenderEditor();
+  else root.innerHTML=customDashboardRenderPreview();
+  if(root) root.scrollTop=0;
+}
+function customDashboardSaveDraft(){
+  const mode=customDashboardState.mode;
+  const draft=customDashboardNormalizeConfig(customDashboardState.draft,mode);
+  draft.enabled=true;
+  try{
+    customDashboardPersist(mode,draft);
+    customDashboardState.draft=draft;
+    customDashboardApplyToSection(mode);
+    showToast(`${customDashboardTypeLabel(mode)} dashboard saved.`);
+    return true;
+  }catch(error){
+    console.error("Custom Dashboard save failed:",error);
+    showToast("Could not save dashboard settings. Check available browser storage and try again.");
+    return false;
+  }
+}
+function customDashboardResetDraft(){
+  const mode=customDashboardState.mode;
+  if(!window.confirm("Reset this dashboard to the original TradeBook layout? Your trades and P&L data will not be deleted.")) return;
+  try{
+    customDashboardResetSaved(mode);
+    customDashboardState.draft=customDashboardDefaultConfig(mode);
+    customDashboardState.tab="widgets";
+    customDashboardApplyToSection(mode);
+    if(mode==="intraday") renderDashboard(); else renderModeDashboard(mode);
+    customDashboardRender();
+    showToast(`${customDashboardTypeLabel(mode)} dashboard restored to its original layout.`);
+  }catch(error){
+    console.error("Custom Dashboard reset failed:",error);
+    showToast("Could not reset dashboard settings.");
+  }
+}
+function customDashboardMoveWidget(key,direction){
+  const config=customDashboardState.draft;
+  const order=config.order.filter(item=>config.selectedWidgets.includes(item));
+  const index=order.indexOf(key), next=index+(direction==="up"?-1:1);
+  if(index<0 || next<0 || next>=order.length) return;
+  [order[index],order[next]]=[order[next],order[index]];
+  config.order=order;
+  customDashboardRender();
+}
+function customDashboardHandleClick(event){
+  const target=event.target instanceof Element?event.target:null;
+  if(!target) return;
+  const modeButton=target.closest("[data-cdb-mode]");
+  if(modeButton){customDashboardOpenEditor(modeButton.dataset.cdbMode);return;}
+  const tab=target.closest("[data-cdb-tab]");
+  if(tab){customDashboardState.tab=tab.dataset.cdbTab;customDashboardRender();return;}
+  const column=target.closest("[data-cdb-columns]");
+  if(column){customDashboardState.draft.columns=Number(column.dataset.cdbColumns)||2;customDashboardRender();return;}
+  const cardStyle=target.closest("[data-cdb-card-style]");
+  if(cardStyle){customDashboardState.draft.cardStyle=cardStyle.dataset.cdbCardStyle;customDashboardRender();return;}
+  const accent=target.closest("[data-cdb-accent]");
+  if(accent){customDashboardState.draft.accent=accent.dataset.cdbAccent;customDashboardRender();return;}
+  const chartStyle=target.closest("[data-cdb-chart-style]");
+  if(chartStyle){customDashboardState.draft.chartStyle=chartStyle.dataset.cdbChartStyle;customDashboardRender();return;}
+  const move=target.closest("[data-cdb-move]");
+  if(move){customDashboardMoveWidget(move.dataset.cdbKey,move.dataset.cdbMove);return;}
+  const action=target.closest("[data-cdb-action]");
+  if(!action) return;
+  switch(action.dataset.cdbAction){
+    case "back-settings": customDashboardCloseToSettings(); break;
+    case "back-types": customDashboardState.page="types";customDashboardState.draft=null;customDashboardRender();break;
+    case "back-editor": customDashboardState.page="editor";customDashboardRender();break;
+    case "preview": customDashboardState.page="preview";customDashboardRender();break;
+    case "save": if(customDashboardSaveDraft()){customDashboardState.page="editor";customDashboardRender();} break;
+    case "reset": customDashboardResetDraft();break;
+    case "select-all": { const allKeys=CUSTOM_DASHBOARD_WIDGETS.map(widget=>widget.key); customDashboardState.draft.selectedWidgets=[...allKeys]; customDashboardState.draft.order=[...allKeys]; customDashboardRender(); break; }
+    case "clear-all": customDashboardState.draft.selectedWidgets=[];customDashboardState.draft.order=[];customDashboardRender();break;
+    case "edit-applied": customDashboardOpenEditor(action.dataset.cdbMode||"intraday");break;
+  }
+}
+function customDashboardHandleChange(event){
+  const target=event.target;
+  if(!(target instanceof HTMLInputElement||target instanceof HTMLSelectElement)) return;
+  if(target.matches("[data-cdb-widget]")){
+    const key=target.dataset.cdbWidget;
+    const selected=new Set(customDashboardState.draft.selectedWidgets);
+    if(target.checked){selected.add(key);if(!customDashboardState.draft.order.includes(key))customDashboardState.draft.order.push(key);}
+    else{selected.delete(key);customDashboardState.draft.order=customDashboardState.draft.order.filter(item=>item!==key);}
+    customDashboardState.draft.selectedWidgets=customDashboardState.draft.order.filter(item=>selected.has(item));
+    customDashboardRender();
+    return;
+  }
+  if(target.matches("[data-cdb-span]")){
+    customDashboardState.draft.widgetSpans[target.dataset.cdbSpan]=Number(target.value)||1;
+    return;
+  }
+  if(target.matches("[data-cdb-setting]")){
+    customDashboardState.draft[target.dataset.cdbSetting]=target.checked;
+    customDashboardRender();
+    return;
+  }
+}
+function customDashboardHandleInput(event){
+  const target=event.target;
+  if(target instanceof HTMLInputElement && target.matches("[data-cdb-dashboard-name]")){
+    customDashboardState.draft.dashboardName=target.value.slice(0,60);
+  }
+}
+function customDashboardHandleDragStart(event){
+  const row=event.target instanceof Element?event.target.closest("[data-cdb-drag-key]"):null;
+  if(!row) return;
+  customDashboardState.draggedKey=row.dataset.cdbDragKey;
+  row.classList.add("is-dragging");
+  if(event.dataTransfer){event.dataTransfer.effectAllowed="move";event.dataTransfer.setData("text/plain",customDashboardState.draggedKey);}
+}
+function customDashboardHandleDragOver(event){
+  const row=event.target instanceof Element?event.target.closest("[data-cdb-drag-key]"):null;
+  if(!row || !customDashboardState.draggedKey) return;
+  event.preventDefault();
+  if(event.dataTransfer) event.dataTransfer.dropEffect="move";
+}
+function customDashboardHandleDrop(event){
+  const row=event.target instanceof Element?event.target.closest("[data-cdb-drag-key]"):null;
+  if(!row || !customDashboardState.draggedKey) return;
+  event.preventDefault();
+  const from=customDashboardState.draft.order.indexOf(customDashboardState.draggedKey);
+  const to=customDashboardState.draft.order.indexOf(row.dataset.cdbDragKey);
+  if(from>=0 && to>=0 && from!==to){
+    const order=customDashboardState.draft.order.slice();
+    const [moved]=order.splice(from,1);order.splice(to,0,moved);customDashboardState.draft.order=order;
+  }
+  customDashboardState.draggedKey="";
+  customDashboardRender();
+}
+function setupCustomDashboardBuilderNavigation(){
+  if(window.__tradeBookCustomDashboardNavigationBound) return;
+  window.__tradeBookCustomDashboardNavigationBound=true;
+  const root=$("customDashboardWorkspace");
+  if(!root) return;
+  root.addEventListener("click",customDashboardHandleClick);
+  root.addEventListener("change",customDashboardHandleChange);
+  root.addEventListener("input",customDashboardHandleInput);
+  root.addEventListener("dragstart",customDashboardHandleDragStart);
+  root.addEventListener("dragover",customDashboardHandleDragOver);
+  root.addEventListener("drop",customDashboardHandleDrop);
+  root.addEventListener("dragend",()=>{
+    customDashboardState.draggedKey="";
+    root.querySelectorAll(".cdb-layout-row.is-dragging").forEach(row=>row.classList.remove("is-dragging"));
+  });
+}
+
 
 function renderModeWorkspace() {
   renderModeDashboard(currentMode);
@@ -5329,6 +5972,7 @@ function setupCorporateActionFormEvents() {
 ========================================== */
 
 function renderDashboard() {
+  if (typeof customDashboardApplyToSection === "function" && customDashboardApplyToSection("intraday")) return;
   const list = getVisibleTrades();
   const total = list.length;
   const gross = list.reduce((s,t) => s + numberValue(t.grossPL),0);
@@ -12049,6 +12693,7 @@ function setupAppHealthMonitorNavigation(){
 function setupTopbarAndAccountNavigation(){
   setupExportImportNavigation();
   setupAppHealthMonitorNavigation();
+  setupCustomDashboardBuilderNavigation();
   if(window.__tradeBookTopbarAccountBound) return;
   window.__tradeBookTopbarAccountBound = true;
 
@@ -12126,6 +12771,8 @@ function setupTopbarAndAccountNavigation(){
         openExportImportWorkspace();
       } else if(action === "app-health-monitor") {
         openAppHealthMonitor();
+      } else if(action === "custom-dashboard-builder") {
+        customDashboardOpen();
       }
       return;
     }

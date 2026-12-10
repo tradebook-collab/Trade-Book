@@ -99,9 +99,9 @@ try {
 
 
 
-/* TradeBook PWA Service Worker - v35 Custom Report Builder */
-const CACHE_NAME = "tradebook-pwa-v35-custom-report-builder";
-const BUILD = "20261210-custom-report-builder-v1";
+/* TradeBook PWA Service Worker - v36 Custom Dashboard Builder */
+const CACHE_NAME = "tradebook-pwa-v36-custom-dashboard";
+const BUILD = "20261210-custom-dashboard-v1";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -112,10 +112,10 @@ const APP_SHELL = [
   "./pdf.worker-compat.mjs",
   "./browser-ghostscript.js",
   "./gs-core.js",
-  `./firebase-config.js?v=${BUILD}`,
-  `./fcm-config.js?v=${BUILD}`,
+  "./firebase-config.js?v=20261210-custom-report-builder-v1",
+  "./fcm-config.js?v=20261210-custom-report-builder-v1",
   "./verify.html",
-  `./manifest.json?v=${BUILD}`,
+  "./manifest.json?v=20261210-custom-report-builder-v1",
   "./icon-192.png",
   "./icon-512.png",
   "./favicon-64.png"

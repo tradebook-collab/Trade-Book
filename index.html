@@ -25,7 +25,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261210-loading-screen-v1">
+  <link rel="stylesheet" href="style.css?v=20261210-custom-dashboard-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -34,7 +34,7 @@
 
 </head>
 <body>
-  <div id="tradebookLoadingScreen" class="tradebook-loading-screen is-visible" role="status" aria-live="polite" aria-label="Trade Book loading" aria-hidden="false">
+  <div id="tradebookLoadingScreen" class="tradebook-loading-screen is-hidden" role="status" aria-live="polite" aria-label="Trade Book loading" aria-hidden="true">
     <div class="tradebook-loading-content">
       <div class="tradebook-loading-brand" aria-label="Trade Book"><span>Trade</span><span class="tradebook-loading-brand-accent">Book</span></div>
       <div class="tradebook-loading-spinner" aria-hidden="true"></div>
@@ -214,6 +214,12 @@
       <button class="settings-row app-health-settings-row" data-settings-action="app-health-monitor" type="button">
         <span class="settings-row-icon app-health-settings-icon" aria-hidden="true">✚</span>
         <span>App Health Monitor</span><i>›</i>
+      </button>
+      <button class="settings-row custom-dashboard-settings-row" data-settings-action="custom-dashboard-builder" type="button">
+        <span class="settings-row-icon custom-dashboard-settings-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"></rect><rect x="13" y="3" width="8" height="5" rx="1.2"></rect><rect x="13" y="10" width="8" height="11" rx="1.5"></rect><rect x="3" y="13" width="8" height="8" rx="1.5"></rect></svg>
+        </span>
+        <span class="custom-dashboard-settings-copy">Edit Dashboard<small>Customize Intraday, Swing &amp; Long-Term</small></span><i>›</i>
       </button>
       <button id="logoutBtn" class="settings-row logout-row"><span>Logout</span><i>⇥</i></button>
       <button id="deleteAccountBtn" class="settings-row delete-row"><span>Delete Account</span><i>⌫</i></button>
@@ -1344,7 +1350,11 @@
       </div>
       <div id="dataQualityCategoryView" class="dq-category-view hidden" aria-live="polite"></div>
     </section>
-  </main>
+  
+<section id="customDashboardWorkspace" class="workspace hidden custom-dashboard-workspace" aria-label="Custom Dashboard Builder">
+  <div id="customDashboardContent" class="custom-dashboard-content" aria-live="polite"></div>
+</section>
+</main>
 
   <div id="fieldManagerModal" class="modal hidden"><div class="modal-card"><div class="modal-heading"><h2 id="fieldModalTitle">Add Custom Field</h2><button type="button" id="closeFieldManagerModal" class="icon-btn">×</button></div>
     <form id="fieldForm"><input type="hidden" id="fieldId"><label>Field ID<input type="text" id="fieldCustomId" placeholder="e.g. setupType" pattern="[A-Za-z0-9_-]+"><small class="muted-text">Custom field IDs can be edited. Standard IDs are fixed.</small></label><label>Column Heading<input type="text" id="fieldName" required></label><label>Example / Placeholder<input type="text" id="fieldPlaceholder"></label>
@@ -1359,7 +1369,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261210-custom-report-session-fix-v2"></script>
+  <script src="app.js?v=20261210-custom-dashboard-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1527,7 +1537,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261210-custom-report-builder-v1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261210-custom-dashboard-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }
