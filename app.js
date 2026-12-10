@@ -1440,11 +1440,8 @@ function customReportBuild(){
 function customReportRenderHeader(title,subtitle=""){
   const isTypes=customReportState.page==="types";
   return `<div class="cr-page-header">
-    ${isTypes
-      ? `<button type="button" class="cr-icon-btn cr-home-icon" data-cr-action="home" aria-label="Home" title="Home">⌂</button>`
-      : `<button type="button" class="cr-icon-btn" data-cr-action="back" aria-label="Back" title="Back">‹</button>`}
+    ${isTypes ? "" : `<button type="button" class="cr-icon-btn" data-cr-action="back" aria-label="Back" title="Back">‹</button>`}
     <div class="cr-page-heading"><h2>${escapeHtml(title)}</h2>${subtitle?`<p>${escapeHtml(subtitle)}</p>`:""}</div>
-    ${isTypes?"<span class='cr-home-spacer' aria-hidden='true'></span>":""}
   </div>`;
 }
 function customReportRenderTypes(){
@@ -1475,7 +1472,7 @@ function customReportRenderSetup(){
       <label class="cr-field"><span>Description (Optional)</span><textarea id="crReportDescription" rows="3" maxlength="240" placeholder="Describe this report">${escapeHtml(customReportState.description)}</textarea></label>
       <div class="cr-field"><span>Date Range</span><div class="cr-period-options">${periods.map(item=>`<button type="button" class="cr-period-btn ${customReportState.period===item.key?"active":""}" data-cr-period="${item.key}" aria-pressed="${customReportState.period===item.key}">${item.label}</button>`).join("")}</div></div>
       ${isCustom?`<div class="cr-date-grid"><label class="cr-field"><span>Start Date</span><input id="crStartDate" type="date" value="${escapeHtml(customReportState.startDate)}"></label><label class="cr-field"><span>End Date</span><input id="crEndDate" type="date" value="${escapeHtml(customReportState.endDate)}"></label></div>`:`<div class="cr-date-summary"><span>Selected Period</span><strong>${escapeHtml(customReportDateLabel(range.start))} – ${escapeHtml(customReportDateLabel(range.end))}</strong></div>`}
-      <div class="cr-form-actions"><button type="button" class="secondary-btn" data-cr-action="back">Cancel</button><button type="button" class="primary-btn" data-cr-action="setup-next">Next →</button></div>
+      <div class="cr-form-actions"><button type="button" class="secondary-btn" data-cr-action="back">Cancel</button><button type="button" class="primary-btn" data-cr-action="setup-next">Next</button></div>
     </div>`;
 }
 function customReportRenderMetrics(){
@@ -1483,14 +1480,14 @@ function customReportRenderMetrics(){
     <div class="cr-card"><div class="cr-card-top"><strong>Report Metrics</strong><button type="button" class="cr-text-btn" data-cr-action="toggle-all-metrics">${customReportState.selectedMetrics.length===CUSTOM_REPORT_METRICS.length?"Clear All":"Select All"}</button></div>
       <div class="cr-metric-list">${CUSTOM_REPORT_METRICS.map(metric=>`<label class="cr-metric-option"><input type="checkbox" data-cr-metric="${metric.key}" ${customReportState.selectedMetrics.includes(metric.key)?"checked":""}><span>${escapeHtml(metric.label)}</span></label>`).join("")}</div>
       <div id="crMetricsError" class="cr-inline-error hidden" role="alert"></div>
-      <div class="cr-form-actions"><button type="button" class="secondary-btn" data-cr-action="back">← Back</button><button type="button" class="primary-btn" data-cr-action="metrics-next">Next →</button></div>
+      <div class="cr-form-actions"><button type="button" class="secondary-btn" data-cr-action="back">Back</button><button type="button" class="primary-btn" data-cr-action="metrics-next">Next</button></div>
     </div>`;
 }
 function customReportRenderLayout(){
   const options=[{key:"table",label:"Table",icon:"▦",desc:"Detailed trade rows"},{key:"chart",label:"Chart",icon:"▥",desc:"Visual performance"},{key:"both",label:"Both",icon:"▤",desc:"Summary, table and chart"}];
   return `${customReportRenderHeader("Choose Report Layout","Select how you want to view the report")}
     <div class="cr-layout-grid">${options.map(item=>`<button type="button" class="cr-layout-option ${customReportState.layout===item.key?"selected":""}" data-cr-layout="${item.key}" aria-pressed="${customReportState.layout===item.key}"><span class="cr-layout-icon">${item.icon}</span><strong>${item.label}</strong><small>${item.desc}</small><span class="cr-layout-radio">${customReportState.layout===item.key?"✓":"○"}</span></button>`).join("")}</div>
-    <div class="cr-form-actions"><button type="button" class="secondary-btn" data-cr-action="back">← Back</button><button type="button" class="primary-btn" data-cr-action="generate">Generate Report</button></div>`;
+    <div class="cr-form-actions"><button type="button" class="secondary-btn" data-cr-action="back">Back</button><button type="button" class="primary-btn" data-cr-action="generate">Generate Report</button></div>`;
 }
 function customReportRenderSummary(report){
   const items=report.selectedMetrics.map(key=>CUSTOM_REPORT_METRICS.find(metric=>metric.key===key)).filter(Boolean);
@@ -1526,7 +1523,7 @@ function customReportRenderResult(){
   const content=customReportState.activeView==="table"?customReportRenderTable(report):customReportState.activeView==="chart"?customReportRenderChart(report):customReportRenderSummary(report);
   return `${customReportRenderHeader(`${report.typeLabel} Report`,report.reportName)}
     ${tabs}<div class="cr-result-content">${content}</div>
-    <div class="cr-save-actions"><button type="button" class="primary-btn" data-cr-action="save-report">▣ Save Report</button></div>`;
+    <div class="cr-save-actions"><button type="button" class="primary-btn" data-cr-action="save-report">Save Report</button></div>`;
 }
 function customReportRenderGenerated(){
   customReportEnsureData();
@@ -1557,8 +1554,8 @@ function openCustomReportWorkspace(){
   $("customReportWorkspace")?.classList.remove("hidden");
   document.body.classList.remove("tradebook-home-active","graph-top-level-active","calendar-top-level-active");
   currentSection="customReportWorkspace";
+  // Keep the shared top-right Home button visible, matching Google Drive Backup.
   syncTopbarNavigation(false);
-  $("newTradeBtn")?.classList.add("hidden");
   renderCustomReportPage();
 }
 function customReportBack(){
@@ -10178,14 +10175,6 @@ const PROFILE_PHOTO_KEY = 'TradeBookProfilePhoto';
 const LOGIN_SESSION_STORAGE_PREFIX = 'TradeBookLoginSession:';
 let lastKnownAuthUid = '';
 
-function setLoginSessionToken(uid, token){
-  if(!uid || !token) throw new Error('The verified login session could not be saved.');
-  localStorage.setItem(LOGIN_SESSION_STORAGE_PREFIX + uid, token);
-}
-function getLoginSessionToken(uid){
-  try{return localStorage.getItem(LOGIN_SESSION_STORAGE_PREFIX + uid) || '';}
-  catch(e){return '';}
-}
 function clearLoginSessionToken(uid){
   if(!uid) return;
   try{localStorage.removeItem(LOGIN_SESSION_STORAGE_PREFIX + uid);}catch(e){}
@@ -10938,14 +10927,18 @@ async function verifyAuthLoginOtp(){
     });
     const d=await r.json().catch(()=>({}));
     if(!r.ok||!d.success) throw new Error(d.message||'Incorrect or expired OTP.');
-    if(!d.loginSessionToken || !authLoginOtpUid) throw new Error('The verified login session could not be created. Please try again.');
-    setLoginSessionToken(authLoginOtpUid,d.loginSessionToken);
+    if(!authLoginOtpUid) throw new Error('The verified account session could not be identified. Please try again.');
+    // OTP has now been verified by the Worker. Firebase LOCAL persistence is
+    // what keeps this device signed in across reloads; do not attach a 12-hour
+    // OTP token lifetime to the lifetime of the Firebase login.
     clearAuthLoginOtpTimer();
     authLoginOtpInProgress = false;
     const email=authLoginOtpEmail, password=authLoginOtpPassword;
     authLoginOtpPassword='';
     authLoginOtpIdToken='';
     try{
+      // Always persist the completed OTP-verified login on this device.
+      await auth.setPersistence(firebase.auth.Auth.Persistence.LOCAL);
       await auth.signInWithEmailAndPassword(email,password);
       authLoginOtpUid='';
     }catch(e){
@@ -12141,6 +12134,8 @@ function setupTopbarAndAccountNavigation(){
     if(logout){
       event.preventDefault();
       event.stopPropagation();
+      const logoutUid=auth?.currentUser?.uid || lastKnownAuthUid;
+      clearLoginSessionToken(logoutUid);
       try { await auth?.signOut(); } catch(error) { console.error("TradeBook logout error:", error); }
       closeSettings();
       return;
@@ -12293,39 +12288,12 @@ async function setupTradeBookAuth(){
         return;
       }
 
-      const loginSessionToken=getLoginSessionToken(user.uid);
-      if(!loginSessionToken){
-        if(auth?.currentUser?.uid !== user.uid) return;
-        openAuthGate('authLoginView');
-        await auth.signOut().catch(()=>{});
-        return;
-      }
-
-      try{
-        const idToken=await user.getIdToken();
-        const sessionResponse=await fetch(`${TRADEBOOK_OTP_WORKER_URL}/verify-login-session`,{
-          method:'POST',
-          headers:{'Content-Type':'application/json','Authorization':`Bearer ${idToken}`},
-          body:JSON.stringify({email:user.email,sessionToken:loginSessionToken})
-        });
-        const sessionData=await sessionResponse.json().catch(()=>({}));
-        if(auth?.currentUser?.uid !== user.uid) return;
-        if(!sessionResponse.ok || !sessionData.success){
-          clearLoginSessionToken(user.uid);
-          openAuthGate('authLoginView');
-          await auth.signOut().catch(()=>{});
-          return;
-        }
-      }catch(error){
-        console.error('Login session validation failed:',error);
-        if(auth?.currentUser?.uid === user.uid){
-          openAuthGate('authLoginView');
-          authError('authLoginError','Could not validate the secure login session. Check your connection and log in again.');
-          await auth.signOut().catch(()=>{});
-        }
-        return;
-      }
-
+      // Firebase LOCAL persistence is the durable device login. The password +
+      // OTP flow signs the user in only after OTP verification. Do not force a
+      // logout during refresh/back navigation because the short-lived OTP
+      // confirmation token expired or the validation Worker is temporarily
+      // unavailable. The local Firebase session remains active until the user
+      // explicitly logs out (or Firebase/account security revokes the session).
       if(auth?.currentUser?.uid !== user.uid) return;
       clearPendingSignupEmail();
       try{
@@ -12340,9 +12308,11 @@ async function setupTradeBookAuth(){
       }catch(error){
         console.error('Account data initialization failed:',error);
         if(auth?.currentUser?.uid === user.uid){
+          // Keep the Firebase LOCAL session. A database/startup error is not a
+          // logout action; let the user retry by refreshing the app.
           openAuthGate('authLoginView');
-          authError('authLoginError',error.message||'Could not open account data.');
-          await auth.signOut().catch(()=>{});
+          authError('authLoginError',`${error.message||'Could not open account data.'} Your login is still active. Refresh the app to retry.`);
+          window.TradeBookLoading?.finishInitial();
         }
       }
     });
