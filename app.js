@@ -138,7 +138,7 @@ function sheetInlineIcon(type) {
 }
 
 // TradeLedger stable build: existing IndexedDB data preserved.
-const TRADELEDGER_BUILD = "20261210-trade-notes-templates-v1";
+const TRADELEDGER_BUILD = "20261210-custom-report-builder-v1";
 
 const DB_NAME = "TradeLedgerDB";
 const LEGACY_DATA_OWNER_KEY = "TradeBookLegacyDataOwnerUID";
@@ -592,6 +592,7 @@ async function loadDatabaseData() {
   ["daily","weekly","monthly","yearly"].forEach(period => {
     if (!Array.isArray(reportData[period])) reportData[period] = [];
   });
+  customReportEnsureData();
   loadBrokerData();
 }
 
@@ -631,6 +632,7 @@ async function loadReportsFromDatabase() {
   ["daily","weekly","monthly","yearly"].forEach(period => {
     if (!Array.isArray(reportData[period])) reportData[period] = [];
   });
+  customReportEnsureData();
   loadBrokerData();
   Object.keys(reportHistory).forEach(period => { reportHistory[period].undo=[]; reportHistory[period].redo=[]; });
   brokerHistory.undo=[];
@@ -800,7 +802,12 @@ function syncTopbarNavigation(isHome){
 }
 function setTradingMode(mode) {
   hideTradeBookHome();
-  if (!['intraday','swing','longterm','graph','calendar','broker','backup','install','notifications','history','attachments','dataquality'].includes(mode)) return;
+  if (!['intraday','swing','longterm','graph','calendar','broker','backup','install','notifications','history','attachments','dataquality','customreports'].includes(mode)) return;
+
+  if (mode === "customreports") {
+    openCustomReportWorkspace();
+    return;
+  }
 
   if (mode === "dataquality") {
     document.querySelectorAll(".workspace").forEach(workspace => workspace.classList.add("hidden"));
@@ -1029,6 +1036,467 @@ function setTradingMode(mode) {
     renderJournal();
     renderFieldList();
   }
+}
+
+/* ==========================================
+   CUSTOM REPORT BUILDER
+   Uses existing account-scoped trades and the existing reports store.
+   Does not modify trades, manual Win/Loss values or P&L calculations.
+========================================== */
+const CUSTOM_REPORT_METRICS = [
+  {key:"totalTrades",label:"Total Trades"},
+  {key:"winningTrades",label:"Winning Trades"},
+  {key:"losingTrades",label:"Losing Trades"},
+  {key:"winRate",label:"Win Rate (%)"},
+  {key:"grossProfit",label:"Gross Profit (₹)"},
+  {key:"grossLoss",label:"Gross Loss (₹)"},
+  {key:"netProfit",label:"Net Profit (₹)"},
+  {key:"totalCharges",label:"Total Charges (₹)"},
+  {key:"profitFactor",label:"Profit Factor"},
+  {key:"averageProfitPerTrade",label:"Average Profit / Trade (₹)"},
+  {key:"averageLossPerTrade",label:"Average Loss / Trade (₹)"}
+];
+
+let customReportState = {
+  page:"types",
+  mode:"intraday",
+  reportName:"",
+  description:"",
+  period:"thisMonth",
+  startDate:"",
+  endDate:"",
+  selectedMetrics:["totalTrades","winningTrades","losingTrades","winRate","grossProfit","grossLoss","netProfit"],
+  layout:"both",
+  activeView:"summary",
+  generatedReport:null,
+  savedReport:null,
+  savedDownloadStarted:false
+};
+
+function customReportTypeLabel(mode){
+  return mode === "swing" ? "Swing Trading" : mode === "longterm" ? "Long-Term Trading" : "Intraday Trading";
+}
+function customReportEnsureData(){
+  if(!reportData || typeof reportData !== "object" || Array.isArray(reportData)) reportData = {};
+  ["daily","weekly","monthly","yearly"].forEach(period=>{if(!Array.isArray(reportData[period])) reportData[period]=[];});
+  if(!reportData.customReports || typeof reportData.customReports !== "object" || Array.isArray(reportData.customReports)) reportData.customReports = {};
+  ["intraday","swing","longterm"].forEach(mode=>{if(!Array.isArray(reportData.customReports[mode])) reportData.customReports[mode]=[];});
+}
+function customReportLocalDate(date=new Date()){
+  const d=new Date(date.getTime()-date.getTimezoneOffset()*60000);
+  return d.toISOString().slice(0,10);
+}
+function customReportMonthStart(date=new Date()){
+  return `${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,"0")}-01`;
+}
+function customReportMonthEnd(date=new Date()){
+  return customReportLocalDate(new Date(date.getFullYear(),date.getMonth()+1,0));
+}
+function customReportYearStart(date=new Date()){
+  return `${date.getFullYear()}-01-01`;
+}
+function customReportYearEnd(date=new Date()){
+  return `${date.getFullYear()}-12-31`;
+}
+function customReportDateLabel(value){
+  const match=String(value||"").match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if(!match) return value || "—";
+  const date=new Date(Number(match[1]),Number(match[2])-1,Number(match[3]));
+  return date.toLocaleDateString("en-IN",{day:"2-digit",month:"short",year:"numeric"});
+}
+function customReportRange(){
+  const now=new Date();
+  if(customReportState.period === "thisYear") return {start:customReportYearStart(now),end:customReportYearEnd(now),label:`This Year (${now.getFullYear()})`};
+  if(customReportState.period === "custom") return {start:customReportState.startDate,end:customReportState.endDate,label:`${customReportDateLabel(customReportState.startDate)} – ${customReportDateLabel(customReportState.endDate)}`};
+  return {start:customReportMonthStart(now),end:customReportMonthEnd(now),label:`This Month (${now.toLocaleDateString("en-IN",{month:"long",year:"numeric"})})`};
+}
+function customReportTradeDate(trade,mode){
+  if(mode === "swing" || mode === "longterm") return String(trade.exitDate || trade.customValues?.exitDate || trade.customValues?.exit_date || trade.date || "").slice(0,10);
+  return String(trade.date || "").slice(0,10);
+}
+function customReportGetTrades(mode,range){
+  const from=String(range.start||"");
+  const to=String(range.end||"");
+  return trades.filter(trade=>{
+    if(String(trade.mode || "intraday").toLowerCase() !== mode) return false;
+    const date=customReportTradeDate(trade,mode);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
+    return (!from || date>=from) && (!to || date<=to);
+  }).slice().sort((a,b)=>customReportTradeDate(a,mode).localeCompare(customReportTradeDate(b,mode)));
+}
+function customReportSummary(list){
+  const wins=list.filter(trade=>getManualTradeResult(trade)==="win");
+  const losses=list.filter(trade=>getManualTradeResult(trade)==="loss");
+  const grossProfit=list.reduce((sum,trade)=>sum+Math.max(0,numberValue(trade.grossPL)),0);
+  const grossLoss=list.reduce((sum,trade)=>sum+Math.abs(Math.min(0,numberValue(trade.grossPL))),0);
+  const netProfit=list.reduce((sum,trade)=>sum+numberValue(trade.netPL),0);
+  const totalCharges=list.reduce((sum,trade)=>sum+numberValue(trade.totalCharges),0);
+  const winNet=wins.reduce((sum,trade)=>sum+Math.max(0,numberValue(trade.netPL)),0);
+  const lossNet=losses.reduce((sum,trade)=>sum+Math.abs(Math.min(0,numberValue(trade.netPL))),0);
+  return {
+    totalTrades:list.length,
+    winningTrades:wins.length,
+    losingTrades:losses.length,
+    winRate:list.length ? wins.length/list.length*100 : 0,
+    grossProfit,
+    grossLoss,
+    netProfit,
+    totalCharges,
+    profitFactor:grossLoss>0 ? grossProfit/grossLoss : null,
+    averageProfitPerTrade:wins.length ? winNet/wins.length : 0,
+    averageLossPerTrade:losses.length ? lossNet/losses.length : 0
+  };
+}
+function customReportMetricDisplay(key,summary){
+  const value=summary[key];
+  if(key==="winRate") return `${numberValue(value).toFixed(2)}%`;
+  if(key==="profitFactor") return value===null ? "—" : numberValue(value).toFixed(2);
+  if(["grossProfit","grossLoss","netProfit","totalCharges","averageProfitPerTrade","averageLossPerTrade"].includes(key)) return money(value);
+  return String(value ?? 0);
+}
+function customReportBuildChartSeries(list,mode,range){
+  const start=range.start ? new Date(`${range.start}T00:00:00`) : null;
+  const end=range.end ? new Date(`${range.end}T00:00:00`) : null;
+  const days=start && end ? Math.max(1,Math.round((end-start)/86400000)+1) : 365;
+  const groupByMonth=days>45;
+  const groups=new Map();
+  list.forEach(trade=>{
+    const date=customReportTradeDate(trade,mode);
+    const key=groupByMonth ? date.slice(0,7) : date;
+    groups.set(key,(groups.get(key)||0)+numberValue(trade.netPL));
+  });
+  return [...groups.entries()].sort((a,b)=>a[0].localeCompare(b[0])).map(([period,netProfit])=>({period,label:groupByMonth?new Date(`${period}-01T00:00:00`).toLocaleDateString("en-IN",{month:"short",year:"2-digit"}):customReportDateLabel(period),netProfit}));
+}
+function customReportBuild(){
+  const range=customReportRange();
+  if(!range.start || !range.end || range.start>range.end) throw new Error("Please select a valid start date and end date.");
+  const list=customReportGetTrades(customReportState.mode,range);
+  const summary=customReportSummary(list);
+  return {
+    id:`draft-${makeId()}`,
+    mode:customReportState.mode,
+    typeLabel:customReportTypeLabel(customReportState.mode),
+    reportName:customReportState.reportName.trim(),
+    description:customReportState.description.trim(),
+    period:customReportState.period,
+    dateFrom:range.start,
+    dateTo:range.end,
+    dateRangeLabel:range.label,
+    selectedMetrics:[...customReportState.selectedMetrics],
+    layout:customReportState.layout,
+    summary,
+    tradeRows:list.map(trade=>({
+      date:customReportTradeDate(trade,customReportState.mode),
+      stockName:String(trade.stockName || "—"),
+      voucherNumber:String(trade.voucherNumber || ""),
+      tradeResult:(()=>{const result=getManualTradeResult(trade);return result==="unmarked"?"Unmarked":result.charAt(0).toUpperCase()+result.slice(1);})(),
+      grossPL:numberValue(trade.grossPL),
+      totalCharges:numberValue(trade.totalCharges),
+      netPL:numberValue(trade.netPL)
+    })),
+    chartSeries:customReportBuildChartSeries(list,customReportState.mode,range),
+    generatedAt:new Date().toISOString()
+  };
+}
+function customReportRenderHeader(title,subtitle=""){
+  const isTypes=customReportState.page==="types";
+  return `<div class="cr-page-header">
+    ${isTypes
+      ? `<button type="button" class="cr-icon-btn cr-home-icon" data-cr-action="home" aria-label="Home" title="Home">⌂</button>`
+      : `<button type="button" class="cr-icon-btn" data-cr-action="back" aria-label="Back" title="Back">‹</button>`}
+    <div class="cr-page-heading"><h2>${escapeHtml(title)}</h2>${subtitle?`<p>${escapeHtml(subtitle)}</p>`:""}</div>
+    ${isTypes?"<span class='cr-home-spacer' aria-hidden='true'></span>":""}
+  </div>`;
+}
+function customReportRenderTypes(){
+  const types=[
+    {mode:"intraday",label:"Intraday Trading",icon:"ϟ",tone:"intraday"},
+    {mode:"swing",label:"Swing Trading",icon:"▥",tone:"swing"},
+    {mode:"longterm",label:"Long-Term Trading",icon:"▱",tone:"longterm"}
+  ];
+  return `${customReportRenderHeader("Custom Report Builder","Select Trading Type")}
+    <div class="cr-type-list">${types.map(item=>`<button type="button" class="cr-type-card" data-cr-type="${item.mode}"><span class="cr-type-icon ${item.tone}">${item.icon}</span><strong>${item.label}</strong><span class="cr-chevron">›</span></button>`).join("")}</div>`;
+}
+function customReportRenderTypeHome(){
+  const label=customReportTypeLabel(customReportState.mode);
+  return `${customReportRenderHeader(label,"Custom Reports")}
+    <div class="cr-type-actions">
+      <button type="button" class="cr-action-card primary" data-cr-action="create"><span class="cr-action-icon">▤</span><span><strong>Create a Report</strong><small>Build a new report for ${escapeHtml(label)}.</small></span><b>›</b></button>
+      <button type="button" class="cr-action-card" data-cr-action="generated"><span class="cr-action-icon">▰</span><span><strong>Generated Reports</strong><small>Open reports saved for ${escapeHtml(label)}.</small></span><b>›</b></button>
+    </div>`;
+}
+function customReportRenderSetup(){
+  const modeLabel=customReportTypeLabel(customReportState.mode);
+  const range=customReportRange();
+  const isCustom=customReportState.period==="custom";
+  const periods=[{key:"thisMonth",label:"This Month"},{key:"thisYear",label:"This Year"},{key:"custom",label:"Custom"}];
+  return `${customReportRenderHeader(`Create Report – ${modeLabel}`,"Report Setup")}
+    <div class="cr-card cr-form-card">
+      <label class="cr-field"><span>Report Name <b>*</b></span><input id="crReportName" type="text" maxlength="80" value="${escapeHtml(customReportState.reportName)}" placeholder="Enter report name" required></label>
+      <label class="cr-field"><span>Description (Optional)</span><textarea id="crReportDescription" rows="3" maxlength="240" placeholder="Describe this report">${escapeHtml(customReportState.description)}</textarea></label>
+      <div class="cr-field"><span>Date Range</span><div class="cr-period-options">${periods.map(item=>`<button type="button" class="cr-period-btn ${customReportState.period===item.key?"active":""}" data-cr-period="${item.key}" aria-pressed="${customReportState.period===item.key}">${item.label}</button>`).join("")}</div></div>
+      ${isCustom?`<div class="cr-date-grid"><label class="cr-field"><span>Start Date</span><input id="crStartDate" type="date" value="${escapeHtml(customReportState.startDate)}"></label><label class="cr-field"><span>End Date</span><input id="crEndDate" type="date" value="${escapeHtml(customReportState.endDate)}"></label></div>`:`<div class="cr-date-summary"><span>Selected Period</span><strong>${escapeHtml(customReportDateLabel(range.start))} – ${escapeHtml(customReportDateLabel(range.end))}</strong></div>`}
+      <div class="cr-form-actions"><button type="button" class="secondary-btn" data-cr-action="back">Cancel</button><button type="button" class="primary-btn" data-cr-action="setup-next">Next →</button></div>
+    </div>`;
+}
+function customReportRenderMetrics(){
+  return `${customReportRenderHeader("Select Report Metrics","Choose the data to include")}
+    <div class="cr-card"><div class="cr-card-top"><strong>Report Metrics</strong><button type="button" class="cr-text-btn" data-cr-action="toggle-all-metrics">${customReportState.selectedMetrics.length===CUSTOM_REPORT_METRICS.length?"Clear All":"Select All"}</button></div>
+      <div class="cr-metric-list">${CUSTOM_REPORT_METRICS.map(metric=>`<label class="cr-metric-option"><input type="checkbox" data-cr-metric="${metric.key}" ${customReportState.selectedMetrics.includes(metric.key)?"checked":""}><span>${escapeHtml(metric.label)}</span></label>`).join("")}</div>
+      <div id="crMetricsError" class="cr-inline-error hidden" role="alert"></div>
+      <div class="cr-form-actions"><button type="button" class="secondary-btn" data-cr-action="back">← Back</button><button type="button" class="primary-btn" data-cr-action="metrics-next">Next →</button></div>
+    </div>`;
+}
+function customReportRenderLayout(){
+  const options=[{key:"table",label:"Table",icon:"▦",desc:"Detailed trade rows"},{key:"chart",label:"Chart",icon:"▥",desc:"Visual performance"},{key:"both",label:"Both",icon:"▤",desc:"Summary, table and chart"}];
+  return `${customReportRenderHeader("Choose Report Layout","Select how you want to view the report")}
+    <div class="cr-layout-grid">${options.map(item=>`<button type="button" class="cr-layout-option ${customReportState.layout===item.key?"selected":""}" data-cr-layout="${item.key}" aria-pressed="${customReportState.layout===item.key}"><span class="cr-layout-icon">${item.icon}</span><strong>${item.label}</strong><small>${item.desc}</small><span class="cr-layout-radio">${customReportState.layout===item.key?"✓":"○"}</span></button>`).join("")}</div>
+    <div class="cr-form-actions"><button type="button" class="secondary-btn" data-cr-action="back">← Back</button><button type="button" class="primary-btn" data-cr-action="generate">Generate Report</button></div>`;
+}
+function customReportRenderSummary(report){
+  const items=report.selectedMetrics.map(key=>CUSTOM_REPORT_METRICS.find(metric=>metric.key===key)).filter(Boolean);
+  return `<div class="cr-summary-grid">${items.map(metric=>{
+    const value=report.summary[metric.key];
+    const display=customReportMetricDisplay(metric.key,report.summary);
+    const tone=metric.key==="netProfit"?(numberValue(value)>=0?"positive":"negative"):metric.key==="grossLoss"?"negative":metric.key==="winningTrades"||metric.key==="winRate"?"positive":"";
+    return `<article class="cr-summary-card"><span>${escapeHtml(metric.label)}</span><strong class="${tone}">${escapeHtml(display)}</strong></article>`;
+  }).join("")}</div><div class="cr-result-meta"><span>${escapeHtml(report.typeLabel)}</span><span>${escapeHtml(report.dateRangeLabel)}</span><span>${report.tradeRows.length} trade(s)</span></div>`;
+}
+function customReportRenderTable(report){
+  if(!report.tradeRows.length) return `<div class="cr-empty-state">No trades were found for this date range.</div>`;
+  const rows=report.tradeRows.map(row=>`<tr><td>${escapeHtml(customReportDateLabel(row.date))}</td><td>${escapeHtml(row.stockName)}</td><td><span class="cr-result-chip ${String(row.tradeResult).toLowerCase()==="win"?"positive":String(row.tradeResult).toLowerCase()==="loss"?"negative":""}">${escapeHtml(row.tradeResult||"Unmarked")}</span></td><td class="${row.grossPL>=0?"positive":"negative"}">${escapeHtml(money(row.grossPL))}</td><td>${escapeHtml(money(row.totalCharges))}</td><td class="${row.netPL>=0?"positive":"negative"}">${escapeHtml(money(row.netPL))}</td></tr>`).join("");
+  return `<div class="cr-table-wrap"><table class="cr-trade-table"><thead><tr><th>Date</th><th>Symbol</th><th>Manual Result</th><th>Gross P&amp;L</th><th>Charges</th><th>Net P&amp;L</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function customReportRenderChart(report){
+  const points=Array.isArray(report.chartSeries)?report.chartSeries:[];
+  if(!points.length) return `<div class="cr-empty-state">No trades are available to draw a chart for this period.</div>`;
+  const max=Math.max(1,...points.map(point=>Math.abs(numberValue(point.netProfit))));
+  return `<div class="cr-chart-card"><div class="cr-chart-title"><strong>Net Profit / Loss</strong><span>${escapeHtml(report.dateRangeLabel)}</span></div><div class="cr-chart-zero-line"></div><div class="cr-chart-bars">${points.map(point=>{
+    const value=numberValue(point.netProfit);
+    const height=Math.max(4,Math.round(Math.abs(value)/max*100));
+    return `<div class="cr-chart-column"><div class="cr-chart-value ${value>=0?"positive":"negative"}">${escapeHtml(money(value))}</div><div class="cr-chart-bar-track"><span class="cr-chart-bar ${value>=0?"positive":"negative"}" style="height:${height}%"></span></div><small>${escapeHtml(point.label)}</small></div>`;
+  }).join("")}</div></div>`;
+}
+function customReportRenderResult(){
+  const report=customReportState.generatedReport;
+  if(!report) return `${customReportRenderHeader("Report","No report generated.")}`;
+  let tabs="";
+  if(report.layout==="both"){
+    tabs=`<div class="cr-result-tabs" role="tablist"><button type="button" data-cr-view="summary" class="${customReportState.activeView==="summary"?"active":""}">Summary</button><button type="button" data-cr-view="table" class="${customReportState.activeView==="table"?"active":""}">Table</button><button type="button" data-cr-view="chart" class="${customReportState.activeView==="chart"?"active":""}">Chart</button></div>`;
+  }
+  const content=customReportState.activeView==="table"?customReportRenderTable(report):customReportState.activeView==="chart"?customReportRenderChart(report):customReportRenderSummary(report);
+  return `${customReportRenderHeader(`${report.typeLabel} Report`,report.reportName)}
+    ${tabs}<div class="cr-result-content">${content}</div>
+    <div class="cr-save-actions"><button type="button" class="primary-btn" data-cr-action="save-report">▣ Save Report</button></div>`;
+}
+function customReportRenderGenerated(){
+  customReportEnsureData();
+  const list=reportData.customReports[customReportState.mode] || [];
+  return `${customReportRenderHeader("Generated Reports",customReportTypeLabel(customReportState.mode))}
+    <div class="cr-generated-list">${list.length?list.map(item=>`<article class="cr-generated-card"><button type="button" class="cr-generated-open" data-cr-open-report="${escapeHtml(item.id)}"><span class="cr-generated-icon">▤</span><span class="cr-generated-copy"><strong>${escapeHtml(item.reportName||"Custom Report")}</strong><small>${escapeHtml(customReportDateLabel(item.dateFrom))} – ${escapeHtml(customReportDateLabel(item.dateTo))} · ${escapeHtml(item.layout||"both").toUpperCase()}</small></span><b>›</b></button><button type="button" class="cr-generated-delete" data-cr-delete-report="${escapeHtml(item.id)}" aria-label="Delete ${escapeHtml(item.reportName||"report")}" title="Delete report">×</button></article>`).join(""):`<div class="cr-empty-state"><strong>No generated reports yet.</strong><span>Create and save a report to see it here.</span></div>`}</div>
+    <div class="cr-form-actions"><button type="button" class="primary-btn" data-cr-action="create">＋ Create a Report</button></div>`;
+}
+function customReportRenderSaved(){
+  const report=customReportState.savedReport;
+  return `${customReportRenderHeader("Report Saved",report?.reportName||"Custom Report")}
+    <div class="cr-saved-card"><div class="cr-saved-check">✓</div><h3>Report Saved Successfully</h3><p>Saved in TradeBook for ${escapeHtml(customReportTypeLabel(report?.mode||customReportState.mode))}.</p><p class="cr-device-save-note">A PDF download has been started for your device. Check your browser's Downloads.</p><div class="cr-saved-meta">${escapeHtml(report?.reportName||"")}<br>${escapeHtml(report?.dateRangeLabel||"")}</div></div>
+    <div class="cr-form-actions cr-saved-actions"><button type="button" class="secondary-btn" data-cr-action="type-home">Back</button><button type="button" class="primary-btn" data-cr-action="generated">Generated Reports</button></div>`;
+}
+function renderCustomReportPage(){
+  const root=$("customReportContent");
+  if(!root) return;
+  const renderers={types:customReportRenderTypes,typeHome:customReportRenderTypeHome,setup:customReportRenderSetup,metrics:customReportRenderMetrics,layout:customReportRenderLayout,result:customReportRenderResult,generated:customReportRenderGenerated,saved:customReportRenderSaved};
+  const renderer=renderers[customReportState.page] || customReportRenderTypes;
+  root.innerHTML=renderer();
+}
+function openCustomReportWorkspace(){
+  customReportState={page:"types",mode:"intraday",reportName:"",description:"",period:"thisMonth",startDate:"",endDate:"",selectedMetrics:["totalTrades","winningTrades","losingTrades","winRate","grossProfit","grossLoss","netProfit"],layout:"both",activeView:"summary",generatedReport:null,savedReport:null,savedDownloadStarted:false};
+  document.querySelectorAll(".workspace").forEach(workspace=>workspace.classList.add("hidden"));
+  $("graphChartSection")?.classList.add("hidden");
+  $("tradingCalendarSection")?.classList.add("hidden");
+  $("notificationsPage")?.classList.add("hidden");
+  $("customReportWorkspace")?.classList.remove("hidden");
+  document.body.classList.remove("tradebook-home-active","graph-top-level-active","calendar-top-level-active");
+  currentSection="customReportWorkspace";
+  syncTopbarNavigation(false);
+  $("newTradeBtn")?.classList.add("hidden");
+  renderCustomReportPage();
+}
+function customReportBack(){
+  const previous={typeHome:"types",setup:"typeHome",metrics:"setup",layout:"metrics",result:"layout",generated:"typeHome",saved:"typeHome"};
+  customReportState.page=previous[customReportState.page]||"types";
+  renderCustomReportPage();
+}
+function customReportReadSetup(){
+  const name=$("crReportName")?.value.trim() || "";
+  const description=$("crReportDescription")?.value.trim() || "";
+  if(!name){showToast("Please enter a Report Name.");$("crReportName")?.focus();return false;}
+  customReportState.reportName=name;
+  customReportState.description=description;
+  if(customReportState.period==="custom"){
+    customReportState.startDate=$("crStartDate")?.value || "";
+    customReportState.endDate=$("crEndDate")?.value || "";
+    if(!customReportState.startDate || !customReportState.endDate){showToast("Please select both Start Date and End Date.");return false;}
+    if(customReportState.startDate>customReportState.endDate){showToast("Start Date must be on or before End Date.");return false;}
+  }
+  return true;
+}
+function customReportShowGenerated(){
+  customReportEnsureData();
+  customReportState.page="generated";
+  renderCustomReportPage();
+}
+function customReportOpenSaved(id){
+  customReportEnsureData();
+  const report=(reportData.customReports[customReportState.mode]||[]).find(item=>String(item.id)===String(id));
+  if(!report) {showToast("Saved report not found.");customReportShowGenerated();return;}
+  customReportState.generatedReport=deepClone(report);
+  customReportState.activeView=report.layout==="table"?"table":report.layout==="chart"?"chart":"summary";
+  customReportState.page="result";
+  renderCustomReportPage();
+}
+async function customReportDeleteSaved(id){
+  customReportEnsureData();
+  const list=reportData.customReports[customReportState.mode]||[];
+  const report=list.find(item=>String(item.id)===String(id));
+  if(!report) return;
+  if(!window.confirm(`Delete the saved report "${report.reportName||"Custom Report"}"?`)) return;
+  reportData.customReports[customReportState.mode]=list.filter(item=>String(item.id)!==String(id));
+  try{await saveReportToDatabase();showToast("Report deleted.");renderCustomReportPage();}
+  catch(error){reportData.customReports[customReportState.mode]=list;showToast("Could not delete report: "+error.message);}
+}
+function customReportPdfData(report){
+  const selected=report.selectedMetrics.map(key=>CUSTOM_REPORT_METRICS.find(item=>item.key===key)).filter(Boolean);
+  if(report.layout==="chart"){
+    const points=report.chartSeries||[];
+    return {headings:["Period","Net Profit / Loss (INR)"],rows:points.map(point=>[point.label,numberValue(point.netProfit).toFixed(2)])};
+  }
+  if(report.layout==="both"){
+    const rows=selected.map(metric=>["Metric",metric.label,"",customReportMetricDisplay(metric.key,report.summary)]);
+    (report.tradeRows||[]).forEach(trade=>rows.push(["Trade",customReportDateLabel(trade.date),`${trade.stockName} / ${trade.tradeResult||"Unmarked"}`,`Gross ${numberValue(trade.grossPL).toFixed(2)}; Charges ${numberValue(trade.totalCharges).toFixed(2)}; Net ${numberValue(trade.netPL).toFixed(2)}`]));
+    return {headings:["Section","Date / Metric","Symbol / Result","Value"],rows};
+  }
+  return {headings:["Date","Symbol","Manual Result","Gross P&L (INR)","Charges (INR)","Net P&L (INR)"],rows:(report.tradeRows||[]).map(trade=>[customReportDateLabel(trade.date),trade.stockName,trade.tradeResult||"Unmarked",numberValue(trade.grossPL).toFixed(2),numberValue(trade.totalCharges).toFixed(2),numberValue(trade.netPL).toFixed(2)])};
+}
+async function customReportSaveCurrent(){
+  const draft=customReportState.generatedReport;
+  if(!draft){showToast("Generate a report before saving.");return;}
+  try{
+    await waitForDatabase();
+    customReportEnsureData();
+    const saved={...deepClone(draft),id:`custom-report-${makeId()}`,savedAt:new Date().toISOString()};
+    reportData.customReports[saved.mode].unshift(saved);
+    await saveReportToDatabase();
+    customReportState.savedReport=saved;
+    const pdf=customReportPdfData(saved);
+    const fileName=`TradeBook-${saved.mode}-Report-${saved.dateFrom}-to-${saved.dateTo}.pdf`.replace(/[^a-z0-9._-]/gi,"-");
+    downloadPDF(fileName,`TradeBook - ${saved.typeLabel} - ${saved.reportName}`,pdf.headings,pdf.rows);
+    customReportState.savedDownloadStarted=true;
+    customReportState.page="saved";
+    renderCustomReportPage();
+    showToast("Report saved in TradeBook and PDF download started.");
+  }catch(error){
+    console.error("Custom report save failed",error);
+    showToast("Could not save the report: "+(error?.message||"Unknown error"));
+  }
+}
+function setupCustomReportBuilderEvents(){
+  if(window.__tradeBookCustomReportEventsBound) return;
+  window.__tradeBookCustomReportEventsBound=true;
+  const root=$("customReportContent");
+  if(!root) return;
+  root.addEventListener("click",event=>{
+    const typeButton=event.target.closest("[data-cr-type]");
+    if(typeButton){
+      customReportState.mode=typeButton.dataset.crType;
+      customReportState.page="typeHome";
+      renderCustomReportPage();
+      return;
+    }
+    const periodButton=event.target.closest("[data-cr-period]");
+    if(periodButton){
+      if(customReportState.page==="setup"){
+        customReportState.period=periodButton.dataset.crPeriod;
+        renderCustomReportPage();
+      }
+      return;
+    }
+    const layoutButton=event.target.closest("[data-cr-layout]");
+    if(layoutButton){
+      customReportState.layout=layoutButton.dataset.crLayout;
+      renderCustomReportPage();
+      return;
+    }
+    const viewButton=event.target.closest("[data-cr-view]");
+    if(viewButton){
+      customReportState.activeView=viewButton.dataset.crView;
+      renderCustomReportPage();
+      return;
+    }
+    const openReport=event.target.closest("[data-cr-open-report]");
+    if(openReport){customReportOpenSaved(openReport.dataset.crOpenReport);return;}
+    const deleteReport=event.target.closest("[data-cr-delete-report]");
+    if(deleteReport){customReportDeleteSaved(deleteReport.dataset.crDeleteReport);return;}
+    const actionButton=event.target.closest("[data-cr-action]");
+    if(!actionButton) return;
+    const action=actionButton.dataset.crAction;
+    if(action==="home"){
+      showTradeBookHome();
+    }else if(action==="back"){
+      customReportBack();
+    }else if(action==="create"){
+      customReportState.page="setup";
+      customReportState.reportName=`My ${customReportTypeLabel(customReportState.mode)} Report`;
+      customReportState.description="";
+      customReportState.period="thisMonth";
+      customReportState.startDate="";
+      customReportState.endDate="";
+      customReportState.selectedMetrics=["totalTrades","winningTrades","losingTrades","winRate","grossProfit","grossLoss","netProfit"];
+      customReportState.layout="both";
+      renderCustomReportPage();
+    }else if(action==="generated"){
+      customReportShowGenerated();
+    }else if(action==="setup-next"){
+      if(!customReportReadSetup()) return;
+      customReportState.page="metrics";
+      renderCustomReportPage();
+    }else if(action==="toggle-all-metrics"){
+      customReportState.selectedMetrics=customReportState.selectedMetrics.length===CUSTOM_REPORT_METRICS.length?[]:CUSTOM_REPORT_METRICS.map(item=>item.key);
+      renderCustomReportPage();
+    }else if(action==="metrics-next"){
+      if(!customReportState.selectedMetrics.length){
+        const error=$("crMetricsError");if(error){error.textContent="Select at least one report metric to continue.";error.classList.remove("hidden");}
+        else showToast("Select at least one report metric.");
+        return;
+      }
+      customReportState.page="layout";
+      renderCustomReportPage();
+    }else if(action==="generate"){
+      try{
+        const report=customReportBuild();
+        customReportState.generatedReport=report;
+        customReportState.activeView=report.layout==="table"?"table":report.layout==="chart"?"chart":"summary";
+        customReportState.page="result";
+        renderCustomReportPage();
+      }catch(error){showToast(error.message||"Could not generate report.");}
+    }else if(action==="save-report"){
+      customReportSaveCurrent();
+    }else if(action==="type-home"){
+      customReportState.page="typeHome";renderCustomReportPage();
+    }
+  });
+  root.addEventListener("change",event=>{
+    const metric=event.target.closest("[data-cr-metric]");
+    if(metric){
+      const key=metric.dataset.crMetric;
+      if(metric.checked){if(!customReportState.selectedMetrics.includes(key))customReportState.selectedMetrics.push(key);}
+      else customReportState.selectedMetrics=customReportState.selectedMetrics.filter(item=>item!==key);
+      const error=$("crMetricsError");if(error)error.classList.add("hidden");
+      const toggle=root.querySelector('[data-cr-action="toggle-all-metrics"]');if(toggle)toggle.textContent=customReportState.selectedMetrics.length===CUSTOM_REPORT_METRICS.length?"Clear All":"Select All";
+    }
+    if(event.target.id==="crStartDate") customReportState.startDate=event.target.value;
+    if(event.target.id==="crEndDate") customReportState.endDate=event.target.value;
+  });
 }
 
 /* ==========================================
@@ -9194,6 +9662,7 @@ function setupEventListeners() {
   setupPeriodOverview();
   setupPeriodCompareEvents();
   setupTradeNoteTemplateEvents();
+  setupCustomReportBuilderEvents();
 
   // Delegated actions: remain active after dynamic HTML rendering.
   document.addEventListener("click",event => {
@@ -9627,7 +10096,7 @@ function exportImportCounts(data){
   return {
     trades:Array.isArray(data?.trades)?data.trades.length:0,
     journalNotes:Array.isArray(data?.tradeActivities)?data.tradeActivities.length:0,
-    reports:Object.values(data?.reports||{}).reduce((n,value)=>n+(Array.isArray(value)?value.length:0),0),
+    reports:Object.values(data?.reports||{}).reduce((n,value)=>n+(Array.isArray(value)?value.length:0),0)+Object.values(data?.reports?.customReports||{}).reduce((n,value)=>n+(Array.isArray(value)?value.length:0),0),
     customFields:Array.isArray(data?.fields)?data.fields.length:0,
     noteTemplates:Array.isArray(data?.noteTemplates)?data.noteTemplates.length:0
   };
@@ -9795,7 +10264,7 @@ async function runLocalTradeBookImport(){
     const counts=exportImportCounts(exportImportSelectedBackup);
     const list=$("importCompleteSummary");
     if(list){
-      const currentCounts={trades:trades.length,notes:tradeActivities.length,reports:Object.values(reportData||{}).reduce((n,value)=>n+(Array.isArray(value)?value.length:0),0),fields:fields.length};
+      const currentCounts={trades:trades.length,notes:tradeActivities.length,reports:Object.values(reportData||{}).reduce((n,value)=>n+(Array.isArray(value)?value.length:0),0)+Object.values(reportData?.customReports||{}).reduce((n,value)=>n+(Array.isArray(value)?value.length:0),0),fields:fields.length};
       list.innerHTML=[
         `Trades in your data: ${currentCounts.trades.toLocaleString()}`,
         `Trading Activities: ${currentCounts.notes.toLocaleString()}`,

@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TradeBook">
-  <link rel="manifest" href="manifest.json?v=20261210-trade-notes-templates-v2">
+  <link rel="manifest" href="manifest.json?v=20261210-custom-report-builder-v1">
   <script>
     // Capture the browser install event before the larger application scripts load.
     // app.js consumes this saved event from the TradeBook Install App button.
@@ -25,12 +25,12 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261210-trade-notes-templates-v2">
+  <link rel="stylesheet" href="style.css?v=20261210-custom-report-builder-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
-  <script src="firebase-config.js?v=20261210-trade-notes-templates-v2"></script>
-  <script src="fcm-config.js?v=20261210-trade-notes-templates-v2"></script>
+  <script src="firebase-config.js?v=20261210-custom-report-builder-v1"></script>
+  <script src="fcm-config.js?v=20261210-custom-report-builder-v1"></script>
 
 </head>
 <body>
@@ -627,6 +627,9 @@
       </button>
       <button class="home-option" data-home-mode="broker">
         <span class="home-option-icon icon-broker" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 13h8M8 17h4"/></svg></span><span>Broker</span><b>›</b>
+      </button>
+      <button class="home-option custom-report-home-option" data-home-mode="customreports">
+        <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 15V11M12 15V7M16 15V9"/></svg></span><span>Custom Report Builder</span><b>›</b>
       </button>
       <button class="home-option" data-home-mode="install">
         <span class="home-option-icon">⇩</span><span>Install App</span><b>›</b>
@@ -1294,6 +1297,10 @@
       <div id="attachmentManagerContent" aria-live="polite"></div>
     </section>
 
+    <section id="customReportWorkspace" class="workspace hidden custom-report-workspace" aria-label="Custom Report Builder">
+      <div id="customReportContent" class="custom-report-content" aria-live="polite"></div>
+    </section>
+
     <section id="dataQualityWorkspace" class="workspace hidden data-quality-workspace" aria-label="Data Quality and Error Detection">
       <div class="dq-page-header">
         <h2>Data Quality &amp; Error Detection</h2>
@@ -1345,7 +1352,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261210-trade-notes-templates-v2"></script>
+  <script src="app.js?v=20261210-custom-report-builder-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1513,7 +1520,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261210-trade-notes-templates-v2", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261210-custom-report-builder-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }
