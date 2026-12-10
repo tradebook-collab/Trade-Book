@@ -10112,8 +10112,617 @@ async function openPendingTradeBookPushNotification(){
   history.replaceState({},document.title,window.location.pathname+(query?'?'+query:'')+window.location.hash);
 }
 
+
+/* ==========================================
+   APP HEALTH MONITOR
+   Read-only diagnostics. Never writes trade data,
+   changes manual Trade Result values, sends OTP/push,
+   or creates/restores a Google Drive backup.
+========================================== */
+let appHealthResults = [];
+let appHealthCurrentPage = "home";
+let appHealthDetailReturnPage = "errors";
+let appHealthRunning = false;
+let appHealthLastCheckedAt = null;
+let appHealthRuntimeErrorCount = 0;
+
+function setupAppHealthRuntimeListeners(){
+  if(window.__tradeBookHealthRuntimeListenersBound) return;
+  window.__tradeBookHealthRuntimeListenersBound = true;
+  window.addEventListener("error", () => {
+    appHealthRuntimeErrorCount = Math.min(99, appHealthRuntimeErrorCount + 1);
+  });
+  window.addEventListener("unhandledrejection", () => {
+    appHealthRuntimeErrorCount = Math.min(99, appHealthRuntimeErrorCount + 1);
+  });
+}
+
+function openAppHealthMonitor(){
+  closeSettings();
+  closeDrawer();
+  const workspace = $("appHealthMonitorWorkspace");
+  if(!workspace) return showToast("App Health Monitor page is not available.");
+  setupAppHealthRuntimeListeners();
+  workspace.classList.remove("hidden");
+  showAppHealthPage("home");
+}
+
+function closeAppHealthMonitor(){
+  if(appHealthRunning) return showToast("Please wait until the health check is complete.");
+  $("appHealthMonitorWorkspace")?.classList.add("hidden");
+  openSettings();
+}
+
+function showAppHealthPage(page){
+  const pageIds = {
+    home:"healthPageHome",
+    checking:"healthPageChecking",
+    result:"healthPageResult",
+    allChecks:"healthPageAllChecks",
+    errors:"healthPageErrors",
+    detail:"healthPageDetail"
+  };
+  if(!pageIds[page]) return;
+  appHealthCurrentPage = page;
+  Object.entries(pageIds).forEach(([key,id]) => $(id)?.classList.toggle("hidden",key !== page));
+  const workspace = $("appHealthMonitorWorkspace");
+  if(workspace) workspace.scrollTop = 0;
+  window.scrollTo({top:0,behavior:"auto"});
+}
+
+function appHealthStatusLabel(status){
+  return ({
+    pass:"OK",
+    error:"Error",
+    warning:"Warning",
+    "not-tested":"Not Tested",
+    pending:"Pending"
+  })[status] || "Not Tested";
+}
+
+function appHealthStatusIcon(status){
+  return ({
+    pass:"✓",
+    error:"×",
+    warning:"!",
+    "not-tested":"○",
+    pending:"…"
+  })[status] || "○";
+}
+
+function appHealthRenderList(containerId, items, emptyMessage, allowOpen=true){
+  const container = $(containerId);
+  if(!container) return;
+  if(!items.length){
+    container.innerHTML = `<div class="health-empty-state">${safeText(emptyMessage || "No items to show.")}</div>`;
+    return;
+  }
+  container.innerHTML = items.map(item => {
+    const status = ["pass","error","warning","not-tested","pending"].includes(item.status) ? item.status : "not-tested";
+    const open = allowOpen && item.status !== "pending";
+    const tag = open ? "button" : "div";
+    const openAttrs = open ? `type="button" data-health-open-result="${safeText(item.id)}"` : "";
+    return `<${tag} class="health-check-item health-status-${status}" ${openAttrs}>
+      <span class="health-check-item-icon">${appHealthStatusIcon(status)}</span>
+      <span class="health-check-item-copy"><strong>${safeText(item.label)}</strong><small>${safeText(item.message || item.description || "")}</small></span>
+      <span class="health-status-pill">${appHealthStatusLabel(status)}</span>
+      ${open ? '<i aria-hidden="true">›</i>' : ""}
+    </${tag}>`;
+  }).join("");
+}
+
+function appHealthMakeResult(id,label,status,message,options={}){
+  return {
+    id,label,status,message,
+    description:options.description || message,
+    cause:options.cause || "",
+    fixSteps:Array.isArray(options.fixSteps) ? options.fixSteps : [],
+    note:options.note || "",
+    extraDetails:Array.isArray(options.extraDetails) ? options.extraDetails : []
+  };
+}
+
+function appHealthShowDetail(id, returnPage){
+  const item = appHealthResults.find(result => result.id === id);
+  if(!item) return;
+  appHealthDetailReturnPage = returnPage || (appHealthCurrentPage === "allChecks" ? "allChecks" : "errors");
+  $("healthDetailTitle").textContent = item.label;
+  $("healthDetailStatus").textContent = appHealthStatusLabel(item.status);
+  const detailIcon = $("healthDetailIcon");
+  if(detailIcon){
+    detailIcon.classList.toggle("health-error-heading-icon",item.status==="error");
+    detailIcon.classList.toggle("health-warning-heading-icon",item.status==="warning");
+    detailIcon.textContent = appHealthStatusIcon(item.status);
+  }
+  $("healthDetailMessage").textContent = item.description || item.message || "No additional detail is available.";
+  const extraItems = Array.isArray(item.extraDetails) ? item.extraDetails : [];
+  $("healthDetailItemsSection")?.classList.toggle("hidden",extraItems.length===0);
+  if($("healthDetailItems")) $("healthDetailItems").innerHTML = extraItems.map(detail=>`<li>${safeText(detail)}</li>`).join("");
+  $("healthDetailCause").textContent = item.cause || (item.status === "pass" ? "No issue was detected by this check." : "The current diagnostic could not identify a single cause. Review the steps below.");
+  const steps = Array.isArray(item.fixSteps) && item.fixSteps.length
+    ? item.fixSteps
+    : item.status === "pass" ? ["No action is required."] : ["Review the related service or feature, then run the health check again."];
+  $("healthDetailSteps").innerHTML = steps.map(step => `<li>${safeText(step)}</li>`).join("");
+  $("healthDetailNote").textContent = item.note || "The health check did not edit or delete your TradeBook records.";
+  showAppHealthPage("detail");
+}
+
+function appHealthUpdateProgress(done,total,currentLabel){
+  const pct = total ? Math.round(done / total * 100) : 0;
+  const ring = $("healthProgressRing");
+  if(ring) ring.style.setProperty("--health-progress",`${pct * 3.6}deg`);
+  if($("healthProgressPercent")) $("healthProgressPercent").textContent = `${pct}%`;
+  if($("healthProgressLabel")) $("healthProgressLabel").textContent = currentLabel || "Checking…";
+  if($("healthProgressCount")) $("healthProgressCount").textContent = `${done} of ${total} checks completed`;
+}
+
+function appHealthCalculateSavedTradeMismatches(){
+  const keys = [
+    "buyStockValue","totalBuyCharges","totalBuyValue","sellStockValue",
+    "totalSellCharges","totalSellValue","priceMovement","grossPL",
+    "totalCharges","netPL"
+  ];
+  const mismatches = [];
+  (Array.isArray(trades) ? trades : []).forEach((trade,index) => {
+    if(!trade || typeof trade !== "object") return;
+    const buyQty = numberValue(trade.buyQty);
+    const buyPrice = numberValue(trade.buyPrice);
+    const sellQty = numberValue(trade.sellQty);
+    const sellPrice = numberValue(trade.sellPrice);
+    const buyCharges = numberValue(trade.buyCharge) + numberValue(trade.extraBuyCharge);
+    const sellCharges = numberValue(trade.sellCharge) + numberValue(trade.extraSellCharge);
+    const expected = {
+      buyStockValue:buyQty * buyPrice,
+      totalBuyCharges:buyCharges,
+      totalBuyValue:(buyQty * buyPrice) + buyCharges,
+      sellStockValue:sellQty * sellPrice,
+      totalSellCharges:sellCharges,
+      totalSellValue:(sellQty * sellPrice) - sellCharges,
+      priceMovement:sellPrice - buyPrice,
+      grossPL:Math.min(buyQty,sellQty) * (sellPrice - buyPrice),
+      totalCharges:buyCharges + sellCharges,
+      netPL:(Math.min(buyQty,sellQty) * (sellPrice - buyPrice)) - (buyCharges + sellCharges)
+    };
+    const mismatchKeys = [];
+    keys.forEach(key => {
+      const stored = trade[key];
+      if(stored === null || stored === undefined || String(stored).trim() === "") return;
+      const value = Number(stored);
+      if(!Number.isFinite(value)) return;
+      if(Math.abs(value - expected[key]) > 0.011) mismatchKeys.push(key);
+    });
+    if(mismatchKeys.length) mismatches.push({recordNumber:index + 1,fields:mismatchKeys});
+  });
+  return mismatches;
+}
+
+function appHealthTestCalculator(){
+  if(typeof calculateTrade !== "function" || typeof numberValue !== "function"){
+    throw new Error("The TradeBook trade calculator is not available.");
+  }
+  const testValues = {
+    buyQty:"10",buyPrice:"100",buyCharge:"5",extraBuyCharge:"1",
+    sellQty:"10",sellPrice:"110",sellCharge:"5",extraSellCharge:"1"
+  };
+  const requiredIds = [
+    "buyQty","buyPrice","buyCharge","extraBuyCharge","sellQty","sellPrice","sellCharge","extraSellCharge",
+    "buyStockValue","totalBuyCharges","totalBuyValue","sellStockValue","totalSellCharges","totalSellValue",
+    "priceMovement","grossPLInput","totalChargesInput","netPLInput"
+  ];
+  const sandbox = document.createElement("div");
+  sandbox.id = "tradeBookHealthCalcSandbox";
+  sandbox.setAttribute("aria-hidden","true");
+  sandbox.style.cssText = "position:fixed;left:-10000px;top:-10000px;width:1px;height:1px;overflow:hidden;visibility:hidden;";
+  requiredIds.forEach(id => {
+    const input = document.createElement("input");
+    input.type = "text";
+    input.id = id;
+    input.value = Object.prototype.hasOwnProperty.call(testValues,id) ? testValues[id] : "";
+    sandbox.appendChild(input);
+  });
+  document.body.insertBefore(sandbox,document.body.firstChild);
+  try{
+    const result = calculateTrade();
+    const expected = {grossPL:100,totalCharges:12,netPL:88,totalBuyValue:1006,totalSellValue:1094};
+    const failures = Object.entries(expected).filter(([key,value]) => Math.abs(Number(result?.[key]) - value) > 0.001);
+    if(failures.length){
+      throw new Error(`The sample calculation returned an unexpected ${failures.map(([key])=>key).join(", ")} value.`);
+    }
+  }finally{
+    sandbox.remove();
+  }
+}
+
+async function appHealthFetchJson(url,timeoutMs=8000){
+  const controller = new AbortController();
+  const timer = window.setTimeout(() => controller.abort(),timeoutMs);
+  try{
+    const response = await fetch(url,{
+      method:"GET",
+      cache:"no-store",
+      credentials:"omit",
+      headers:{Accept:"application/json"},
+      signal:controller.signal
+    });
+    const data = await response.json().catch(()=>({}));
+    return {response,data};
+  }finally{
+    window.clearTimeout(timer);
+  }
+}
+
+function appHealthIsHttpsUrl(value){
+  try{
+    const url = new URL(String(value || ""));
+    return url.protocol === "https:";
+  }catch(_){
+    return false;
+  }
+}
+
+async function appHealthCheckDatabase(){
+  await waitForDatabase();
+  if(!db) throw new Error("TradeBook IndexedDB database is not open.");
+  const stores = ["trades","fields","reports","corporateActions","tradeActivities","tradeHistory"];
+  const missing = stores.filter(name => !db.objectStoreNames.contains(name));
+  if(missing.length) throw new Error(`Required database store missing: ${missing.join(", ")}.`);
+  const tx = db.transaction(stores,"readonly");
+  const done = transactionComplete(tx);
+  const counts = {};
+  await Promise.all(stores.map(name => new Promise((resolve,reject) => {
+    const request = tx.objectStore(name).count();
+    request.onsuccess = () => { counts[name] = request.result; resolve(); };
+    request.onerror = () => reject(request.error || new Error(`Could not read ${name} store.`));
+  })));
+  await done;
+  return Object.values(counts).reduce((sum,value)=>sum + value,0);
+}
+
+async function appHealthCheckFirebase(){
+  const config = window.TRADEBOOK_FIREBASE_CONFIG;
+  if(!config?.apiKey || !config?.projectId || !window.firebase?.apps?.length || !auth){
+    throw new Error("Firebase configuration or Authentication initialization is missing.");
+  }
+  const user = auth.currentUser || tradeBookAuthUser;
+  if(!user || typeof user.getIdToken !== "function"){
+    return {status:"warning",message:"Firebase is initialized, but no signed-in session is available for an authenticated connection check.",cause:"The current browser session is signed out or Firebase authentication has not finished loading.",fixSteps:["Return to TradeBook Login and sign in again.","Reload the app after signing in.","Run App Health Monitor again."]};
+  }
+  const token = await user.getIdToken(false);
+  if(!token) throw new Error("Firebase did not return an authentication token.");
+  return {status:"pass",message:"Firebase Authentication is initialized and the signed-in session returned a valid token.",note:"The token is used only for this check and is not stored in the health report."};
+}
+
+async function appHealthCheckDriveConnection(){
+  const user = auth?.currentUser || tradeBookAuthUser;
+  if(!user || typeof user.getIdToken !== "function"){
+    return {status:"not-tested",message:"Google Drive account status was not checked because there is no signed-in Firebase session.",cause:"The Drive status API requires the current user's Firebase ID token.",fixSteps:["Sign in to TradeBook.","Run the health check again."]};
+  }
+  const token = await user.getIdToken(false);
+  const controller = new AbortController();
+  const timer = window.setTimeout(()=>controller.abort(),8000);
+  let response, data;
+  try{
+    response = await fetch(`${DRIVE_WORKER_URL}/api/drive/status`,{
+      method:"GET",cache:"no-store",credentials:"omit",
+      headers:{Authorization:`Bearer ${token}`,Accept:"application/json"},
+      signal:controller.signal
+    });
+    data = await response.json().catch(()=>({}));
+  }finally{
+    window.clearTimeout(timer);
+  }
+  if(!response.ok || data.ok !== true){
+    throw new Error(data.error || `Google Drive status request failed (HTTP ${response.status}).`);
+  }
+  if(data.connected){
+    return {status:"pass",message:"Google Drive Worker confirmed that this TradeBook account is connected to Google Drive."};
+  }
+  return {status:"warning",message:"Google Drive Worker is reachable, but this TradeBook account is not connected to Google Drive.",cause:"Google Drive OAuth has not been completed for this account, or its connection was disconnected.",fixSteps:["Open TradeBook Backup settings.","Choose Connect Drive and complete Google sign-in and consent.","Return here and run the health check again."]};
+}
+
+function appHealthBuildDefinitions(){
+  return [
+    {
+      id:"trading-calculations",label:"Trading Calculations",
+      run:async()=>{
+        appHealthTestCalculator();
+        const mismatches = appHealthCalculateSavedTradeMismatches();
+        if(mismatches.length){
+          return {status:"error",message:`The sample calculator passed, but ${mismatches.length} saved trade record(s) have stored calculated values that do not match the current calculator.`,cause:"One or more saved derived values (for example Gross P&L, Charges or Net P&L) differ from the current TradeBook formula.",fixSteps:["Open Trade Journal and review the affected trade records.","Compare Buy/Sell Quantity, Price and Charges with the saved P&L fields.","Do not change Manual Trade Result (Win/Loss) as part of this review.","If the entered values are correct but calculations still differ, keep a backup and request a code review before editing records."],extraDetails:mismatches.slice(0,8).map(item=>`Saved record ${item.recordNumber}: ${item.fields.join(", ")}`)};
+        }
+        return {status:"pass",message:`The live TradeBook calculator passed its sample test. ${Array.isArray(trades)?trades.length:0} saved trade record(s) were checked for stored calculation consistency.`,note:"A temporary sample was used in hidden test fields and removed immediately. No trade was saved and Manual Win/Loss values were not changed."};
+      }
+    },
+    {
+      id:"saved-trade-quality",label:"Saved Trade Data",
+      run:async()=>{
+        if(typeof runDataQualityCheck !== "function"){
+          return {status:"not-tested",message:"The saved-trade data quality checker is not available in this build.",fixSteps:["Check that the Data Quality & Error Detection feature is present in the app build."]};
+        }
+        const previousIssues = dataQualityIssues;
+        const previousCheckedAt = dataQualityLastCheckedAt;
+        let result;
+        try{ result = runDataQualityCheck(); }
+        finally{ dataQualityIssues = previousIssues; dataQualityLastCheckedAt = previousCheckedAt; }
+        const errors = result.errors || [];
+        const warnings = [...(result.warnings||[]),...(result.duplicates||[]),...(result.missing||[])];
+        if(errors.length){
+          return {status:"error",message:`${errors.length} data-quality error(s) were found in saved trades.`,cause:"Some saved trade records contain invalid dates, quantities, prices or inconsistent trade fields.",fixSteps:["Open TradeBook → Data Quality & Error Detection → Errors.","Review each flagged trade and correct only the field identified by the data-quality message.","Do not let this monitor automatically rewrite or delete trades.","Run App Health Monitor again after reviewing the records."],extraDetails:errors.slice(0,12).map(item=>`${item.title}: ${item.description}`),note:`${warnings.length} additional warning, duplicate or missing-data item(s) were not classified as errors.`};
+        }
+        if(warnings.length){
+          return {status:"warning",message:`No critical data errors were found, but ${warnings.length} warning, duplicate or missing-data item(s) need review.`,cause:"Some trades may be incomplete or may have details that need manual review.",fixSteps:["Open Data Quality & Error Detection and review Warnings, Duplicates and Missing Data.","Confirm the trade details before making any edits.","Run the health check again after review."]};
+        }
+        return {status:"pass",message:`The existing Data Quality checker found no saved-trade errors. ${Array.isArray(trades)?trades.length:0} trade record(s) were reviewed.`,note:"The data-quality scan was run in memory only; its temporary UI state was restored and no records were changed."};
+      }
+    },
+    {
+      id:"app-functions",label:"App Functions",
+      run:async()=>{
+        const requiredFunctions = ["showSection","setTradingMode","renderDashboard","renderPeriodCompare","calculateTrade","openSettings","openExportImportWorkspace"];
+        const requiredElements = ["intradayWorkspace","swingWorkspace","longtermWorkspace","dashboardSection","tradeJournalSection","periodCompareSection","exportImportWorkspace","accountSettingsModal"];
+        const missingFunctions = requiredFunctions.filter(name=>!evalHealthFunction(name));
+        const missingElements = requiredElements.filter(id=>!$(id));
+        if(missingFunctions.length || missingElements.length){
+          throw new Error(`Missing app component(s): ${[...missingFunctions,...missingElements].join(", ")}.`);
+        }
+        return {status:"pass",message:"Core TradeBook navigation, dashboard, Journal, Period Compare and Settings components are present."};
+      }
+    },
+    {
+      id:"javascript-runtime",label:"JavaScript Runtime",
+      run:async()=>{
+        if(appHealthRuntimeErrorCount>0){
+          return {status:"error",message:`The browser reported ${appHealthRuntimeErrorCount} JavaScript runtime error(s) since this monitor was initialized.`,cause:"A script error or an unhandled asynchronous rejection occurred during this app session.",fixSteps:["Reload TradeBook and run the check again.","Repeat the action that caused the problem and note the page and button used.","If the error returns, capture the browser console message and review the related JavaScript file."]};
+        }
+        return {status:"pass",message:"No JavaScript runtime errors have been recorded by the monitor during this app session.",note:"This checks runtime errors observed since the health monitor listener started; it is not a static lint of every source file."};
+      }
+    },
+    {
+      id:"indexeddb",label:"IndexedDB Database",
+      run:async()=>{
+        const count = await appHealthCheckDatabase();
+        return {status:"pass",message:`TradeLedgerDB is open. All required stores are readable in read-only mode (${count} records across the checked stores).`,note:"This check does not write, upgrade, delete or migrate the database."};
+      }
+    },
+    {
+      id:"firebase-auth",label:"Firebase Authentication",
+      run:appHealthCheckFirebase
+    },
+    {
+      id:"api-config",label:"API Configuration",
+      run:async()=>{
+        const configured = [
+          ["OTP Worker",TRADEBOOK_OTP_WORKER_URL],
+          ["Google Drive Worker",DRIVE_WORKER_URL],
+          ["Notification Worker",TRADEBOOK_FCM_API_BASE]
+        ];
+        const invalid = configured.filter(([,url])=>!appHealthIsHttpsUrl(url)).map(([name])=>name);
+        const firebaseConfig = window.TRADEBOOK_FIREBASE_CONFIG;
+        if(!firebaseConfig?.apiKey || !firebaseConfig?.authDomain || !firebaseConfig?.projectId) invalid.push("Firebase Web Config");
+        if(invalid.length){
+          return {status:"error",message:`Missing or invalid HTTPS configuration: ${invalid.join(", ")}.`,cause:"A service URL or public Firebase web configuration value is missing or malformed.",fixSteps:["Open the relevant config file (firebase-config.js or fcm-config.js).","Confirm service URLs use HTTPS and point to the intended TradeBook Worker.","Do not put private API keys or secrets in frontend config files.","Deploy the updated configuration and run the health check again."]};
+        }
+        return {status:"pass",message:"Firebase, OTP, Drive and Notification service configuration values are present and use HTTPS.",note:"This verifies public configuration only; it does not expose or validate server-side secrets."};
+      }
+    },
+    {
+      id:"otp-worker",label:"OTP / Cloudflare Worker",
+      run:async()=>{
+        const {response,data} = await appHealthFetchJson(`${TRADEBOOK_OTP_WORKER_URL}/health`);
+        if(!response.ok || data.success !== true){
+          throw new Error(data.message || `OTP Worker health request failed (HTTP ${response.status}).`);
+        }
+        return {status:"pass",message:"TradeBook OTP Worker /health endpoint is responding.",cause:"",fixSteps:[],note:"This confirms that the Cloudflare OTP Worker is online. It does not send a real OTP or verify Brevo email delivery, so no email is sent during this check."};
+      }
+    },
+    {
+      id:"drive-worker",label:"Google Drive / Cloudflare Worker",
+      run:async()=>{
+        const {response,data} = await appHealthFetchJson(`${DRIVE_WORKER_URL}/health`);
+        if(!response.ok || data.ok !== true){
+          throw new Error(data.error || `Drive Worker health request failed (HTTP ${response.status}).`);
+        }
+        return {status:"pass",message:"TradeBook Google Drive Worker /health endpoint is responding.",note:"This verifies the Worker endpoint. The separate Google Drive account connection is checked independently."};
+      }
+    },
+    {
+      id:"drive-connection",label:"Google Drive Connection",
+      run:appHealthCheckDriveConnection
+    },
+    {
+      id:"notification-worker",label:"Notification / Cloudflare Worker",
+      run:async()=>{
+        const url = `${TRADEBOOK_FCM_API_BASE}/health`;
+        try{
+          const {response,data} = await appHealthFetchJson(url,7000);
+          if(response.ok && (data.ok === true || data.success === true)){
+            return {status:"pass",message:"The Notification Worker /health endpoint is responding.",note:"No push notification was sent during this check."};
+          }
+          if(response.status === 404 || response.status === 405){
+            return {status:"not-tested",message:"The Notification Worker is configured, but this build does not expose a GET /health check endpoint.",cause:"A read-only health endpoint is not available at the configured Worker URL.",fixSteps:["The notification Worker can continue to handle its normal notification routes.","For full monitoring, add a non-mutating GET /health endpoint to the Worker.","Do not test by sending a real push notification to users."]};
+          }
+          throw new Error(data.message || data.error || `Notification Worker health request failed (HTTP ${response.status}).`);
+        }catch(error){
+          if(error?.name === "AbortError") return {status:"not-tested",message:"The Notification Worker did not provide a response to the read-only health check before timeout.",cause:"The Worker may be slow or may not expose a health endpoint.",fixSteps:["Check the Notification Worker deployment and Cloudflare logs.","If the Worker has no GET /health route, add a safe read-only health route.","Run the health check again."]};
+          if(/404|405/.test(String(error?.message||""))) return {status:"not-tested",message:"No read-only health route is available for the Notification Worker.",fixSteps:["Add a GET /health route if full monitoring is required."]};
+          throw error;
+        }
+      }
+    },
+    {
+      id:"brevo-email",label:"Brevo Email Delivery",
+      run:async()=>{
+        return {status:"not-tested",message:"Brevo credentials are held inside the Cloudflare OTP Worker. This check does not send a real OTP email or expose the private API key.",cause:"The current Worker exposes a read-only health endpoint, but no separate read-only Brevo delivery diagnostic endpoint.",fixSteps:["In Cloudflare, open the TradeBook OTP Worker settings.","Confirm the BREVO_API_KEY secret is present and current; do not paste it into the website or a report.","Confirm the sender email is verified in Brevo.","Review the OTP Worker logs or use a separate controlled QA email test when appropriate."]};
+      }
+    }
+  ];
+}
+
+function evalHealthFunction(name){
+  // Resolve only a fixed allowlist of app function names; never evaluate user input.
+  const functions = {
+    showSection:typeof showSection === "function" ? showSection : null,
+    setTradingMode:typeof setTradingMode === "function" ? setTradingMode : null,
+    renderDashboard:typeof renderDashboard === "function" ? renderDashboard : null,
+    renderPeriodCompare:typeof renderPeriodCompare === "function" ? renderPeriodCompare : null,
+    calculateTrade:typeof calculateTrade === "function" ? calculateTrade : null,
+    openSettings:typeof openSettings === "function" ? openSettings : null,
+    openExportImportWorkspace:typeof openExportImportWorkspace === "function" ? openExportImportWorkspace : null
+  };
+  return functions[name] || null;
+}
+
+function appHealthRenderResults(){
+  const results = appHealthResults;
+  const passed = results.filter(item=>item.status==="pass").length;
+  const errors = results.filter(item=>item.status==="error").length;
+  const warnings = results.filter(item=>item.status==="warning").length;
+  const notTested = results.filter(item=>item.status==="not-tested").length;
+  const score = results.length ? Math.round(passed / results.length * 100) : 0;
+  const complete = errors === 0 && warnings === 0 && notTested === 0;
+
+  $("healthResultHero")?.classList.toggle("health-result-error",!complete);
+  if($("healthResultSymbol")) $("healthResultSymbol").textContent = complete ? "✓" : errors ? "!" : "i";
+  if($("healthResultTitle")) $("healthResultTitle").textContent = complete ? "All Checks Passed" : errors ? "Issues Found" : "Check Completed";
+  if($("healthResultMessage")) $("healthResultMessage").textContent = complete
+    ? "Your TradeBook app passed all available health checks."
+    : errors
+      ? `${errors} error(s) found. Open Errors to review the issue and how to fix it.`
+      : "Some checks need attention or could not be fully verified. Open All Checks for details.";
+  const ring = $("healthScoreRing");
+  if(ring){
+    ring.style.setProperty("--health-score",`${score * 3.6}deg`);
+    ring.classList.toggle("health-score-incomplete",!complete);
+  }
+  if($("healthScoreValue")) $("healthScoreValue").textContent = `${score}%`;
+  if($("healthCheckedAt")) $("healthCheckedAt").textContent = appHealthLastCheckedAt ? appHealthLastCheckedAt.toLocaleString() : "Not run yet";
+  if($("healthAllChecksCount")) $("healthAllChecksCount").textContent = `(${results.length})`;
+  if($("healthErrorsCount")) $("healthErrorsCount").textContent = `(${errors})`;
+  $("healthErrorsCount")?.closest("button")?.classList.toggle("health-no-errors",errors===0);
+  $("healthErrorsCount")?.closest("button")?.setAttribute("aria-label",`View ${errors} errors`);
+  $("healthResultHero")?.classList.toggle("health-result-success",complete);
+  $("healthResultHero")?.classList.toggle("health-result-review",!complete && errors===0);
+}
+
+async function runAppHealthFullCheck(){
+  if(appHealthRunning) return;
+  const definitions = appHealthBuildDefinitions();
+  appHealthRunning = true;
+  appHealthResults = definitions.map(def=>appHealthMakeResult(def.id,def.label,"pending","Waiting…"));
+  showAppHealthPage("checking");
+  appHealthUpdateProgress(0,definitions.length,"Preparing checks…");
+  appHealthRenderList("healthCheckingList",appHealthResults,"Preparing…",false);
+  const results = [];
+  for(let i=0;i<definitions.length;i++){
+    const definition = definitions[i];
+    appHealthUpdateProgress(i,definitions.length,`Checking ${definition.label}…`);
+    const pending = appHealthResults.map(item=>item.id===definition.id ? {...item,message:"Checking…"} : item);
+    appHealthRenderList("healthCheckingList",pending,"Preparing…",false);
+    try{
+      const outcome = await definition.run();
+      const status = outcome?.status || "pass";
+      results.push(appHealthMakeResult(definition.id,definition.label,status,outcome?.message || appHealthStatusLabel(status),outcome || {}));
+    }catch(error){
+      const cause = String(error?.message || error || "The check failed.").slice(0,500);
+      const isTimeout = error?.name === "AbortError";
+      results.push(appHealthMakeResult(definition.id,definition.label,"error",cause,{
+        description:cause,
+        cause:isTimeout ? "The service did not respond before the health-check timeout." : "The requested check returned an error or could not complete.",
+        fixSteps:definition.id==="trading-calculations"
+          ? ["Review the Buy/Sell quantities, prices and charges used by the TradeBook calculator.","If saved values differ from the current formula, do not bulk-edit or overwrite the trades.","Back up the app data before requesting a calculation code review."]
+          : definition.id==="indexeddb"
+            ? ["Keep the current data; do not clear browser storage.","Reload TradeBook and check browser storage permissions and available space.","If the database remains unavailable, make a verified export before further repair."]
+            : definition.id==="firebase-auth"
+              ? ["Check firebase-config.js and Firebase Authentication service availability.","Sign out and sign in again only if you know your account credentials.","Run the health check again."]
+              : definition.id==="otp-worker"
+                ? ["Open Cloudflare and check the TradeBook OTP Worker deployment and logs.","Verify the BREVO_API_KEY and Firebase-related secrets are configured in Worker settings.","Confirm the allowed origin includes the TradeBook GitHub Pages URL.","Redeploy the Worker and test with a controlled QA email outside this health check."]
+                : definition.id==="drive-worker" || definition.id==="drive-connection"
+                  ? ["Check the tradebook-drive Worker deployment and Cloudflare logs.","Verify DRIVE_KV binding and required Google OAuth settings/secrets.","For an account connection issue, open Backup settings and complete Connect Drive.","Run the health check again."]
+                  : definition.id==="notification-worker"
+                    ? ["Check the Notification Worker URL in fcm-config.js.","Check Cloudflare deployment, allowed origin and Worker logs.","Do not verify it by sending a live push notification to users."]
+                    : definition.id==="api-config"
+                      ? ["Review firebase-config.js and fcm-config.js values.","Use HTTPS Worker URLs and do not place private secrets in frontend JavaScript.","Deploy the corrected config and reload TradeBook."]
+                      : ["Reload TradeBook and repeat the action that caused the issue.","Check the related service or feature settings.","If it continues, review the relevant browser console or Cloudflare logs."]
+      }));
+    }
+    appHealthResults = [...results,...definitions.slice(i+1).map(def=>appHealthMakeResult(def.id,def.label,"pending","Waiting…"))];
+    appHealthUpdateProgress(i+1,definitions.length,`Completed ${definition.label}`);
+    appHealthRenderList("healthCheckingList",appHealthResults,"Preparing…",false);
+  }
+  appHealthResults = results;
+  appHealthLastCheckedAt = new Date();
+  appHealthRunning = false;
+  appHealthRenderResults();
+  appHealthRenderList("healthAllChecksList",appHealthResults,"No checks were completed.");
+  appHealthRenderList("healthErrorsList",appHealthResults.filter(item=>item.status==="error"),"No errors were detected in this run.");
+  appHealthUpdateProgress(definitions.length,definitions.length,"Health check complete");
+  showAppHealthPage("result");
+}
+
+function appHealthDownloadReport(){
+  if(!appHealthResults.length) return showToast("Run a health check before downloading a report.");
+  const lines = [
+    "TradeBook App Health Report",
+    `Checked: ${appHealthLastCheckedAt ? appHealthLastCheckedAt.toISOString() : "Unknown"}`,
+    `Health Score: ${$("healthScoreValue")?.textContent || "N/A"}`,
+    `Result: ${$("healthResultTitle")?.textContent || "Health Check"}`,
+    "",
+    "CHECK RESULTS",
+    ...appHealthResults.map((item,index)=>`${index+1}. ${item.label}: ${appHealthStatusLabel(item.status)}\n   ${item.message}\n   Cause: ${item.cause || "Not applicable"}\n   Fix: ${(item.fixSteps||[]).join(" | ") || "No action required."}`),
+    "",
+    "Safety: This report contains health-check results only. It does not include trade records, account identifiers, authentication tokens, API keys or passwords."
+  ];
+  const blob = new Blob([lines.join("\n")],{type:"text/plain;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `TradeBook-Health-Report-${new Date().toISOString().slice(0,10)}.txt`;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(()=>URL.revokeObjectURL(url),2500);
+}
+
+function setupAppHealthMonitorNavigation(){
+  if(window.__tradeBookHealthMonitorBound) return;
+  window.__tradeBookHealthMonitorBound = true;
+  setupAppHealthRuntimeListeners();
+
+  document.addEventListener("click",event=>{
+    const openResult = event.target.closest("[data-health-open-result]");
+    if(openResult){
+      event.preventDefault();
+      appHealthShowDetail(openResult.dataset.healthOpenResult,appHealthCurrentPage);
+      return;
+    }
+    const actionButton = event.target.closest("[data-health-action]");
+    if(!actionButton) return;
+    event.preventDefault();
+    const action = actionButton.dataset.healthAction;
+    if(action==="back-settings") closeAppHealthMonitor();
+    else if(action==="back-disabled") return;
+    else if(action==="back-home") showAppHealthPage("home");
+    else if(action==="back-result") showAppHealthPage("result");
+    else if(action==="back-detail") showAppHealthPage(appHealthDetailReturnPage);
+    else if(action==="all-checks"){
+      appHealthRenderList("healthAllChecksList",appHealthResults,"No checks were completed.");
+      showAppHealthPage("allChecks");
+    }else if(action==="errors"){
+      appHealthRenderList("healthErrorsList",appHealthResults.filter(item=>item.status==="error"),"No errors were detected in this run.");
+      showAppHealthPage("errors");
+    }else if(action==="close") closeAppHealthMonitor();
+  });
+
+  $("healthRunFullCheckBtn")?.addEventListener("click",runAppHealthFullCheck);
+  $("healthDownloadReportBtn")?.addEventListener("click",appHealthDownloadReport);
+  $("healthRerunCheckBtn")?.addEventListener("click",runAppHealthFullCheck);
+}
+
+
 function setupTopbarAndAccountNavigation(){
   setupExportImportNavigation();
+  setupAppHealthMonitorNavigation();
   if(window.__tradeBookTopbarAccountBound) return;
   window.__tradeBookTopbarAccountBound = true;
 
@@ -10189,6 +10798,8 @@ function setupTopbarAndAccountNavigation(){
         openForgotPasswordFlow();
       } else if(action === "export-import") {
         openExportImportWorkspace();
+      } else if(action === "app-health-monitor") {
+        openAppHealthMonitor();
       }
       return;
     }

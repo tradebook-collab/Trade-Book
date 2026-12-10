@@ -3267,3 +3267,115 @@ body:not(.tradebook-home-active) .topbar .menu-open-btn{display:none!important}
 
 /* The internal-page Home control is a visible text button, never a circular avatar. */
 body:not(.tradebook-home-active) #newTradeBtn{min-width:82px;min-height:38px;border-radius:8px;font-weight:700}
+
+
+
+/* ==========================================
+   TRADEBOOK APP HEALTH MONITOR
+   Responsive diagnostic workflow
+========================================== */
+.app-health-settings-row{border-color:#205b84;background:linear-gradient(135deg,#102b48,#10233a)}
+.app-health-settings-icon{width:28px;height:28px;flex:0 0 28px;display:grid;place-items:center;border-radius:50%;font-size:19px;color:#37c6ff;background:#0b3b5e;border:1px solid #176b9c}
+.health-monitor-workspace{position:fixed;inset:0;z-index:10004;overflow:auto;background:radial-gradient(circle at 50% 100%,#0a2544 0%,#071626 48%,#050e1a 100%);color:#edf5ff;padding:0 0 max(28px,env(safe-area-inset-bottom));box-sizing:border-box}
+.health-monitor-workspace.hidden{display:none!important}
+.health-monitor-header{height:68px;display:flex;align-items:center;padding:0 18px;background:#061426;border-bottom:1px solid #1d3b59}
+.health-monitor-brand{display:flex;align-items:center;gap:10px}
+.health-monitor-brand img{height:38px;width:38px;object-fit:cover;border-radius:10px}
+.health-monitor-brand strong,.health-monitor-brand span{display:block}
+.health-monitor-brand strong{font-size:18px;font-weight:800}
+.health-monitor-brand span{font-size:11px;color:#91a9c3;margin-top:2px}
+.health-monitor-page-wrap{width:min(620px,100%);margin:0 auto;padding:20px 18px 36px;box-sizing:border-box}
+.health-monitor-page.hidden{display:none!important}
+.health-monitor-heading{display:flex;align-items:center;gap:12px;margin:0 0 24px;min-width:0}
+.health-monitor-heading .health-back-btn{flex:0 0 44px;height:44px;width:44px;font-size:27px}
+.health-monitor-heading h2{margin:0;font-size:22px;font-weight:800;line-height:1.2}
+.health-monitor-heading p{margin:5px 0 0;color:#9db1c8;font-size:13px;line-height:1.45}
+.health-heading-icon{height:42px;width:42px;flex:0 0 42px;border-radius:50%;display:grid;place-items:center;background:#0b3454;border:1px solid #12669b;color:#35c1ff;font-size:33px;font-weight:800;line-height:1}
+.health-error-heading-icon{background:#421d2b;border-color:#8d344b;color:#ff6577}
+.health-launch-hero{text-align:center;padding:34px 8px 12px}
+.health-stethoscope-icon{width:150px;height:150px;margin:0 auto 22px;border-radius:50%;display:grid;place-items:center;border:7px solid transparent;background:linear-gradient(#071a2d,#071a2d) padding-box,linear-gradient(135deg,#09e6ff,#087dff 60%,#0a4c9a) border-box;box-shadow:0 0 30px rgba(0,150,255,.18),inset 0 0 28px rgba(0,150,255,.08);font-size:75px;color:#25c9ff}
+.health-launch-hero h3{font-size:23px;margin:0 0 8px}
+.health-launch-hero p{max-width:430px;margin:0 auto 24px;color:#a9bdd4;line-height:1.55;font-size:14px}
+.health-primary-btn,.health-secondary-btn{width:100%;min-height:52px;border:1px solid #168bff;border-radius:13px;background:linear-gradient(135deg,#168fff,#1265e8);color:#fff;font-size:16px;font-weight:800;padding:13px 16px;display:flex;align-items:center;justify-content:center;gap:10px;box-shadow:0 8px 22px rgba(0,92,190,.18)}
+.health-primary-btn:active{filter:brightness(1.08)}
+.health-secondary-btn{margin-top:12px;background:linear-gradient(135deg,#142d48,#102239);border-color:#345574;color:#eaf4ff}
+.health-checking-summary{text-align:center;padding:8px 0 18px}
+.health-progress-ring,.health-score-ring{--health-progress:0deg;width:166px;height:166px;border-radius:50%;display:grid;place-items:center;margin:0 auto 18px;background:conic-gradient(#13c9f4 var(--health-progress),#16344e 0);position:relative;box-shadow:0 0 24px rgba(0,170,255,.12)}
+.health-progress-ring:before,.health-score-ring:before{content:"";position:absolute;inset:11px;background:#07182b;border-radius:50%;border:1px solid #163d5d}
+.health-progress-ring span,.health-score-ring span{position:relative;z-index:1;font-size:34px;font-weight:900;color:#f3f8ff}
+.health-checking-summary>strong{display:block;font-size:19px;margin-bottom:6px}
+.health-checking-summary>span{display:block;color:#92a9c3;font-size:13px}
+.health-check-list{display:grid;gap:9px;margin:16px 0}
+.health-check-item{width:100%;min-width:0;display:flex;align-items:center;gap:10px;text-align:left;padding:12px 12px;border-radius:12px;border:1px solid #244664;background:linear-gradient(145deg,#102840,#0b1e31);color:#edf5ff;box-sizing:border-box}
+button.health-check-item{cursor:pointer}
+button.health-check-item:active{border-color:#209dff}
+.health-check-item-icon{width:28px;height:28px;flex:0 0 28px;border-radius:50%;display:grid;place-items:center;font-size:17px;font-weight:900;background:#17314b;color:#a9c3dd}
+.health-check-item-copy{min-width:0;flex:1;display:block}
+.health-check-item-copy strong,.health-check-item-copy small{display:block}
+.health-check-item-copy strong{font-size:14px;line-height:1.25}
+.health-check-item-copy small{font-size:11px;color:#9db2c8;line-height:1.4;margin-top:4px;overflow-wrap:anywhere}
+.health-check-item>i{font-style:normal;font-size:23px;color:#a5bdd5;margin-left:2px}
+.health-status-pill{flex:0 0 auto;padding:5px 9px;border-radius:20px;font-size:11px;font-weight:800;background:#1b344d;color:#c4d5e8;white-space:nowrap}
+.health-status-pass{border-color:#17623e}
+.health-status-pass .health-check-item-icon,.health-status-pill{ }
+.health-status-pass .health-check-item-icon{background:#0c5134;color:#63f39c}
+.health-status-pass .health-status-pill{background:#0b4b32;color:#79f4a8}
+.health-status-error{border-color:#743144}
+.health-status-error .health-check-item-icon{background:#5b2033;color:#ff7b8c}
+.health-status-error .health-status-pill{background:#641f34;color:#ff9baa}
+.health-status-warning{border-color:#745823}
+.health-status-warning .health-check-item-icon{background:#59451c;color:#ffd36b}
+.health-status-warning .health-status-pill{background:#59451c;color:#ffdc85}
+.health-status-not-tested .health-check-item-icon{background:#26394e;color:#c5d3e1}
+.health-status-pending .health-status-pill{background:#18324b;color:#b9cde1}
+.health-safety-note{font-size:11px;color:#829bb5;line-height:1.5;text-align:center;margin:18px 8px 6px}
+.health-result-hero{text-align:center;padding:4px 14px 18px}
+.health-result-symbol{height:78px;width:78px;border-radius:50%;margin:0 auto 14px;display:grid;place-items:center;background:#064c32;border:5px solid #1fd56f;box-shadow:0 0 28px rgba(24,224,111,.22);font-size:47px;font-weight:900;color:#b9ffd5}
+.health-result-hero h3{font-size:23px;color:#4ff28b;margin:0 0 8px}
+.health-result-hero p{font-size:13px;line-height:1.5;color:#b5c7da;margin:0 auto;max-width:430px}
+.health-result-hero.health-result-error .health-result-symbol{background:#4b1b2b;border-color:#f04a68;color:#ffd3da;box-shadow:0 0 26px rgba(240,74,104,.18)}
+.health-result-hero.health-result-error h3{color:#ff7187}
+.health-result-hero.health-result-review .health-result-symbol{background:#3e3216;border-color:#f2b93f;color:#ffe5a8;box-shadow:0 0 26px rgba(242,185,63,.14)}
+.health-result-hero.health-result-review h3{color:#ffd36b}
+.health-score-card{border:1px solid #2d5878;border-radius:17px;padding:16px 14px;margin:4px 0 12px;background:linear-gradient(145deg,#102d48,#0b1d30);text-align:center}
+.health-score-card>strong{display:block;font-size:16px;margin-bottom:13px}
+.health-score-ring{--health-score:0deg;width:128px;height:128px;background:conic-gradient(#20db70 var(--health-score),#1a3c55 0);margin-bottom:8px}
+.health-score-ring:before{inset:9px}
+.health-score-ring span{font-size:27px}
+.health-checked-at{color:#97aec7;font-size:11px;margin-top:5px}
+.health-result-option{width:100%;display:flex;align-items:center;gap:12px;text-align:left;margin:10px 0;padding:14px 15px;border-radius:13px;background:#0e2a40;border:1px solid #176a4d;color:#eff8ff;font-size:15px;font-weight:800}
+.health-result-option>span:nth-child(2){flex:1}
+.health-result-option i{font-size:23px;font-style:normal;color:#b4c9dc}
+.health-option-icon{height:28px;width:28px;border-radius:8px;display:grid;place-items:center;font-size:20px;color:#63f5a1;background:#0b5637}
+.health-result-option b{color:#a7f7cb}
+.health-errors-option{background:#301b2a;border-color:#743448}
+.health-errors-option .health-option-icon{background:#632238;color:#ff8597}
+.health-errors-option b{color:#ffc0cb}
+.health-errors-option.health-no-errors{opacity:.72}
+.health-download-btn{margin-top:15px}
+.health-empty-state{border:1px dashed #36526b;border-radius:14px;padding:22px 16px;text-align:center;color:#a9bdd2;background:#0d2033;line-height:1.5}
+.health-detail-card{border:1px solid #345674;background:linear-gradient(145deg,#112a43,#0a1c2f);border-radius:16px;padding:16px;margin:14px 0 16px}
+.health-detail-section{padding:4px 0 13px;margin-bottom:12px;border-bottom:1px solid #29435b}
+.health-detail-section:last-of-type{border-bottom:0;margin-bottom:0}
+.health-detail-section h3{font-size:14px;margin:0 0 8px;color:#f5f8fc}
+.health-detail-section p{font-size:13px;line-height:1.55;color:#b6c7d9;margin:0;overflow-wrap:anywhere}
+.health-detail-section ol{padding-left:20px;margin:0;color:#c7d7e8;font-size:13px;line-height:1.6}
+.health-detail-section li{padding-left:3px;margin:5px 0}
+.health-detail-note{font-size:11px;color:#87a2bd;line-height:1.5;margin:12px 0 0}
+@media(max-width:420px){
+  .health-monitor-page-wrap{padding:17px 14px 30px}
+  .health-monitor-heading{gap:9px;margin-bottom:18px}
+  .health-monitor-heading h2{font-size:20px}
+  .health-monitor-heading p{font-size:12px}
+  .health-stethoscope-icon{height:135px;width:135px;font-size:67px}
+  .health-progress-ring{height:152px;width:152px}
+  .health-check-item{padding:10px 9px;gap:8px}
+  .health-check-item-copy strong{font-size:13px}
+  .health-status-pill{font-size:10px;padding:4px 7px}
+}
+
+.health-score-ring.health-score-incomplete{background:conic-gradient(#f2b93f var(--health-score),#49391e 0)}
+
+.health-warning-heading-icon{background:#49391d;border-color:#8a6729;color:#ffdc82}
+.health-detail-section ul{padding-left:20px;margin:0;color:#c7d7e8;font-size:13px;line-height:1.6}
+.health-detail-section ul li{padding-left:3px;margin:5px 0}

@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TradeBook">
-  <link rel="manifest" href="manifest.json?v=20261209-period-compare-v1">
+  <link rel="manifest" href="manifest.json?v=20261210-app-health-monitor-v1">
   <script>
     // Capture the browser install event before the larger application scripts load.
     // app.js consumes this saved event from the TradeBook Install App button.
@@ -25,12 +25,12 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261209-period-compare-v1">
+  <link rel="stylesheet" href="style.css?v=20261210-app-health-monitor-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
-  <script src="firebase-config.js?v=20261209-period-compare-v1"></script>
-  <script src="fcm-config.js?v=20261209-period-compare-v1"></script>
+  <script src="firebase-config.js?v=20261210-app-health-monitor-v1"></script>
+  <script src="fcm-config.js?v=20261210-app-health-monitor-v1"></script>
 
 </head>
 <body>
@@ -204,10 +204,135 @@
         </span>
         <span>Export &amp; Import</span><i>›</i>
       </button>
+      <button class="settings-row app-health-settings-row" data-settings-action="app-health-monitor" type="button">
+        <span class="settings-row-icon app-health-settings-icon" aria-hidden="true">✚</span>
+        <span>App Health Monitor</span><i>›</i>
+      </button>
       <button id="logoutBtn" class="settings-row logout-row"><span>Logout</span><i>⇥</i></button>
       <button id="deleteAccountBtn" class="settings-row delete-row"><span>Delete Account</span><i>⌫</i></button>
     </div>
   </div>
+
+
+  <section id="appHealthMonitorWorkspace" class="health-monitor-workspace hidden" aria-label="App Health Monitor">
+    <header class="health-monitor-header">
+      <div class="health-monitor-brand">
+        <img src="icon-192.png" alt="TradeBook">
+        <div><strong>TradeBook</strong><span>Trading Journal</span></div>
+      </div>
+    </header>
+
+    <div class="health-monitor-page-wrap">
+      <section id="healthPageHome" class="health-monitor-page">
+        <div class="health-monitor-heading">
+          <button class="icon-btn health-back-btn" data-health-action="back-settings" type="button" aria-label="Back to Settings">‹</button>
+          <div class="health-heading-icon" aria-hidden="true">∿</div>
+          <div><h2>App Health Monitor</h2><p>Check app performance, calculations and service connections.</p></div>
+        </div>
+        <div class="health-launch-hero">
+          <div class="health-stethoscope-icon" aria-hidden="true">☤</div>
+          <h3>Check your app health</h3>
+          <p>Run a full check to verify TradeBook features, calculations and external services.</p>
+          <button id="healthRunFullCheckBtn" class="health-primary-btn" type="button">
+            <span aria-hidden="true">▶</span> Run Full Check
+          </button>
+        </div>
+      </section>
+
+      <section id="healthPageChecking" class="health-monitor-page hidden">
+        <div class="health-monitor-heading">
+          <button class="icon-btn health-back-btn" data-health-action="back-disabled" type="button" aria-label="Checking in progress" disabled>‹</button>
+          <div class="health-heading-icon" aria-hidden="true">∿</div>
+          <div><h2>App Health Monitor</h2><p>Checking system… Please wait.</p></div>
+        </div>
+        <div class="health-checking-summary">
+          <div id="healthProgressRing" class="health-progress-ring" style="--health-progress:0deg">
+            <span id="healthProgressPercent">0%</span>
+          </div>
+          <strong id="healthProgressLabel">Starting checks…</strong>
+          <span id="healthProgressCount">0 of 12 checks completed</span>
+        </div>
+        <div id="healthCheckingList" class="health-check-list" aria-live="polite"></div>
+        <p class="health-safety-note">Checks use read-only access wherever possible. No test trade, OTP email, push notification, backup or restore will be created.</p>
+      </section>
+
+      <section id="healthPageResult" class="health-monitor-page hidden">
+        <div class="health-monitor-heading">
+          <button class="icon-btn health-back-btn" data-health-action="back-home" type="button" aria-label="Back">‹</button>
+          <div class="health-heading-icon" aria-hidden="true">∿</div>
+          <div><h2>App Health Monitor</h2><p>Latest health check result.</p></div>
+        </div>
+        <div id="healthResultHero" class="health-result-hero">
+          <div id="healthResultSymbol" class="health-result-symbol">✓</div>
+          <h3 id="healthResultTitle">All Checks Passed</h3>
+          <p id="healthResultMessage">Your TradeBook app is healthy.</p>
+        </div>
+        <div class="health-score-card">
+          <strong>Health Score</strong>
+          <div id="healthScoreRing" class="health-score-ring" style="--health-score:0deg">
+            <span id="healthScoreValue">0%</span>
+          </div>
+          <div id="healthCheckedAt" class="health-checked-at">Not run yet</div>
+        </div>
+        <button class="health-result-option health-all-option" type="button" data-health-action="all-checks">
+          <span class="health-option-icon">☷</span><span>All Checks <b id="healthAllChecksCount">(0)</b></span><i>›</i>
+        </button>
+        <button class="health-result-option health-errors-option" type="button" data-health-action="errors">
+          <span class="health-option-icon">!</span><span>Errors <b id="healthErrorsCount">(0)</b></span><i>›</i>
+        </button>
+        <button id="healthDownloadReportBtn" class="health-primary-btn health-download-btn" type="button">
+          <span aria-hidden="true">⇩</span> Download Health Report
+        </button>
+        <button class="health-secondary-btn" type="button" data-health-action="close">✓ OK</button>
+      </section>
+
+      <section id="healthPageAllChecks" class="health-monitor-page hidden">
+        <div class="health-monitor-heading">
+          <button class="icon-btn health-back-btn" data-health-action="back-result" type="button" aria-label="Back to result">‹</button>
+          <div class="health-heading-icon" aria-hidden="true">☷</div>
+          <div><h2>All Checks</h2><p>Full list of completed health checks.</p></div>
+        </div>
+        <div id="healthAllChecksList" class="health-check-list"></div>
+      </section>
+
+      <section id="healthPageErrors" class="health-monitor-page hidden">
+        <div class="health-monitor-heading">
+          <button class="icon-btn health-back-btn" data-health-action="back-result" type="button" aria-label="Back to result">‹</button>
+          <div class="health-heading-icon health-error-heading-icon" aria-hidden="true">!</div>
+          <div><h2>Errors</h2><p>Only failed checks are shown here.</p></div>
+        </div>
+        <div id="healthErrorsList" class="health-check-list"></div>
+      </section>
+
+      <section id="healthPageDetail" class="health-monitor-page hidden">
+        <div class="health-monitor-heading">
+          <button class="icon-btn health-back-btn" data-health-action="back-detail" type="button" aria-label="Back">‹</button>
+          <div id="healthDetailIcon" class="health-heading-icon" aria-hidden="true">i</div>
+          <div><h2 id="healthDetailTitle">Check Details</h2><p id="healthDetailStatus">Check result</p></div>
+        </div>
+        <div class="health-detail-card">
+          <section class="health-detail-section">
+            <h3>Issue / Result</h3>
+            <p id="healthDetailMessage"></p>
+          </section>
+          <section class="health-detail-section">
+            <h3>Possible Cause</h3>
+            <p id="healthDetailCause"></p>
+          </section>
+          <section id="healthDetailItemsSection" class="health-detail-section hidden">
+            <h3>Items Found</h3>
+            <ul id="healthDetailItems"></ul>
+          </section>
+          <section class="health-detail-section">
+            <h3>How to Fix</h3>
+            <ol id="healthDetailSteps"></ol>
+          </section>
+          <p id="healthDetailNote" class="health-detail-note"></p>
+        </div>
+        <button id="healthRerunCheckBtn" class="health-primary-btn" type="button">↻ Re-run Check</button>
+      </section>
+    </div>
+  </section>
 
   <section id="exportImportWorkspace" class="export-import-workspace hidden" aria-label="Export and Import">
     <div class="export-import-app-header">
@@ -1220,7 +1345,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261209-period-compare-v1"></script>
+  <script src="app.js?v=20261210-app-health-monitor-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1388,7 +1513,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261209-period-compare-v1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261210-app-health-monitor-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }
