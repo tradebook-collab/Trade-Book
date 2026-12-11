@@ -8187,3 +8187,252 @@ html[data-theme="light"] .cr-type-icon.longterm {
 html[data-theme="light"] .cr-type-icon.intraday,
 html[data-theme="light"] .cr-type-icon.swing,
 html[data-theme="light"] .cr-type-icon.longterm { color:#087eaa !important; background:transparent !important; border:0 !important; }
+
+
+/* ==========================================
+   PREMIUM PWA INSTALL + MOBILE POLISH
+   Uses the existing TradeBook design tokens and page structure.
+========================================== */
+html {
+  min-height: 100%;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+body {
+  min-height: 100vh;
+  min-height: 100dvh;
+  -webkit-tap-highlight-color: transparent;
+}
+button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
+.table-wrap,
+.report-table-container,
+.broker-table-container,
+.broker-sheet-container,
+.journal-table-wrap {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+}
+.tradebook-loading-screen {
+  padding-top: max(20px, env(safe-area-inset-top));
+  padding-right: max(20px, env(safe-area-inset-right));
+  padding-bottom: max(20px, env(safe-area-inset-bottom));
+  padding-left: max(20px, env(safe-area-inset-left));
+}
+html.tradebook-standalone body {
+  padding-bottom: env(safe-area-inset-bottom);
+}
+html.tradebook-standalone .topbar {
+  padding-top: max(12px, env(safe-area-inset-top));
+}
+html.tradebook-standalone .app-container {
+  padding-bottom: max(18px, env(safe-area-inset-bottom));
+}
+
+/* Premium Install App workspace */
+.pwa-install-workspace { max-width: 900px; margin-inline: auto; }
+.pwa-install-workspace > .section-heading { margin-bottom: 16px; }
+.pwa-install-workspace > .section-heading p {
+  max-width: 620px;
+  color: var(--muted);
+  line-height: 1.55;
+}
+.pwa-install-card,
+.pwa-install-guide,
+.pwa-mobile-benefits,
+.pwa-offline-note {
+  min-width: 0;
+  margin: 0 0 14px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: linear-gradient(145deg, var(--panel), var(--panel2));
+  box-shadow: 0 8px 24px rgba(0,0,0,.12);
+}
+.pwa-install-card { padding: 16px; }
+.pwa-install-status-row {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+}
+.pwa-install-status-icon {
+  width: 50px;
+  height: 50px;
+  flex: 0 0 50px;
+  display: grid;
+  place-items: center;
+  color: #25d4e4;
+  border: 1px solid rgba(37,212,228,.25);
+  border-radius: 14px;
+  background: rgba(37,212,228,.09);
+}
+.pwa-install-status-icon svg {
+  width: 27px;
+  height: 27px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.pwa-install-status-copy { min-width: 0; flex: 1; }
+.pwa-install-status-copy strong { display: block; color: var(--text); font-size: 16px; }
+.pwa-install-status-copy p { margin: 5px 0 0; color: var(--muted); font-size: 13px; line-height: 1.5; }
+.pwa-network-pill {
+  flex: 0 0 auto;
+  padding: 6px 10px;
+  color: #20c879;
+  border: 1px solid rgba(32,200,121,.25);
+  border-radius: 999px;
+  background: rgba(32,200,121,.10);
+  font-size: 11px;
+  font-weight: 800;
+}
+.pwa-network-pill.is-offline {
+  color: #e5a63b;
+  border-color: rgba(229,166,59,.3);
+  background: rgba(229,166,59,.10);
+}
+.pwa-install-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 9px;
+  margin-top: 16px;
+}
+.pwa-install-actions button {
+  min-height: 46px;
+  flex: 1 1 190px;
+  font-weight: 700;
+}
+.pwa-install-guide,
+.pwa-mobile-benefits { padding: 16px 18px; }
+.pwa-install-guide h3,
+.pwa-mobile-benefits h3 {
+  margin: 0 0 7px;
+  color: var(--text);
+  font-size: 16px;
+}
+.pwa-install-guide > p {
+  margin: 0 0 10px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.pwa-install-steps {
+  margin: 0;
+  padding-left: 22px;
+  color: var(--text);
+  display: grid;
+  gap: 8px;
+  line-height: 1.5;
+  font-size: 13px;
+}
+.pwa-mobile-benefits ul {
+  margin: 9px 0 0;
+  padding-left: 21px;
+  display: grid;
+  gap: 8px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.5;
+}
+.pwa-offline-note {
+  padding: 13px 15px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.pwa-install-actions button:focus-visible,
+.pwa-install-steps a:focus-visible {
+  outline: 3px solid #36bde8;
+  outline-offset: 3px;
+}
+
+@media (max-width: 600px) {
+  body { min-height: 100dvh; }
+  .topbar {
+    padding-top: max(10px, env(safe-area-inset-top));
+    padding-left: max(12px, env(safe-area-inset-left));
+    padding-right: max(12px, env(safe-area-inset-right));
+  }
+  .app-container {
+    padding-left: max(10px, env(safe-area-inset-left));
+    padding-right: max(10px, env(safe-area-inset-right));
+    padding-bottom: max(18px, env(safe-area-inset-bottom));
+  }
+  .home-option { min-height: 64px; }
+  .mode-btn, .nav-btn, .report-tab { min-height: 44px; }
+  .pwa-install-status-row { align-items: flex-start; flex-wrap: wrap; }
+  .pwa-network-pill { margin-left: 63px; }
+  .pwa-install-actions { display: grid; grid-template-columns: 1fr; }
+  .pwa-install-actions button { width: 100%; min-height: 48px; }
+  .pwa-install-guide, .pwa-mobile-benefits { padding: 14px; }
+  .pwa-install-steps { padding-left: 20px; }
+}
+@media (max-width: 360px) {
+  .pwa-install-status-copy strong { font-size: 14px; }
+  .pwa-install-status-copy p { font-size: 12px; }
+  .pwa-offline-note { font-size: 11px; }
+}
+@media (display-mode: standalone) {
+  html, body { min-height: 100%; min-height: 100dvh; }
+  body { overscroll-behavior-y: contain; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pwa-install-actions button { transition: none !important; }
+}
+
+/* Premium PWA card colours in Light Theme */
+html[data-theme="light"] .pwa-install-card,
+html[data-theme="light"] .pwa-install-guide,
+html[data-theme="light"] .pwa-mobile-benefits,
+html[data-theme="light"] .pwa-offline-note {
+  border-color: #ccd7e2 !important;
+  background: linear-gradient(145deg,#ffffff,#f3f6fa) !important;
+  color: #395575 !important;
+  box-shadow: 0 6px 18px rgba(21,45,75,.06);
+}
+html[data-theme="light"] .pwa-install-status-copy strong,
+html[data-theme="light"] .pwa-install-guide h3,
+html[data-theme="light"] .pwa-mobile-benefits h3,
+html[data-theme="light"] .pwa-install-steps {
+  color: #17324e !important;
+}
+html[data-theme="light"] .pwa-install-status-copy p,
+html[data-theme="light"] .pwa-install-guide > p,
+html[data-theme="light"] .pwa-mobile-benefits ul {
+  color: #55708e !important;
+}
+html[data-theme="light"] .pwa-install-status-icon {
+  color: #087eaa !important;
+  border-color: #c2deec !important;
+  background: #eaf6fb !important;
+}
+html[data-theme="light"] .pwa-network-pill {
+  color: #117b52 !important;
+  background: #e8f7ef !important;
+  border-color: #c4ead5 !important;
+}
+html[data-theme="light"] .pwa-network-pill.is-offline {
+  color: #95620b !important;
+  background: #fff7e7 !important;
+  border-color: #ead8ad !important;
+}
+
+@media (max-width: 600px) {
+  /* Avoid iOS focus zoom on standard form fields without resizing spreadsheet cells. */
+  .form-grid input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .form-grid select,
+  .form-grid textarea,
+  .auth-card input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .auth-card select,
+  .auth-card textarea,
+  .modal-card input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .modal-card select,
+  .modal-card textarea,
+  .ca-form input:not([type="checkbox"]):not([type="radio"]):not([type="color"]),
+  .ca-form select,
+  .ca-form textarea {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}

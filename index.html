@@ -2,14 +2,16 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="description" content="TradeBook is a personal trading journal for intraday, swing and long-term trading.">
+  <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#0b1220">
   <meta name="application-name" content="TradeBook">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <meta name="apple-mobile-web-app-title" content="TradeBook">
-  <link rel="manifest" href="manifest.json?v=20261210-custom-report-builder-v1">
+  <link rel="manifest" href="manifest.json?v=20261211-premium-pwa-mobile-v1">
   <script>
     // Capture the browser install event before the larger application scripts load.
     // app.js consumes this saved event from the TradeBook Install App button.
@@ -32,13 +34,16 @@
         const savedTheme = localStorage.getItem("TradeBookThemePreference");
         document.documentElement.dataset.theme = savedTheme === "light" ? "light" : "dark";
         document.documentElement.style.colorScheme = savedTheme === "light" ? "light" : "dark";
+        const standaloneMode = window.matchMedia("(display-mode: standalone)").matches ||
+          window.matchMedia("(display-mode: fullscreen)").matches || window.navigator.standalone === true;
+        document.documentElement.classList.toggle("tradebook-standalone", standaloneMode);
       } catch (_) {
         document.documentElement.dataset.theme = "dark";
         document.documentElement.style.colorScheme = "dark";
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261211-icons-loader-v1">
+  <link rel="stylesheet" href="style.css?v=20261211-premium-pwa-mobile-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -1425,11 +1430,50 @@
       </div>
     </section>
 
-    <section id="installWorkspace" class="workspace hidden">
-      <div class="section-heading install-heading"><div><h2>Install App</h2></div></div>
-      <div class="install-app-area">
-        <button id="installAppBtn" class="primary-btn install-app-btn" type="button">Install App</button>
+    <section id="installWorkspace" class="workspace hidden pwa-install-workspace">
+      <div class="section-heading install-heading">
+        <div>
+          <h2>Premium PWA &amp; Mobile</h2>
+          <p>Install TradeBook on your device and use its app-style interface.</p>
+        </div>
       </div>
+      <div class="pwa-install-card">
+        <div class="pwa-install-status-row">
+          <span class="pwa-install-status-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 18v3h14v-3"/></svg>
+          </span>
+          <div class="pwa-install-status-copy">
+            <strong id="pwaInstallStatusTitle">Checking installation status…</strong>
+            <p id="pwaInstallStatusDetail">Checking browser support and app installation.</p>
+          </div>
+          <span id="pwaNetworkStatus" class="pwa-network-pill" role="status">Checking…</span>
+        </div>
+        <div class="pwa-install-actions">
+          <button id="installAppBtn" class="primary-btn install-app-btn" type="button">Install App</button>
+          <button id="pwaCheckUpdatesBtn" class="secondary-btn" type="button">Check for Updates</button>
+          <button id="pwaReloadUpdateBtn" class="primary-btn hidden" type="button">Reload App</button>
+        </div>
+      </div>
+      <div class="pwa-install-guide" id="pwaInstallGuide">
+        <h3 id="pwaInstallGuideTitle">Install TradeBook</h3>
+        <p id="pwaInstallGuideIntro">Choose the installation steps for your device.</p>
+        <ol id="pwaInstallSteps" class="pwa-install-steps">
+          <li>Use a supported browser and open the browser's install option.</li>
+        </ol>
+      </div>
+      <div class="pwa-mobile-benefits">
+        <h3>App-style experience</h3>
+        <ul>
+          <li>Open TradeBook from your Home Screen without the browser address bar.</li>
+          <li>Keep the app shell and previously cached files available for offline loading.</li>
+          <li>Use touch-friendly controls and mobile-safe screen spacing.</li>
+        </ul>
+      </div>
+      <p class="pwa-offline-note">
+        Offline access is limited to the cached app shell and files. Signing in, cloud sync,
+        API services, notifications and Google Drive backup still require an internet connection.
+        Your locally saved trading records remain in this device's existing storage.
+      </p>
     </section>
 
     <section id="tradeHistoryWorkspace" class="workspace hidden trade-history-workspace">
@@ -1520,7 +1564,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261211-icons-loader-v1"></script>
+  <script src="app.js?v=20261211-premium-pwa-mobile-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1686,11 +1730,23 @@
     })();
   </script>
   <script>
-    if ("serviceWorker" in navigator) {
-      window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261211-icons-loader-v1", { scope: "./" })
-          .catch(err => console.warn("TradeBook service worker registration failed:", err));
-      });
+    // Register the app-scoped service worker after the first page load. The
+    // updateViaCache setting prevents a cached worker script from blocking releases.
+    window.__TRADEBOOK_PWA_BUILD__ = "20261211-premium-pwa-mobile-v1";
+    window.__TRADEBOOK_PWA_REGISTRATION__ = null;
+    if ("serviceWorker" in navigator && window.isSecureContext) {
+      window.addEventListener("load", async () => {
+        try {
+          const registration = await navigator.serviceWorker.register(
+            "./service-worker.js?v=20261211-premium-pwa-mobile-v1",
+            { scope: "./", updateViaCache: "none" }
+          );
+          window.__TRADEBOOK_PWA_REGISTRATION__ = registration;
+          registration.update().catch(() => {});
+        } catch (error) {
+          console.warn("TradeBook service worker registration failed:", error);
+        }
+      }, { once: true });
     }
   </script>
 </body>

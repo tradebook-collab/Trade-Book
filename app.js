@@ -1307,6 +1307,7 @@ function setTradingMode(mode) {
   if (mode === "install") {
     $("installWorkspace")?.classList.remove("hidden");
     currentSection = "installWorkspace";
+    renderTradeBookPwaStatus();
     return;
   }
 
@@ -10752,6 +10753,211 @@ function isTradeBookStandalone() {
     window.navigator.standalone === true;
 }
 
+let tradeBookPwaRegistration = window.__TRADEBOOK_PWA_REGISTRATION__ || null;
+let tradeBookPwaReloadAvailable = false;
+let tradeBookPwaHadController = Boolean(navigator.serviceWorker && navigator.serviceWorker.controller);
+let tradeBookPwaStatusEventsBound = false;
+
+function isTradeBookIOSDevice() {
+  const ua = navigator.userAgent || "";
+  return /iPad|iPhone|iPod/i.test(ua) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+}
+
+function getTradeBookPwaInstallGuide() {
+  if (isTradeBookStandalone()) {
+    return {
+      title: "TradeBook is installed",
+      intro: "Open TradeBook from your Home Screen or app launcher.",
+      steps: [
+        "Use the TradeBook icon on your device to open the app.",
+        "The app opens in its standalone window without the browser address bar."
+      ]
+    };
+  }
+
+  if (isTradeBookIOSDevice()) {
+    return {
+      title: "Add TradeBook to your Home Screen",
+      intro: "On iPhone or iPad, installation is completed from the browser Share menu.",
+      steps: [
+        "Open TradeBook in Safari or another iOS browser that supports Add to Home Screen.",
+        "Tap the Share button (the square with the upward arrow).",
+        "Choose Add to Home Screen, then tap Add.",
+        "Open TradeBook using the new Home Screen icon."
+      ]
+    };
+  }
+
+  if (deferredInstallPrompt) {
+    return {
+      title: "Ready to install",
+      intro: "Your browser has made the TradeBook installation prompt available.",
+      steps: [
+        "Tap Install App above.",
+        "Review the browser confirmation and choose Install.",
+        "Open TradeBook from your Home Screen or app launcher."
+      ]
+    };
+  }
+
+  if (/Android/i.test(navigator.userAgent || "")) {
+    return {
+      title: "Install from your browser menu",
+      intro: "The browser has not opened its direct install prompt in this session. You can still check its manual install option.",
+      steps: [
+        "Open the browser menu (⋮) while TradeBook is open.",
+        "Choose Install app or Add to Home screen, if shown.",
+        "Confirm the installation and launch TradeBook from the new icon."
+      ]
+    };
+  }
+
+  return {
+    title: "Install TradeBook on your computer",
+    intro: "Use the browser's own install option when it is available.",
+    steps: [
+      "Look for the Install icon in the browser address bar.",
+      "Alternatively, open the browser menu and choose Install TradeBook or Install this site as an app.",
+      "Confirm the installation, then open TradeBook from your apps list."
+    ]
+  };
+}
+
+function renderTradeBookPwaStatus() {
+  const title = $("pwaInstallStatusTitle");
+  const detail = $("pwaInstallStatusDetail");
+  const network = $("pwaNetworkStatus");
+  const guideTitle = $("pwaInstallGuideTitle");
+  const guideIntro = $("pwaInstallGuideIntro");
+  const guideSteps = $("pwaInstallSteps");
+  const reloadButton = $("pwaReloadUpdateBtn");
+  if (!title && !detail && !network && !guideSteps) return;
+
+  const online = navigator.onLine !== false;
+  const installed = isTradeBookStandalone();
+  document.documentElement.classList.toggle("tradebook-standalone", installed);
+  document.body?.classList.toggle("tradebook-standalone", installed);
+  const guide = getTradeBookPwaInstallGuide();
+
+  if (network) {
+    network.textContent = online ? "Online" : "Offline";
+    network.classList.toggle("is-offline", !online);
+  }
+  if (title) title.textContent = tradeBookPwaReloadAvailable
+    ? "An app update is ready"
+    : installed ? "TradeBook is installed"
+    : deferredInstallPrompt ? "Ready to install TradeBook"
+    : guide.title;
+  if (detail) {
+    if (tradeBookPwaReloadAvailable) {
+      detail.textContent = "A newer app version has been installed. Reload TradeBook when you are ready to use it.";
+    } else if (!online) {
+      detail.textContent = "You are offline. The cached app shell may open, but sign-in and cloud services need an internet connection.";
+    } else if (installed) {
+      detail.textContent = "Standalone app mode is active on this device.";
+    } else if (navigator.serviceWorker && tradeBookPwaRegistration?.active) {
+      detail.textContent = "App shell caching is active. Cloud sign-in and sync services still use the internet.";
+    } else if (!navigator.serviceWorker) {
+      detail.textContent = "This browser does not provide service-worker support for offline app-shell caching.";
+    } else {
+      detail.textContent = "Install support is available; this browser may offer installation from its own menu.";
+    }
+  }
+  if (guideTitle) guideTitle.textContent = guide.title;
+  if (guideIntro) guideIntro.textContent = guide.intro;
+  if (guideSteps) {
+    guideSteps.replaceChildren();
+    guide.steps.forEach(step => {
+      const item = document.createElement("li");
+      item.textContent = step;
+      guideSteps.appendChild(item);
+    });
+  }
+  if (reloadButton) reloadButton.classList.toggle("hidden", !tradeBookPwaReloadAvailable);
+  const installButton = $("installAppBtn");
+  if (installButton) {
+    installButton.textContent = installed ? "App Installed" : deferredInstallPrompt ? "Install App" : "View Install Steps";
+    installButton.disabled = installed;
+  }
+}
+
+async function checkTradeBookPwaUpdates() {
+  const button = $("pwaCheckUpdatesBtn");
+  if (button) { button.disabled = true; button.textContent = "Checking…"; }
+  try {
+    if (!("serviceWorker" in navigator)) {
+      showToast("Service-worker updates are not supported in this browser.");
+      return;
+    }
+    let registration = tradeBookPwaRegistration || await navigator.serviceWorker.getRegistration();
+    if (!registration) {
+      registration = await navigator.serviceWorker.register(
+        "./service-worker.js?v=20261211-premium-pwa-mobile-v1",
+        { scope: "./", updateViaCache: "none" }
+      );
+    }
+    tradeBookPwaRegistration = registration;
+    const previousActive = registration.active;
+    await registration.update();
+
+    if (registration.waiting) {
+      registration.waiting.postMessage({ type: "TRADEBOOK_SKIP_WAITING" });
+    }
+
+    // Allow a just-downloaded worker a moment to install and activate. Do not
+    // force-reload the user's open journal or discard an in-progress form.
+    await new Promise(resolve => setTimeout(resolve, 900));
+    if (registration.active && previousActive && registration.active !== previousActive) {
+      tradeBookPwaReloadAvailable = true;
+    }
+    renderTradeBookPwaStatus();
+
+    if (tradeBookPwaReloadAvailable) {
+      showToast("A new TradeBook version is ready. Tap Reload App when convenient.");
+    } else if (registration.installing) {
+      showToast("TradeBook is downloading the latest app files. Check again shortly.");
+    } else {
+      showToast("TradeBook is up to date.");
+    }
+  } catch (error) {
+    console.warn("TradeBook PWA update check failed:", error);
+    showToast(navigator.onLine === false
+      ? "Connect to the internet to check for TradeBook updates."
+      : "Could not check for app updates. Try again later.");
+  } finally {
+    if (button) { button.disabled = false; button.textContent = "Check for Updates"; }
+    renderTradeBookPwaStatus();
+  }
+}
+
+function setupTradeBookPwaStatusEvents() {
+  if (tradeBookPwaStatusEventsBound) return;
+  tradeBookPwaStatusEventsBound = true;
+  window.addEventListener("online", renderTradeBookPwaStatus);
+  window.addEventListener("offline", renderTradeBookPwaStatus);
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.addEventListener("controllerchange", () => {
+      if (tradeBookPwaHadController) {
+        tradeBookPwaReloadAvailable = true;
+      } else {
+        // The first controller is a first-time setup, not an app update.
+        tradeBookPwaHadController = true;
+      }
+      renderTradeBookPwaStatus();
+    });
+    navigator.serviceWorker.ready.then(registration => {
+      tradeBookPwaRegistration = registration;
+      renderTradeBookPwaStatus();
+    }).catch(() => renderTradeBookPwaStatus());
+  }
+  $("pwaReloadUpdateBtn")?.addEventListener("click", () => {
+    // Reload only after a deliberate user action so unsaved entries are not lost.
+    window.location.reload();
+  });
+  $("pwaCheckUpdatesBtn")?.addEventListener("click", checkTradeBookPwaUpdates);
+}
+
 function setupPWAInstall() {
   const button = $("installAppBtn");
   if (button && button.dataset.pwaInstallBound !== "1") {
@@ -10767,9 +10973,11 @@ function setupPWAInstall() {
 
       const installEvent = deferredInstallPrompt;
       if (!installEvent) {
-        // Chrome exposes no public API to open its native install UI directly
-        // unless beforeinstallprompt has been emitted for this page session.
-        showToast("TradeBook's direct install prompt is not available in this browser session. Reload the page in Chrome and try again.");
+        renderTradeBookPwaStatus();
+        $("pwaInstallGuide")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        showToast(isTradeBookIOSDevice()
+          ? "Use Share → Add to Home Screen to install TradeBook."
+          : "Open your browser menu and look for Install app or Add to Home screen.");
         return;
       }
 
@@ -10787,24 +10995,17 @@ function setupPWAInstall() {
         }
       } catch (error) {
         console.warn("TradeBook PWA install prompt failed:", error);
-        showToast("Could not open the TradeBook install prompt. Please reload and try again.");
+        showToast("Could not open the installation prompt. Use the browser menu instructions below.");
       }
       updateInstallButton();
     });
   }
+  setupTradeBookPwaStatusEvents();
   updateInstallButton();
 }
 
 function updateInstallButton() {
-  const button = $("installAppBtn");
-  if (!button) return;
-  if (isTradeBookStandalone()) {
-    button.textContent = "App Installed";
-    button.disabled = true;
-  } else {
-    button.textContent = "Install App";
-    button.disabled = false;
-  }
+  renderTradeBookPwaStatus();
 }
 
 /* ==========================================

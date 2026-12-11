@@ -99,26 +99,33 @@ try {
 
 
 
-/* TradeBook PWA Service Worker - v39 Icon Consistency + Initial Splash */
-const CACHE_NAME = "tradebook-pwa-v39-icons-loader";
-const BUILD = "20261211-icons-loader-v1";
+/* TradeBook PWA Service Worker - Premium PWA & Mobile */
+const CACHE_NAME = "tradebook-pwa-v40-premium-mobile";
+const BUILD = "20261211-premium-pwa-mobile-v1";
 const APP_SHELL = [
   "./",
   "./index.html",
   `./style.css?v=${BUILD}`,
   `./app.js?v=${BUILD}`,
+  `./manifest.json?v=${BUILD}`,
   "./pdf.mjs",
   "./pdf.worker.mjs",
   "./pdf.worker-compat.mjs",
   "./browser-ghostscript.js",
   "./gs-core.js",
+  "./jbig2.wasm",
+  "./jbig2_nowasm_fallback.js",
+  "./openjpeg.wasm",
+  "./openjpeg_nowasm_fallback.js",
+  "./qcms_bg.wasm",
   "./firebase-config.js?v=20261210-custom-report-builder-v1",
   "./fcm-config.js?v=20261210-custom-report-builder-v1",
   "./verify.html",
-  "./manifest.json?v=20261210-custom-report-builder-v1",
   "./version-info.json",
   "./icon-192.png",
   "./icon-512.png",
+  "./icon-192-maskable.png",
+  "./icon-512-maskable.png",
   "./favicon-64.png"
 ];
 
@@ -142,50 +149,80 @@ self.addEventListener("activate", event => {
   );
 });
 
+self.addEventListener("message", event => {
+  if (event.data && event.data.type === "TRADEBOOK_SKIP_WAITING") {
+    self.skipWaiting();
+  }
+});
+
 self.addEventListener("fetch", event => {
   const request = event.request;
   if (request.method !== "GET") return;
 
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
+
+  // Never cache authenticated or explicitly no-store requests. TradeBook's
+  // Firebase, Cloudflare API and backup calls must always use the network.
+  if (request.headers.has("authorization") ||
+      /(?:^|\/)(?:api|auth|oauth|backup|sync)(?:\/|$)/i.test(url.pathname) ||
+      /no-store/i.test(request.headers.get("cache-control") || "")) {
+    return;
+  }
+
   // Do not handle requests outside this application's GitHub Pages scope.
   const appBase = new URL(self.registration.scope).pathname;
   if (!url.pathname.startsWith(appBase)) return;
 
   const path = url.pathname;
-  const isAppCode = /\/(app\.js|firebase-config\.js|fcm-config\.js|style\.css|index\.html|version-info\.json)$/.test(path);
+  const isAppCode = /\/(app\.js|firebase-config\.js|fcm-config\.js|style\.css|index\.html|manifest\.json|version-info\.json)$/.test(path);
 
   if (isAppCode || request.mode === "navigate") {
-    event.respondWith(
-      fetch(request, { cache: "no-store" })
-        .then(response => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then(cache => cache.put(request, copy));
-          }
+    event.respondWith((async () => {
+      const cache = await caches.open(CACHE_NAME);
+      try {
+        const response = await fetch(request, { cache: "no-store" });
+        if (response.ok) {
+          cache.put(request, response.clone()).catch(() => {});
           return response;
-        })
-        .catch(async () => {
-          const cache = await caches.open(CACHE_NAME);
-          const cached = await cache.match(request);
-          if (cached) return cached;
-          if (path.endsWith("/version-info.json")) {
-            const bundledVersionFeed = await cache.match(new URL("./version-info.json", self.registration.scope).href);
-            if (bundledVersionFeed) return bundledVersionFeed;
-          }
-          return cache.match(new URL("./index.html", self.registration.scope).href);
-        })
-    );
+        }
+        const cached = await cache.match(request) || await cache.match(request, { ignoreSearch: true });
+        return cached || response;
+      } catch (_) {
+        const cached = await cache.match(request) || await cache.match(request, { ignoreSearch: true });
+        if (cached) return cached;
+        if (path.endsWith("/version-info.json")) {
+          const bundledVersionFeed = await cache.match(new URL("./version-info.json", self.registration.scope).href);
+          if (bundledVersionFeed) return bundledVersionFeed;
+        }
+        return (await cache.match(new URL("./index.html", self.registration.scope).href)) ||
+          new Response("TradeBook is offline and its app shell has not been cached on this device yet.", {
+            status: 503,
+            headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }
+          });
+      }
+    })());
     return;
   }
 
-  event.respondWith(
-    caches.open(CACHE_NAME).then(async cache => {
-      const cached = await cache.match(request);
-      if (cached) return cached;
+  // Cache only same-origin static assets. API responses and arbitrary dynamic
+  // GET data are deliberately left out of the offline cache.
+  const isStaticAsset = /\.(?:avif|bmp|css|gif|ico|jpe?g|js|mjs|png|svg|webp|wasm|woff2?|ttf|otf|json)$/i.test(path);
+  if (!isStaticAsset) return;
+
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE_NAME);
+    const cached = await cache.match(request) || await cache.match(request, { ignoreSearch: true });
+    if (cached) return cached;
+    try {
       const response = await fetch(request);
-      if (response.ok) cache.put(request, response.clone());
+      if (response.ok) cache.put(request, response.clone()).catch(() => {});
       return response;
-    })
-  );
+    } catch (_) {
+      return new Response("This TradeBook asset is not available offline yet.", {
+        status: 503,
+        headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" }
+      });
+    }
+  })());
 });
