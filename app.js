@@ -10810,6 +10810,324 @@ async function startApp() {
 }
 
 /* ==========================================
+   TRADEBOOK READ-ONLY API ACCESS
+   Isolated from local trading data and IndexedDB.
+========================================== */
+const TRADEBOOK_DATA_API_BASE = String(window.TRADEBOOK_DATA_API_BASE || "https://tradebook-data-api.tradebook2009.workers.dev").replace(/\/$/, "");
+let apiAccessKeysCache = [];
+let apiAccessActivityCache = [];
+let apiAccessPendingRevokeId = "";
+let apiAccessCreatedSecret = "";
+
+function apiAccessShowPage(page){
+  const pages={
+    overview:"apiAccessOverviewPage", create:"apiAccessCreatePage", reveal:"apiAccessRevealPage",
+    revoke:"apiAccessRevokePage", activity:"apiAccessActivityPage"
+  };
+  Object.entries(pages).forEach(([name,id])=>$(id)?.classList.toggle("hidden",name!==page));
+  const root=$("apiAccessWorkspace");
+  if(root) root.scrollTop=0;
+}
+
+async function apiAccessRequest(path,options={}){
+  const user=auth?.currentUser || tradeBookAuthUser;
+  if(!user) throw new Error("Sign in to your TradeBook account before managing API keys.");
+  const token=await user.getIdToken();
+  const headers={"authorization":`Bearer ${token}`,"accept":"application/json",...(options.body?{"content-type":"application/json"}:{})};
+  let response;
+  try{
+    response=await fetch(`${TRADEBOOK_DATA_API_BASE}${path}`,{
+      method:options.method||"GET",headers,body:options.body?JSON.stringify(options.body):undefined,
+      cache:"no-store",credentials:"omit",redirect:"error"
+    });
+  }catch(error){
+    throw new Error("Could not connect to the TradeBook API service. The Cloudflare Worker must be deployed and configured first.");
+  }
+  let data={};
+  try{data=await response.json();}catch(_){throw new Error("The API service returned an invalid response.");}
+  if(!response.ok) throw new Error(data.error||`API request failed (${response.status}).`);
+  return data;
+}
+
+function apiAccessFormatDate(value){
+  if(!value) return "Never";
+  const date=new Date(value);
+  if(Number.isNaN(date.getTime())) return "—";
+  return date.toLocaleString(undefined,{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
+}
+
+function apiAccessRenderKeys(){
+  const host=$("apiAccessKeyList");
+  if(!host) return;
+  const keys=apiAccessKeysCache;
+  const active=keys.filter(key=>key.status==="active").length;
+  if($("apiAccessActiveKeyCount")) $("apiAccessActiveKeyCount").textContent=String(active);
+  if(!keys.length){host.innerHTML='<div class="api-empty-state">No API keys yet. Create a key to connect an external app.</div>';return;}
+  host.innerHTML=keys.map(key=>{
+    const scopes=(key.scopes||[]).map(scope=>({brokerData:"Broker Data",accountSummary:"Account Summary",trades:"Trades",reports:"Reports"}[scope]||scope)).join(", ");
+    const active=key.status==="active";
+    return `<article class="api-key-card">
+      <div class="api-key-card-top"><strong>${safeText(key.name)}</strong><span class="api-status-pill ${active?"active":"revoked"}">${active?"Active":"Revoked"}</span></div>
+      <code>${safeText(key.prefix||"tbk_live_••••••")}</code>
+      <p>Permissions: ${safeText(scopes||"None")}</p>
+      <small>Last used: ${safeText(apiAccessFormatDate(key.lastUsedAt))}</small>
+      ${active?`<button class="api-key-revoke-link" data-api-action="revoke" data-key-id="${safeText(key.id)}" data-key-name="${safeText(key.name)}" type="button">Revoke key</button>`:"<small class=\"api-revoked-label\">Access revoked</small>"}
+    </article>`;
+  }).join("");
+}
+
+const TRADEBOOK_SYNC_DATASETS = ["trades","reports","brokerData","fields","corporateActions","tradeActivities","tradeHistory"];
+
+function apiSyncStableRecord(record, fallbackId){
+  if(record && typeof record === "object" && !Array.isArray(record)){
+    const id = record.id ?? record.key ?? record.tradeId ?? record.reportId ?? record.activityId ?? record.historyId ?? record.fieldId ?? record._id;
+    return { ...record, id: String(id ?? fallbackId) };
+  }
+  return { id: String(fallbackId), value: record };
+}
+
+function apiSyncRecordsForDataset(backup, dataset){
+  const source = backup?.[dataset];
+  if(Array.isArray(source)) return source.map((record,index)=>apiSyncStableRecord(record,`${dataset}-${index+1}`));
+  if(source && typeof source === "object"){
+    const rows=[];
+    Object.entries(source).forEach(([key,value])=>{
+      if(Array.isArray(value)) value.forEach((record,index)=>rows.push(apiSyncStableRecord(record,`${key}-${index+1}`)));
+      else rows.push(apiSyncStableRecord(value,key));
+    });
+    return rows;
+  }
+  return [];
+}
+
+async function apiAccessRunCloudSync(button){
+  if(!(auth?.currentUser || tradeBookAuthUser)) throw new Error("Sign in before starting Cloud Sync.");
+  if(button){button.disabled=true;button.textContent="Preparing backup…";}
+  let syncId="";
+  try{
+    // Reuse the app's validated backup builder; this reads existing app data and does not clear IndexedDB.
+    const backup=await createDriveBackupData();
+    const datasets={};
+    TRADEBOOK_SYNC_DATASETS.forEach(name=>datasets[name]=apiSyncRecordsForDataset(backup,name));
+    const total=Object.values(datasets).reduce((sum,rows)=>sum+rows.length,0);
+    if(total>20000) throw new Error("This account has more than 20,000 records. Reduce the data size before syncing.");
+    for(const [name,rows] of Object.entries(datasets)){
+      if(rows.length>10000) throw new Error(`${name} has more than 10,000 records, which is above the Cloud Sync limit.`);
+      for(const row of rows){
+        const bytes=new TextEncoder().encode(JSON.stringify(row)).byteLength;
+        if(bytes>650000) throw new Error(`A ${name} record is too large to sync safely. Check large attachments.`);
+      }
+    }
+    const started=await apiAccessRequest("/api/sync/start",{method:"POST",body:{counts:Object.fromEntries(Object.entries(datasets).map(([name,rows])=>[name,rows.length]))}});
+    syncId=started.syncId;
+    let completed=0;
+    for(const [dataset,rows] of Object.entries(datasets)){
+      let chunk=[], chunkBytes=120;
+      const sendChunk=async()=>{
+        if(!chunk.length)return;
+        await apiAccessRequest("/api/sync/chunk",{method:"POST",body:{syncId,dataset,records:chunk}});
+        completed+=chunk.length;
+        if(button) button.textContent=`Syncing… ${completed}/${total}`;
+        chunk=[];chunkBytes=120;
+      };
+      for(const row of rows){
+        const rowBytes=new TextEncoder().encode(JSON.stringify(row)).byteLength+16;
+        if(chunk.length>=30 || chunkBytes+rowBytes>850000) await sendChunk();
+        chunk.push(row);chunkBytes+=rowBytes;
+      }
+      await sendChunk();
+    }
+    const result=await apiAccessRequest("/api/sync/complete",{method:"POST",body:{syncId}});
+    if($("apiAccessCloudSyncStatus")) $("apiAccessCloudSyncStatus").textContent=`Last sync: ${apiAccessFormatDate(result.completedAt)} · ${total} records`;
+    if($("apiAccessNotice")) $("apiAccessNotice").textContent=`Cloud Sync completed. ${total} records are now available to your read-only API keys.`;
+    showToast(`Cloud Sync completed: ${total} records uploaded.`);
+    return result;
+  }catch(error){
+    if(syncId){try{await apiAccessRequest("/api/sync/abort",{method:"POST",body:{syncId}});}catch(abortError){console.warn("Could not close incomplete Cloud Sync session:",abortError);}}
+    throw error;
+  }finally{
+    if(button){button.disabled=false;button.textContent="Sync Now";}
+  }
+}
+
+async function apiAccessHandleCloudSync(button){
+  const status=$("apiAccessCloudSyncStatus");
+  if(status) status.textContent="Preparing local data…";
+  try{await apiAccessRunCloudSync(button);}
+  catch(error){if(status)status.textContent=`Sync not completed: ${error.message||"Unknown error"}`;showToast(error.message||"Cloud Sync failed.");}
+}
+
+function apiAccessEnsureCloudSyncUI(){
+  const notice=$("apiAccessNotice");
+  if(!notice || $("apiAccessCloudSyncCard")) return;
+  const card=document.createElement("section");
+  card.id="apiAccessCloudSyncCard";
+  card.className="api-readonly-note";
+  card.style.margin="14px 0";
+  card.innerHTML='<strong>Cloud Sync</strong><p>Upload a verified snapshot of your trades, reports, broker data, custom fields, corporate actions, activities and trade history. Your local records are not deleted.</p><button id="apiAccessCloudSyncButton" class="api-primary-btn" type="button">Sync Now</button><small id="apiAccessCloudSyncStatus" class="api-small-muted" role="status" aria-live="polite">Cloud data has not been checked on this device.</small>';
+  notice.insertAdjacentElement("afterend",card);
+  $("apiAccessCloudSyncButton")?.addEventListener("click",event=>apiAccessHandleCloudSync(event.currentTarget));
+}
+
+async function apiAccessLoadOverview(){
+  apiAccessEnsureCloudSyncUI();
+  const notice=$("apiAccessNotice"), status=$("apiAccessServiceStatus"), list=$("apiAccessKeyList");
+  if(list) list.innerHTML='<div class="api-empty-state">Loading API keys…</div>';
+  if(status){status.textContent="Checking…";status.className="api-status-pill pending";}
+  try{
+    const result=await apiAccessRequest("/api/keys");
+    apiAccessKeysCache=Array.isArray(result.keys)?result.keys:[];
+    apiAccessRenderKeys();
+    if(status){status.textContent="Connected";status.className="api-status-pill active";}
+    if(notice) notice.textContent="API service connected. Trading records will be available through the read-only endpoints after cloud data sync is configured.";
+  }catch(error){
+    apiAccessKeysCache=[];
+    if(list) list.innerHTML=`<div class="api-empty-state api-empty-error">${safeText(error.message)}</div>`;
+    if(status){status.textContent="Unavailable";status.className="api-status-pill revoked";}
+    if($("apiAccessActiveKeyCount")) $("apiAccessActiveKeyCount").textContent="—";
+    if(notice) notice.textContent="API service is not connected. Deploy and configure the Cloudflare Worker before creating or managing API keys.";
+  }
+}
+
+function openApiAccessWorkspace(){
+  if(!(auth?.currentUser || tradeBookAuthUser)){showToast("Sign in to your TradeBook account first.");return;}
+  closeSettings();closeDrawer();
+  $("apiAccessWorkspace")?.classList.remove("hidden");
+  apiAccessShowPage("overview");
+  apiAccessLoadOverview();
+}
+function closeApiAccessWorkspace(){
+  $("apiAccessWorkspace")?.classList.add("hidden");
+  apiAccessCreatedSecret="";
+  if($("apiCreatedSecret")) $("apiCreatedSecret").value="";
+  openSettings();
+}
+function apiAccessOpenCreate(){
+  $("apiAccessCreateForm")?.reset();
+  if($("apiCreateError")) $("apiCreateError").textContent="";
+  apiAccessShowPage("create");
+  $("apiKeyName")?.focus();
+}
+
+async function apiAccessCreateKey(event){
+  event.preventDefault();
+  const button=$("apiCreateSubmitBtn"), errorNode=$("apiCreateError");
+  const name=String($("apiKeyName")?.value||"").trim();
+  const scopes=[...document.querySelectorAll('#apiAccessCreateForm input[name="scope"]:checked')].map(input=>input.value);
+  const requestLimit=Number($("apiKeyRateLimit")?.value||120);
+  if(errorNode) errorNode.textContent="";
+  if(!name){if(errorNode)errorNode.textContent="Enter a name for this API key.";return;}
+  if(!scopes.length){if(errorNode)errorNode.textContent="Select at least one read-only permission.";return;}
+  if(button){button.disabled=true;button.textContent="Creating…";}
+  try{
+    const result=await apiAccessRequest("/api/keys",{method:"POST",body:{name,scopes,requestLimit}});
+    if(!result.secret) throw new Error("The API service did not return a new key. No key was saved on this device.");
+    apiAccessCreatedSecret=result.secret;
+    if($("apiCreatedSecret")) $("apiCreatedSecret").value=apiAccessCreatedSecret;
+    apiAccessShowPage("reveal");
+    // Showing the one-time secret must never depend on a separate key-list refresh.
+    apiAccessLoadKeysSilently().catch(error=>console.warn("API key list refresh failed after key creation:",error));
+  }catch(error){if(errorNode)errorNode.textContent=error.message||"Could not create the API key.";}
+  finally{if(button){button.disabled=false;button.textContent="Create Key";}}
+}
+
+async function apiAccessLoadKeysSilently(){
+  const result=await apiAccessRequest("/api/keys");
+  apiAccessKeysCache=Array.isArray(result.keys)?result.keys:[];
+  apiAccessRenderKeys();
+}
+
+async function apiAccessCopySecret(){
+  if(!apiAccessCreatedSecret) return;
+  try{
+    if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(apiAccessCreatedSecret);
+    else{
+      const input=$("apiCreatedSecret");input?.focus();input?.select();
+      if(!document.execCommand("copy")) throw new Error("Copy was blocked by this browser. Select and copy the key manually.");
+    }
+    showToast("API key copied. Store it securely; it will not be shown again.");
+  }catch(error){showToast(error.message||"Could not copy the API key.");}
+}
+
+function apiAccessOpenRevoke(id,name){
+  apiAccessPendingRevokeId=String(id||"");
+  if($("apiRevokeKeyName")) $("apiRevokeKeyName").textContent=name||"API Key";
+  if($("apiRevokeError")) $("apiRevokeError").textContent="";
+  apiAccessShowPage("revoke");
+}
+async function apiAccessConfirmRevoke(button){
+  if(!apiAccessPendingRevokeId) return;
+  const errorNode=$("apiRevokeError");
+  if(errorNode) errorNode.textContent="";
+  button.disabled=true;button.textContent="Revoking…";
+  try{
+    await apiAccessRequest(`/api/keys/${encodeURIComponent(apiAccessPendingRevokeId)}/revoke`,{method:"POST",body:{}});
+    apiAccessPendingRevokeId="";
+    await apiAccessLoadOverview();
+    apiAccessShowPage("overview");
+    showToast("API key revoked. Connected apps can no longer use it.");
+  }catch(error){if(errorNode)errorNode.textContent=error.message||"Could not revoke this API key.";}
+  finally{button.disabled=false;button.textContent="Revoke Key";}
+}
+
+function apiAccessRenderActivity(){
+  const host=$("apiActivityList");if(!host)return;
+  const keyFilter=$("apiActivityKeyFilter")?.value||"all";
+  const days=$("apiActivityDateFilter")?.value||"7";
+  const cutoff=days==="all"?0:Date.now()-Number(days)*24*60*60*1000;
+  const rows=apiAccessActivityCache.filter(item=>(keyFilter==="all"||item.keyId===keyFilter)&&(!cutoff||new Date(item.createdAt).getTime()>=cutoff));
+  if(!rows.length){host.innerHTML='<div class="api-empty-state">No API activity found for this filter.</div>';return;}
+  host.innerHTML=rows.map(item=>{
+    const result=String(item.result||"");
+    const resultClass=result.toLowerCase()==="success"?"success":result.toLowerCase()==="limited"?"limited":"failed";
+    return `<article class="api-activity-row"><div class="api-activity-main"><strong>${safeText(item.event||"API Event")}</strong><small>${safeText(item.keyName||"Unknown key")}</small><small>${safeText(apiAccessFormatDate(item.createdAt))}</small></div><div class="api-activity-result"><span class="api-activity-pill ${resultClass}">${safeText(result||"Unknown")}</span><small>${Number(item.requests||0)>0?`${Number(item.requests)} request(s)`:"—"}</small></div></article>`;
+  }).join("");
+}
+
+async function apiAccessOpenActivity(){
+  apiAccessShowPage("activity");
+  const host=$("apiActivityList");if(host)host.innerHTML='<div class="api-empty-state">Loading activity…</div>';
+  try{
+    const result=await apiAccessRequest("/api/activity?limit=100");
+    apiAccessActivityCache=Array.isArray(result.activities)?result.activities:[];
+    const selector=$("apiActivityKeyFilter");
+    if(selector){
+      const current=selector.value||"all";
+      selector.innerHTML='<option value="all">All Keys</option>'+apiAccessKeysCache.map(key=>`<option value="${safeText(key.id)}">${safeText(key.name)}</option>`).join("");
+      selector.value=[...selector.options].some(option=>option.value===current)?current:"all";
+    }
+    apiAccessRenderActivity();
+  }catch(error){if(host)host.innerHTML=`<div class="api-empty-state api-empty-error">${safeText(error.message)}</div>`;}
+}
+
+function setupApiAccessInteractions(){
+  if(window.__tradeBookApiAccessBound)return;
+  window.__tradeBookApiAccessBound=true;
+  const settingsRow=document.querySelector('[data-settings-action="api-access"]');
+  if(settingsRow) settingsRow.setAttribute("aria-label","API Access — create and manage read-only API keys");
+  document.addEventListener("click",async event=>{
+    const button=event.target.closest("[data-api-action]");if(!button)return;
+    const action=button.dataset.apiAction;
+    event.preventDefault();
+    if(action==="back-settings"){closeApiAccessWorkspace();return;}
+    if(action==="overview"){apiAccessShowPage("overview");await apiAccessLoadOverview();return;}
+    if(action==="open-create"){apiAccessOpenCreate();return;}
+    if(action==="refresh"){await apiAccessLoadOverview();return;}
+    if(action==="activity"){await apiAccessOpenActivity();return;}
+    if(action==="copy-secret"){await apiAccessCopySecret();return;}
+    if(action==="finish-create"){
+      apiAccessCreatedSecret="";if($("apiCreatedSecret"))$("apiCreatedSecret").value="";
+      apiAccessShowPage("overview");await apiAccessLoadOverview();showToast("API key created. Keep your copied key safe.");return;
+    }
+    if(action==="revoke"){apiAccessOpenRevoke(button.dataset.keyId,button.dataset.keyName);return;}
+    if(action==="confirm-revoke"){await apiAccessConfirmRevoke(button);return;}
+  });
+  $("apiAccessCreateForm")?.addEventListener("submit",apiAccessCreateKey);
+  $("apiActivityKeyFilter")?.addEventListener("change",apiAccessRenderActivity);
+  $("apiActivityDateFilter")?.addEventListener("change",apiAccessRenderActivity);
+}
+
+/* ==========================================
    TRADEBOOK ACCOUNT + APPLICATION BOOT
 ========================================== */
 let tradeBookAuthUser = null;
@@ -12773,6 +13091,8 @@ function setupTopbarAndAccountNavigation(){
         openAppHealthMonitor();
       } else if(action === "custom-dashboard-builder") {
         customDashboardOpen();
+      } else if(action === "api-access") {
+        openApiAccessWorkspace();
       }
       return;
     }
@@ -13446,8 +13766,8 @@ setupPWAInstall();
 
 // Start authentication once. Login requires password + email OTP; first-time sign-up
 // continues to use its existing email-verification step.
-if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{ setupTopbarAndAccountNavigation(); setupTradeBookNavigation(); setupTradeBookAuth(); setupForgotPasswordFlow(); },{once:true});
-else { setupTopbarAndAccountNavigation(); setupTradeBookNavigation(); setupTradeBookAuth(); setupForgotPasswordFlow(); }
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{ setupTopbarAndAccountNavigation(); setupTradeBookNavigation(); setupTradeBookAuth(); setupForgotPasswordFlow(); setupApiAccessInteractions(); },{once:true});
+else { setupTopbarAndAccountNavigation(); setupTradeBookNavigation(); setupTradeBookAuth(); setupForgotPasswordFlow(); setupApiAccessInteractions(); }
 
 
 /* ==========================================
