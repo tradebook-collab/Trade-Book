@@ -1023,19 +1023,14 @@ function syncTopbarNavigation(isHome){
   const homeBtn = $("newTradeBtn");
   const onCustomDashboard = Boolean($("customDashboardWorkspace") && !$("customDashboardWorkspace").classList.contains("hidden"));
   if(homeBtn){
-    if(onCustomDashboard){
-      homeBtn.textContent = "‹";
-      homeBtn.setAttribute("aria-label", "Back");
-      homeBtn.title = "Back";
-      homeBtn.classList.add("cdb-topbar-back");
-      homeBtn.classList.remove("hidden");
-    }else{
-      homeBtn.textContent = "Home";
-      homeBtn.setAttribute("aria-label", "Home");
-      homeBtn.title = "Go to Home";
-      homeBtn.classList.remove("cdb-topbar-back");
-      homeBtn.classList.toggle("hidden", Boolean(isHome));
-    }
+    // The Custom Dashboard pages already have their own contextual Back arrow.
+    // Keep the global Home action out of this workspace to avoid a duplicate
+    // top-right control; restore it when the user leaves the workspace.
+    homeBtn.textContent = "Home";
+    homeBtn.setAttribute("aria-label", "Home");
+    homeBtn.title = "Go to Home";
+    homeBtn.classList.remove("cdb-topbar-back");
+    homeBtn.classList.toggle("hidden", Boolean(isHome) || onCustomDashboard);
   }
   // The hamburger and notification bell belong only on the Home page.
   $("openDrawerBtn")?.classList.toggle("hidden", !isHome);
@@ -11135,23 +11130,35 @@ async function apiAccessRegenerateKey(button){
 
 function setupApiAccessInteractions(){
   if(window.__tradeBookApiAccessBound)return;
+  const root=$("apiAccessWorkspace");
+  if(!root)return;
   window.__tradeBookApiAccessBound=true;
   const settingsRow=document.querySelector('[data-settings-action="api-access"]');
   if(settingsRow)settingsRow.setAttribute("aria-label","API Key");
-  document.addEventListener("click",async event=>{
-    const button=event.target.closest("[data-api-action]");if(!button)return;
+  // Scope the listener to the API workspace itself. It is registered before
+  // the rest of app startup so a failure in another module cannot leave these
+  // controls visible but inert.
+  root.addEventListener("click",async event=>{
+    const target=event.target instanceof Element?event.target:null;
+    const button=target?.closest("[data-api-action]");
+    if(!button||!root.contains(button))return;
     const action=button.dataset.apiAction;
     event.preventDefault();
-    if(action==="back-settings"){closeApiAccessWorkspace();return;}
-    if(action==="overview"){apiAccessShowPage("overview");return;}
-    if(action==="open-create"){apiAccessOpenCreate();return;}
-    if(action==="view-keys"){apiAccessShowPage("keys");await apiAccessLoadKeys();return;}
-    if(action==="refresh-keys"){await apiAccessLoadKeys();return;}
-    if(action==="how-to-use"){apiAccessShowPage("howto");return;}
-    if(action==="copy-key"){await apiAccessCopyKey(button.dataset.keyId);return;}
-    if(action==="revoke"){apiAccessOpenRevoke(button.dataset.keyId,button.dataset.keyName);return;}
-    if(action==="confirm-revoke"){await apiAccessConfirmRevoke(button);return;}
-    if(action==="regenerate"){await apiAccessRegenerateKey(button);return;}
+    try{
+      if(action==="back-settings"){closeApiAccessWorkspace();return;}
+      if(action==="overview"){apiAccessShowPage("overview");return;}
+      if(action==="open-create"){apiAccessOpenCreate();return;}
+      if(action==="view-keys"){apiAccessShowPage("keys");await apiAccessLoadKeys();return;}
+      if(action==="refresh-keys"){await apiAccessLoadKeys();return;}
+      if(action==="how-to-use"){apiAccessShowPage("howto");return;}
+      if(action==="copy-key"){await apiAccessCopyKey(button.dataset.keyId);return;}
+      if(action==="revoke"){apiAccessOpenRevoke(button.dataset.keyId,button.dataset.keyName);return;}
+      if(action==="confirm-revoke"){await apiAccessConfirmRevoke(button);return;}
+      if(action==="regenerate"){await apiAccessRegenerateKey(button);return;}
+    }catch(error){
+      console.error("TradeBook API Key navigation/action failed:",error);
+      showToast(error?.message||"This API Key action could not be completed.");
+    }
   });
   $("apiAccessCreateForm")?.addEventListener("submit",apiAccessCreateKey);
 }
@@ -13818,8 +13825,22 @@ setupPWAInstall();
 
 // Start authentication once. Login requires password + email OTP; first-time sign-up
 // continues to use its existing email-verification step.
-if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',()=>{ setupTopbarAndAccountNavigation(); setupTradeBookNavigation(); setupTradeBookAuth(); setupForgotPasswordFlow(); setupApiAccessInteractions(); },{once:true});
-else { setupTopbarAndAccountNavigation(); setupTradeBookNavigation(); setupTradeBookAuth(); setupForgotPasswordFlow(); setupApiAccessInteractions(); }
+function startTradeBookInterface(){
+  // Bind API Key controls first and independently from optional startup tasks.
+  // A later auth/navigation initialization error must not disable page buttons.
+  try{setupApiAccessInteractions();}catch(error){console.error("Could not initialize API Key controls:",error);}
+  const startupTasks=[
+    ["Topbar and account navigation",setupTopbarAndAccountNavigation],
+    ["TradeBook navigation",setupTradeBookNavigation],
+    ["TradeBook authentication",setupTradeBookAuth],
+    ["Forgot Password flow",setupForgotPasswordFlow]
+  ];
+  startupTasks.forEach(([name,task])=>{
+    try{task();}catch(error){console.error(name+" initialization failed:",error);}
+  });
+}
+if(document.readyState==='loading') document.addEventListener('DOMContentLoaded',startTradeBookInterface,{once:true});
+else startTradeBookInterface();
 
 
 /* ==========================================
