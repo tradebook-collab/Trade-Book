@@ -8,6 +8,56 @@
 
 const $ = id => document.getElementById(id);
 
+const TRADEBOOK_THEME_STORAGE_KEY = "TradeBookThemePreference";
+function getTradeBookThemePreference() {
+  try { return localStorage.getItem(TRADEBOOK_THEME_STORAGE_KEY) === "light" ? "light" : "dark"; }
+  catch (_) { return "dark"; }
+}
+function applyTradeBookTheme(theme, persist = true) {
+  const selectedTheme = theme === "light" ? "light" : "dark";
+  const root = document.documentElement;
+  root.dataset.theme = selectedTheme;
+  root.style.colorScheme = selectedTheme;
+  if (document.body) document.body.dataset.theme = selectedTheme;
+  if (persist) {
+    try { localStorage.setItem(TRADEBOOK_THEME_STORAGE_KEY, selectedTheme); }
+    catch (error) { console.warn("TradeBook could not save the theme preference.", error); }
+  }
+  const switchButton = $("darkThemeToggle");
+  if (switchButton) switchButton.setAttribute("aria-checked", selectedTheme === "dark" ? "true" : "false");
+  const themeColor = document.querySelector('meta[name="theme-color"]');
+  if (themeColor) themeColor.setAttribute("content", selectedTheme === "dark" ? "#0b1220" : "#f4f7fb");
+  // Spreadsheet defaults follow the theme; user-formatted cells remain untouched.
+  if (typeof SPREADSHEET_DEFAULT_STYLE !== "undefined") {
+    SPREADSHEET_DEFAULT_STYLE.color = selectedTheme === "dark" ? "#edf3fc" : "#172337";
+    SPREADSHEET_DEFAULT_STYLE.background = selectedTheme === "dark" ? "#111c2e" : "#ffffff";
+    // Re-map only saved default spreadsheet colours. Explicit cell/column
+    // formatting is kept as the user chose it, regardless of app theme.
+    try {
+      if (typeof reportSettings !== "undefined" && reportSettings) {
+        Object.values(reportSettings).forEach(config => syncThemeSpreadsheetDefaultColors(config?.defaultStyle));
+      }
+      if (typeof brokerData !== "undefined" && brokerData) {
+        syncThemeSpreadsheetDefaultColors(brokerData.defaultStyle);
+      }
+      if (document.querySelector("#reportTableContainer .report-table")) {
+        renderReportTable();
+        if (typeof syncReportToolbarToSelection === "function") syncReportToolbarToSelection();
+      }
+      if (document.querySelector("#brokerTableContainer .broker-sheet")) {
+        renderBrokerSheet();
+        if (typeof syncBrokerToolbarToSelection === "function") syncBrokerToolbarToSelection();
+      }
+    } catch (error) {
+      console.warn("TradeBook could not refresh spreadsheet theme defaults.", error);
+    }
+  }
+  return selectedTheme;
+}
+function initializeTradeBookTheme() {
+  applyTradeBookTheme(getTradeBookThemePreference(), false);
+}
+
 /* ==========================================
    TRADE BOOK GLOBAL LOADING CONTROLLER
    Show the full-screen loading page only when an operation lasts >250ms.
@@ -600,8 +650,8 @@ const REPORT_HEADINGS = {
 };
 
 const SPREADSHEET_DEFAULT_STYLE = {
-  color:"#edf3fc",
-  background:"#111c2e",
+  color:getTradeBookThemePreference() === "light" ? "#172337" : "#edf3fc",
+  background:getTradeBookThemePreference() === "light" ? "#ffffff" : "#111c2e",
   fontSize:14,
   fontFamily:"Arial",
   align:"center",
@@ -611,6 +661,14 @@ const SPREADSHEET_DEFAULT_STYLE = {
 
 function cloneSpreadsheetStyle(style) {
   return {...SPREADSHEET_DEFAULT_STYLE,...(style || {})};
+}
+
+function syncThemeSpreadsheetDefaultColors(style) {
+  if (!style || typeof style !== "object") return;
+  const savedText = String(style.color || "").toLowerCase();
+  const savedBackground = String(style.background || "").toLowerCase();
+  if (["#edf3fc", "#172337"].includes(savedText)) style.color = SPREADSHEET_DEFAULT_STYLE.color;
+  if (["#111c2e", "#ffffff"].includes(savedBackground)) style.background = SPREADSHEET_DEFAULT_STYLE.background;
 }
 
 const SECTION_INFO = {
@@ -6522,7 +6580,7 @@ function loadBrokerData(){
     brokerData.compactRowHeightsApplied = true;
     brokerData.compactRowHeightsVersion = 2;
   }
-  brokerData.cells=brokerData.cells||{}; brokerData.columnStyles=brokerData.columnStyles||{}; brokerData.merges=Array.isArray(brokerData.merges)?brokerData.merges:[]; brokerData.defaultStyle=cloneSpreadsheetStyle(brokerData.defaultStyle || SPREADSHEET_DEFAULT_STYLE);
+  brokerData.cells=brokerData.cells||{}; brokerData.columnStyles=brokerData.columnStyles||{}; brokerData.merges=Array.isArray(brokerData.merges)?brokerData.merges:[]; brokerData.defaultStyle=cloneSpreadsheetStyle(brokerData.defaultStyle || SPREADSHEET_DEFAULT_STYLE); syncThemeSpreadsheetDefaultColors(brokerData.defaultStyle);
 }
 function saveBrokerData(){ writeJSON(BROKER_DATA_KEY,brokerData); }
 function brokerColumnName(index){let n=index+1,r="";while(n){let rem=(n-1)%26;r=String.fromCharCode(65+rem)+r;n=Math.floor((n-1)/26);}return r;}
@@ -7549,6 +7607,7 @@ function getReportConfig(period = currentReportPeriod) {
   if (!Array.isArray(config.merges)) config.merges = [];
   if (!config.columnStyles) config.columnStyles = {};
   config.defaultStyle = cloneSpreadsheetStyle(config.defaultStyle || SPREADSHEET_DEFAULT_STYLE);
+  syncThemeSpreadsheetDefaultColors(config.defaultStyle);
 
   while (config.headings.length < 5) {
     config.headings.push(REPORT_HEADINGS[period][config.headings.length]);
@@ -11485,6 +11544,40 @@ function resizeProfileImage(file){
     reader.onerror=reject; reader.readAsDataURL(file);
   });
 }
+function setupTradeBookThemeNavigation(){
+  if(window.__tradeBookThemeNavigationBound) return;
+  window.__tradeBookThemeNavigationBound = true;
+  // Keep the Theme page responsive even if an optional startup module fails.
+  document.addEventListener("click", event => {
+    const themeAction = event.target.closest('[data-settings-action="theme"]');
+    if(themeAction){
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      $("settingsMainCard")?.classList.add("hidden");
+      $("passwordSettingsCard")?.classList.add("hidden");
+      $("themeSettingsCard")?.classList.remove("hidden");
+      const toggle = $("darkThemeToggle");
+      if(toggle) toggle.setAttribute("aria-checked", getTradeBookThemePreference() === "dark" ? "true" : "false");
+      return;
+    }
+    const backButton = event.target.closest("#themeSettingsBackBtn");
+    if(backButton){
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      $("themeSettingsCard")?.classList.add("hidden");
+      $("settingsMainCard")?.classList.remove("hidden");
+      return;
+    }
+    const toggleButton = event.target.closest("#darkThemeToggle");
+    if(toggleButton){
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      const isDark = toggleButton.getAttribute("aria-checked") === "true";
+      applyTradeBookTheme(isDark ? "light" : "dark", true);
+    }
+  }, true);
+}
+
 function openAuthGate(view='authLoginView'){ $('authGate')?.classList.remove('hidden'); showAuthView(view); }
 function closeAuthGate(){ $('authGate')?.classList.add('hidden'); window.TradeBookLoading?.finishInitial(); }
 function openDrawer(){ syncAccountUI(tradeBookAuthUser); $('sideDrawer')?.classList.remove('hidden'); $('drawerBackdrop')?.classList.remove('hidden'); }
@@ -11495,12 +11588,16 @@ function openSettings(){
   syncAccountUI(tradeBookAuthUser);
   $("settingsMainCard")?.classList.remove("hidden");
   $("passwordSettingsCard")?.classList.add("hidden");
+  $("themeSettingsCard")?.classList.add("hidden");
+  const themeSwitch = $("darkThemeToggle");
+  if (themeSwitch) themeSwitch.setAttribute("aria-checked", getTradeBookThemePreference() === "dark" ? "true" : "false");
   $("accountSettingsModal")?.classList.remove("hidden");
 }
 function closeSettings(){
   $("accountSettingsModal")?.classList.add("hidden");
   $("settingsMainCard")?.classList.remove("hidden");
   $("passwordSettingsCard")?.classList.add("hidden");
+  $("themeSettingsCard")?.classList.add("hidden");
 }
 
 /* ==========================================
@@ -13375,6 +13472,7 @@ function setupTopbarAndAccountNavigation(){
         showToast(`Username: ${username}`);
       } else if(action === "password") {
         $("settingsMainCard")?.classList.add("hidden");
+        $("themeSettingsCard")?.classList.add("hidden");
         $("passwordSettingsCard")?.classList.remove("hidden");
       } else if(action === "change-password") {
         if(!auth?.currentUser) {
@@ -14067,6 +14165,9 @@ setupPWAInstall();
 // Start authentication once. Login requires password + email OTP; first-time sign-up
 // continues to use its existing email-verification step.
 function startTradeBookInterface(){
+  initializeTradeBookTheme();
+  // Bind the Theme page, back navigation and single ON/OFF switch independently.
+  try{setupTradeBookThemeNavigation();}catch(error){console.error("Could not initialize TradeBook Theme controls:",error);}
   // Bind standalone update-center navigation before optional startup modules.
   try{setupVersionCenterInteractions();}catch(error){console.error("Could not initialize Version Update Center controls:",error);}
   // Bind API Key controls first and independently from optional startup tasks.

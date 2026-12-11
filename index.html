@@ -25,7 +25,20 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261211-version-center-v1">
+  <script>
+    // Apply the saved TradeBook theme before the stylesheet is rendered.
+    (function () {
+      try {
+        const savedTheme = localStorage.getItem("TradeBookThemePreference");
+        document.documentElement.dataset.theme = savedTheme === "light" ? "light" : "dark";
+        document.documentElement.style.colorScheme = savedTheme === "light" ? "light" : "dark";
+      } catch (_) {
+        document.documentElement.dataset.theme = "dark";
+        document.documentElement.style.colorScheme = "dark";
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css?v=20261211-theme-switch-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -201,6 +214,10 @@
       </div>
       <button class="settings-row" data-settings-action="username"><span>Username</span><b id="settingsUsername">email</b><i>›</i></button>
       <button class="settings-row" data-settings-action="password"><span>Password</span><b>••••••••</b><i>›</i></button>
+      <button class="settings-row theme-settings-row" data-settings-action="theme" type="button">
+        <span class="settings-row-icon theme-settings-icon" aria-hidden="true">☾</span>
+        <span>Theme</span><i>›</i>
+      </button>
       <button class="settings-row export-import-settings-row" data-settings-action="export-import">
         <span class="settings-row-icon export-import-combined-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M7 19V5m0 0L3.8 8.2M7 5l3.2 3.2"/><path d="M17 5v14m0 0 3.2-3.2M17 19l-3.2-3.2"/></svg>
@@ -236,6 +253,13 @@
       <div class="settings-header"><button id="passwordSettingsBackBtn" class="icon-btn" type="button" aria-label="Back to Settings">‹</button><h2>Password</h2></div>
       <button class="settings-row" data-settings-action="change-password" type="button"><span>Change Password</span><i>›</i></button>
       <button class="settings-row" data-settings-action="forgot-password" type="button"><span>Forgot Password?</span><i>›</i></button>
+    </div>
+    <div id="themeSettingsCard" class="settings-card hidden theme-settings-card" aria-label="Theme settings">
+      <div class="settings-header"><button id="themeSettingsBackBtn" class="icon-btn" type="button" aria-label="Back to Settings">‹</button><h2>Theme</h2></div>
+      <div class="theme-toggle-row">
+        <div class="theme-toggle-copy"><span class="theme-toggle-icon" aria-hidden="true">☾</span><strong>Dark Theme</strong></div>
+        <button id="darkThemeToggle" class="theme-switch" type="button" role="switch" aria-checked="true" aria-label="Dark Theme" title="Turn Dark Theme on or off"><span class="theme-switch-thumb"></span></button>
+      </div>
     </div>
   </div>
 
@@ -1490,7 +1514,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261211-version-center-v1"></script>
+  <script src="app.js?v=20261211-theme-switch-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1658,7 +1682,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261211-version-center-v1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261211-theme-switch-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }
