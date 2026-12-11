@@ -1619,15 +1619,38 @@ body{
 }
 .home-option:hover{border-color:#24a9ff;transform:translateY(-1px)}
 .home-option-icon{
-  color:#16b5ff;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  color:#20d5e2;
   font-size:28px;
   text-align:center;
   font-weight:800;
+  background:transparent;
+  border:0;
 }
-.home-option:nth-child(4) .home-option-icon,
-.home-option:nth-child(5) .home-option-icon,
-.home-option:nth-child(6) .home-option-icon,
-.home-option:nth-child(7) .home-option-icon{color:#f4f7fb}
+.home-option-icon svg,
+.settings-row-icon svg{
+  width:28px;
+  height:28px;
+  display:block;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:2;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
+.trade-mode-inline-svg{
+  width:31px;
+  height:31px;
+  display:block;
+  overflow:visible;
+  fill:none;
+  stroke:currentColor;
+  stroke-width:1.7;
+  stroke-linecap:round;
+  stroke-linejoin:round;
+}
 .home-option b{font-size:31px;color:#f4f7fb;font-weight:400;text-align:right}
 
 body.tradebook-home-active .mode-nav{display:none}
@@ -1988,7 +2011,7 @@ body:not(.tradebook-home-active) #newTradeBtn { display: inline-flex; align-item
 
 /* TradeBook Home icons and dedicated Notifications page. */
 .home-option-icon svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block;}
-.icon-intraday{color:#1ea7ff}.icon-swing{color:#20a9ff}.icon-longterm{color:#22b7ff}.icon-graph{color:#eef4ff}.icon-broker{color:#eef4ff}
+.icon-intraday,.icon-swing,.icon-longterm,.icon-graph,.icon-broker{color:#20d5e2}
 .notifications-page{min-height:calc(100vh - 110px);padding:28px 18px 60px;box-sizing:border-box;}
 .notifications-header{display:flex;align-items:center;gap:16px;margin-bottom:28px;}
 .notifications-header h2{margin:0;font-size:30px;}
@@ -2498,7 +2521,7 @@ body.calendar-top-level-active .app-container {
   .calendar-detail-row strong { font-size: 12px; }
 }
 
-.calendar-home-option .home-option-icon { color: #37df86 !important; }
+.calendar-home-option .home-option-icon { color: #20d5e2 !important; }
 .calendar-home-option { border-color: #316b78; }
 
 
@@ -3006,6 +3029,11 @@ body.calendar-top-level-active .app-container {
 .export-import-option{width:100%;display:flex;align-items:center;gap:14px;text-align:left;color:#eef5ff;background:linear-gradient(145deg,#102640,#0b1c30);border:1px solid #315577;border-radius:15px;padding:15px;margin:12px 0;cursor:pointer;box-sizing:border-box;box-shadow:0 8px 22px rgba(0,0,0,.14)}.export-import-option:active{border-color:#168dff}.export-import-option>span:nth-child(2){flex:1;min-width:0}.export-import-option strong,.export-import-option small{display:block}.export-import-option strong{font-size:17px;margin-bottom:4px}.export-import-option small{font-size:13px;color:#aebfd4;line-height:1.45}.export-import-option i{font-style:normal;font-size:25px;color:#c8d8eb}
 .export-import-option-icon{height:58px;width:58px;flex:0 0 58px;border-radius:50%;display:grid;place-items:center;background:#0a3657;border:1px solid #155b89}.export-import-option-icon svg{width:34px;height:34px;fill:none;stroke:#38bdf8;stroke-width:2.5;stroke-linecap:round;stroke-linejoin:round}.export-arrow-up,.import-arrow-down{display:inline-flex;align-items:center;justify-content:center;vertical-align:middle}.export-arrow-up svg,.import-arrow-down svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2.4;stroke-linecap:round;stroke-linejoin:round}.export-arrow-up{color:#e8f6ff}.import-arrow-down{color:#e8f6ff}
 .export-import-settings-row{gap:12px}.settings-row-icon{height:25px;width:25px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 25px}.export-import-combined-icon svg{width:25px;height:25px;fill:none;stroke:#38bdf8;stroke-width:2.25;stroke-linecap:round;stroke-linejoin:round}.export-import-settings-row>span:nth-child(2){font-weight:700}
+.settings-row-with-icon{gap:12px}
+.settings-account-icon{color:#20d5e2}
+.settings-row-icon svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.theme-settings-icon svg{width:25px;height:25px}
+
 .export-import-includes-card{background:linear-gradient(145deg,#102640,#0b1c30);border:1px solid #345675;border-radius:14px;padding:14px 15px;margin:18px 0;color:#edf4fc}.export-import-includes-card>strong{display:block;font-size:15px;margin-bottom:8px}.export-import-includes-card ul{list-style:none;margin:0;padding:0;display:grid;gap:7px}.export-import-includes-card li{position:relative;padding-left:23px;color:#d3dfed;font-size:13px;line-height:1.4}.export-import-includes-card li:before{content:"✓";position:absolute;left:0;color:#38df76;font-weight:900;font-size:16px;top:-1px}
 .export-import-center-icon{width:82px;height:82px;margin:14px auto 12px;display:flex;align-items:center;justify-content:center;position:relative}.export-import-center-icon svg{width:72px;height:72px;fill:none;stroke:#55c7ff;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}.export-file-icon b{position:absolute;bottom:6px;background:#55c7ff;color:#062039;font-size:13px;font-weight:900;padding:2px 10px;border-radius:4px}.export-import-center-title{text-align:center;font-size:20px;margin:10px 0 6px}.export-import-center-copy{text-align:center;max-width:430px;color:#b1c1d6;line-height:1.55;margin:0 auto 20px;font-size:14px}.export-import-primary{display:flex;align-items:center;justify-content:center;gap:9px;min-height:49px}.export-import-error{min-height:18px;color:#ff8a99;font-size:13px;margin:8px 2px}.export-import-success-mark{width:76px;height:76px;border:5px solid #22df67;border-radius:50%;color:#22df67;font-size:54px;line-height:66px;text-align:center;font-weight:500;margin:28px auto 16px;box-sizing:border-box}.export-import-file-card{display:flex;align-items:center;gap:12px;padding:13px;background:#10243b;border:1px solid #315577;border-radius:13px;margin:20px 0}.export-import-file-glyph{width:42px;height:42px;border-radius:10px;background:#123a5b;display:grid;place-items:center;color:#8bdcff;font-size:27px;flex:0 0 42px}.export-import-file-card>div{flex:1;min-width:0}.export-import-file-card strong,.export-import-file-card small{display:block;overflow-wrap:anywhere}.export-import-file-card strong{font-size:14px}.export-import-file-card small{font-size:12px;color:#9fb4cd;margin-top:4px}.export-import-file-card button{border:0;background:transparent;color:#d5e4f4;font-size:25px;padding:4px 8px;cursor:pointer}.export-import-subtitle{margin:16px 0 10px;font-size:16px}.import-choice-card{display:flex;align-items:flex-start;gap:11px;background:#10243b;border:1px solid #315577;border-radius:13px;padding:14px;margin:10px 0;cursor:pointer}.import-choice-card input{accent-color:#078cff;margin:3px 0 0;width:19px;height:19px;flex:0 0 19px}.import-choice-card span{display:block}.import-choice-card strong,.import-choice-card small{display:block}.import-choice-card strong{font-size:14px}.import-choice-card small{font-size:12px;line-height:1.45;color:#aebfd4;margin-top:4px}.import-cloud-icon{margin-top:30px}.import-cloud-icon svg{width:83px;height:83px}.delete-data-export-card{background:#0f2036;border:1px solid #304a69;border-radius:16px;padding:18px 16px;text-align:center}.delete-data-export-icon{width:56px;height:56px;border-radius:50%;background:#12385b;display:grid;place-items:center;margin:0 auto 12px}.delete-data-export-icon svg{width:29px;height:29px;fill:none;stroke:#66cbff;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}.delete-data-export-card h3{margin:0 0 7px;font-size:19px}.delete-data-export-card p{color:#b4c4d8;line-height:1.5;margin:0 0 12px;font-size:14px}.delete-data-export-card .secondary-btn{background:#122b45;border:1px solid #345979;color:#e4effb}.delete-data-export-card .text-btn{margin-top:14px}
 @media(max-width:520px){.export-import-page{padding:18px 17px 28px}.export-import-page-heading{margin-bottom:20px}.export-import-page-heading h2{font-size:21px}.export-import-app-header{height:70px}.export-import-option{padding:13px;gap:12px}.export-import-option-icon{width:52px;height:52px;flex-basis:52px}}
@@ -3060,7 +3088,7 @@ body.calendar-top-level-active .app-container {
    DATA QUALITY & ERROR DETECTION
    New top-level pages; existing TradeBook styles remain unchanged.
 ========================================== */
-.data-quality-home-option .home-option-icon{color:#42df8b!important;background:rgba(22,163,74,.13);border:1px solid rgba(74,222,128,.24)}
+.data-quality-home-option .home-option-icon{color:#20d5e2!important;background:transparent!important;border:0!important}
 .data-quality-workspace{max-width:980px;margin:0 auto;padding-bottom:28px}
 .dq-page-header{display:flex;align-items:center;gap:14px;margin:8px 0 18px;padding-bottom:14px;border-bottom:1px solid var(--border)}
 .dq-page-header h2{margin:0 0 4px;font-size:22px;color:var(--text)}
@@ -3275,7 +3303,7 @@ body:not(.tradebook-home-active) #newTradeBtn{min-width:82px;min-height:38px;bor
    Responsive diagnostic workflow
 ========================================== */
 .app-health-settings-row{border-color:#205b84;background:linear-gradient(135deg,#102b48,#10233a)}
-.app-health-settings-icon{width:28px;height:28px;flex:0 0 28px;display:grid;place-items:center;border-radius:50%;font-size:19px;color:#37c6ff;background:#0b3b5e;border:1px solid #176b9c}
+.app-health-settings-icon{width:28px;height:28px;flex:0 0 28px;display:inline-flex;align-items:center;justify-content:center;color:#20d5e2;background:transparent;border:0;border-radius:0}.app-health-settings-icon svg{width:27px;height:27px;fill:none;stroke:currentColor;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 .health-monitor-workspace{position:fixed;inset:0;z-index:10004;overflow:auto;background:radial-gradient(circle at 50% 100%,#0a2544 0%,#071626 48%,#050e1a 100%);color:#edf5ff;padding:0 0 max(28px,env(safe-area-inset-bottom));box-sizing:border-box}
 .health-monitor-workspace.hidden{display:none!important}
 .health-monitor-header{height:68px;display:flex;align-items:center;padding:0 18px;background:#061426;border-bottom:1px solid #1d3b59}
@@ -3507,8 +3535,8 @@ button.health-check-item:active{border-color:#209dff}
 .cr-type-card,.cr-action-card{width:100%;min-height:68px;display:flex;align-items:center;gap:13px;padding:13px 15px;border:1px solid #294563;border-radius:15px;background:linear-gradient(145deg,#10243b,#0b1a2d);color:#f0f6ff;text-align:left;box-shadow:0 5px 15px rgba(0,0,0,.12);cursor:pointer}
 .cr-type-card:active,.cr-action-card:active{border-color:#20a6ff;transform:translateY(1px)}
 .cr-type-card strong{flex:1;font-size:16px}
-.cr-type-icon{width:39px;height:39px;flex:0 0 39px;border-radius:11px;display:grid;place-items:center;font-size:28px;font-weight:800;background:#0d2e4d;color:#35b8ff}
-.cr-type-icon.intraday{color:#21b6ff}.cr-type-icon.swing{color:#35d77a}.cr-type-icon.longterm{color:#b69bff}
+.cr-type-icon{width:39px;height:39px;flex:0 0 39px;border-radius:0;display:grid;place-items:center;font-size:0;font-weight:800;background:transparent;color:#20d5e2}
+.cr-type-icon .trade-mode-inline-svg{width:34px;height:34px}
 .cr-chevron,.cr-action-card>b{font-size:26px;color:#b7c9dc;font-weight:400}
 .cr-action-card{min-height:86px}
 .cr-action-card.primary{border-color:#168cef;background:linear-gradient(135deg,#0c559b,#12315b)}
@@ -3755,9 +3783,8 @@ button.health-check-item:active{border-color:#209dff}
 .cdb-type-list{display:grid;gap:15px;margin:26px 0}
 .cdb-type-card{width:100%;min-height:105px;display:flex;align-items:center;gap:16px;padding:17px 18px;text-align:left;color:var(--text);background:linear-gradient(135deg,#12233a,#0e1d31);border:1px solid #2b4565;border-radius:18px;box-shadow:0 8px 24px #0002}
 .cdb-type-card:hover,.cdb-type-card:focus-visible{border-color:#119cff;outline:none;box-shadow:0 0 0 2px #119cff25}
-.cdb-type-icon{width:58px;height:58px;flex:0 0 58px;display:grid;place-items:center;border-radius:15px;background:#10385b;color:#38bdf8;font-size:34px;font-weight:800}
-.cdb-type-swing .cdb-type-icon{background:#0e3a35;color:#34d399}
-.cdb-type-longterm .cdb-type-icon{background:#282044;color:#b8a0ff}
+.cdb-type-icon{width:58px;height:58px;flex:0 0 58px;display:grid;place-items:center;border-radius:0;background:transparent;color:#20d5e2;font-size:0;font-weight:800}
+.cdb-type-icon .trade-mode-inline-svg{width:38px;height:38px}
 .cdb-type-card>span:nth-child(2){display:flex;flex:1;min-width:0;flex-direction:column;gap:6px}
 .cdb-type-card strong{font-size:19px;line-height:1.25}
 .cdb-type-card small{font-size:13px;color:#a6b8cf;line-height:1.4}
@@ -4705,12 +4732,7 @@ html[data-theme="light"] .home-option-icon {
   color: #0b79ad !important;
 }
 
-html[data-theme="light"] .home-option:nth-child(4) .home-option-icon,
-html[data-theme="light"] .home-option:nth-child(5) .home-option-icon,
-html[data-theme="light"] .home-option:nth-child(6) .home-option-icon,
-html[data-theme="light"] .home-option:nth-child(7) .home-option-icon {
-  color: #315687 !important;
-}
+
 
 html[data-theme="light"] .home-option b {
   color: #315687 !important;
@@ -4910,12 +4932,9 @@ html[data-theme="light"] .icon-longterm {
   color: #0b78ad !important;
 }
 
-html[data-theme="light"] .icon-graph {
-  color: #0b44ad !important;
-}
-
+html[data-theme="light"] .icon-graph,
 html[data-theme="light"] .icon-broker {
-  color: #0b44ad !important;
+  color: #0b79ad !important;
 }
 
 html[data-theme="light"] .notification-card {
@@ -8099,3 +8118,72 @@ html[data-theme="light"] .version-empty-state {
 }
 
 /* END GENERATED LIGHT-THEME EQUIVALENTS */
+
+
+/* TradeBook unified cyan outline icon system — Home, Settings and trading-type selectors. */
+.home-option-icon,
+.home-option .icon-intraday,
+.home-option .icon-swing,
+.home-option .icon-longterm,
+.home-option .icon-graph,
+.home-option .icon-broker,
+.calendar-home-option .home-option-icon,
+.data-quality-home-option .home-option-icon {
+  color:#20d5e2 !important;
+  background:transparent !important;
+  border:0 !important;
+}
+.home-option-icon svg { width:30px; height:30px; }
+.settings-account-icon,
+.theme-settings-icon,
+.app-health-settings-icon,
+.custom-dashboard-settings-icon,
+.api-access-settings-icon,
+.version-center-settings-icon,
+.export-import-combined-icon { color:#20d5e2 !important; }
+.api-access-settings-icon{width:28px;height:28px;flex:0 0 28px;background:transparent!important;border:0!important;border-radius:0!important}
+.export-import-combined-icon svg{stroke:currentColor!important}
+.cdb-type-icon,
+.cdb-type-swing .cdb-type-icon,
+.cdb-type-longterm .cdb-type-icon,
+.cr-type-icon,
+.cr-type-icon.intraday,
+.cr-type-icon.swing,
+.cr-type-icon.longterm {
+  color:#20d5e2 !important;
+  background:transparent !important;
+  border:0 !important;
+}
+html[data-theme="light"] .home-option-icon,
+html[data-theme="light"] .home-option .icon-intraday,
+html[data-theme="light"] .home-option .icon-swing,
+html[data-theme="light"] .home-option .icon-longterm,
+html[data-theme="light"] .home-option .icon-graph,
+html[data-theme="light"] .home-option .icon-broker,
+html[data-theme="light"] .calendar-home-option .home-option-icon,
+html[data-theme="light"] .data-quality-home-option .home-option-icon,
+html[data-theme="light"] .settings-account-icon,
+html[data-theme="light"] .theme-settings-icon,
+html[data-theme="light"] .app-health-settings-icon,
+html[data-theme="light"] .custom-dashboard-settings-icon,
+html[data-theme="light"] .api-access-settings-icon,
+html[data-theme="light"] .version-center-settings-icon,
+html[data-theme="light"] .export-import-combined-icon,
+html[data-theme="light"] .cdb-type-icon,
+html[data-theme="light"] .cdb-type-swing .cdb-type-icon,
+html[data-theme="light"] .cdb-type-longterm .cdb-type-icon,
+html[data-theme="light"] .cr-type-icon,
+html[data-theme="light"] .cr-type-icon.intraday,
+html[data-theme="light"] .cr-type-icon.swing,
+html[data-theme="light"] .cr-type-icon.longterm {
+  color:#087eaa !important;
+  background:transparent !important;
+  border:0 !important;
+}
+
+.cr-type-icon.intraday,
+.cr-type-icon.swing,
+.cr-type-icon.longterm { color:#20d5e2 !important; background:transparent !important; border:0 !important; }
+html[data-theme="light"] .cr-type-icon.intraday,
+html[data-theme="light"] .cr-type-icon.swing,
+html[data-theme="light"] .cr-type-icon.longterm { color:#087eaa !important; background:transparent !important; border:0 !important; }

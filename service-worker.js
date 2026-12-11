@@ -99,9 +99,9 @@ try {
 
 
 
-/* TradeBook PWA Service Worker - v38 Theme Switch */
-const CACHE_NAME = "tradebook-pwa-v38-theme-switch";
-const BUILD = "20261211-theme-switch-v1";
+/* TradeBook PWA Service Worker - v39 Icon Consistency + Initial Splash */
+const CACHE_NAME = "tradebook-pwa-v39-icons-loader";
+const BUILD = "20261211-icons-loader-v1";
 const APP_SHELL = [
   "./",
   "./index.html",

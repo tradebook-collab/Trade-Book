@@ -8,6 +8,17 @@
 
 const $ = id => document.getElementById(id);
 
+// Canonical trading-type icons. Reuse these SVGs in every dynamic selector so
+// Edit Dashboard, Custom Report Builder and the Home page stay visually aligned.
+const TRADEBOOK_MODE_ICON_SVGS = Object.freeze({
+  intraday: '<svg class="trade-mode-inline-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="3.5" width="19" height="15" rx="2"/><path d="M12 18.5v3M8.5 21.5h7M7 6.8v8M12 5.5v9.5M17 7.5v7.5"/><rect x="5.9" y="9.5" width="2.2" height="3.5" rx=".3" fill="currentColor" stroke="none"/><rect x="10.9" y="7.7" width="2.2" height="4.5" rx=".3" fill="currentColor" stroke="none"/><rect x="15.9" y="10" width="2.2" height="3.5" rx=".3" fill="currentColor" stroke="none"/></svg>',
+  swing: '<svg class="trade-mode-inline-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 17 9 11.5l3.5 3.5 8-9"/><path d="M15.5 6h5v5"/></svg>',
+  longterm: '<svg class="trade-mode-inline-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h16"/><rect x="5.5" y="12" width="3" height="7" rx=".7"/><rect x="10.5" y="6" width="3" height="13" rx=".7"/><rect x="15.5" y="9" width="3" height="10" rx=".7"/></svg>'
+});
+function tradeBookModeIconSvg(mode) {
+  return TRADEBOOK_MODE_ICON_SVGS[mode] || TRADEBOOK_MODE_ICON_SVGS.intraday;
+}
+
 const TRADEBOOK_THEME_STORAGE_KEY = "TradeBookThemePreference";
 function getTradeBookThemePreference() {
   try { return localStorage.getItem(TRADEBOOK_THEME_STORAGE_KEY) === "light" ? "light" : "dark"; }
@@ -60,9 +71,9 @@ function initializeTradeBookTheme() {
 
 /* ==========================================
    TRADE BOOK GLOBAL LOADING CONTROLLER
-   Show the full-screen loading page only when an operation lasts >250ms.
-   Very short actions complete without flashing the overlay.
-   Existing application data and IndexedDB schema are not changed.
+   Show the initial splash before the app UI and keep it visible until account
+   initialization and first-page rendering complete. Later actions retain the
+   250ms grace period so very short operations do not flash the overlay.
 ========================================== */
 window.TradeBookLoading = (() => {
   const overlay = document.getElementById("tradebookLoadingScreen");
@@ -74,10 +85,12 @@ window.TradeBookLoading = (() => {
   let initialPending = true;
   let activeAsyncOperations = 0;
   let recentActionUntil = 0;
-  let shownAt = 0;
+  // The initial splash is already visible in index.html before app.js loads.
+  // Track that visible state here so finishInitial() can remove it correctly.
+  let shownAt = Date.now();
   let showTimer = null;
   let hideTimer = null;
-  let displayed = false;
+  let displayed = true;
 
   function show() {
     if (displayed) return;
@@ -124,9 +137,11 @@ window.TradeBookLoading = (() => {
   }
 
   // Called at the beginning of a user-initiated action or page transition.
-  // It starts a 250ms grace period; only tracked work still active afterwards
-  // will make the loading screen visible.
+  // After initial startup, it starts a 250ms grace period before showing the overlay.
   function begin() {
+    // Startup navigation is covered by the initial splash. Do not queue a
+    // second action loader when startApp() opens the Home page for the first time.
+    if (initialPending) return;
     recentActionUntil = Math.max(recentActionUntil, Date.now() + RECENT_ACTION_WINDOW_MS);
     scheduleShow();
   }
@@ -1502,12 +1517,12 @@ function customReportRenderHeader(title,subtitle=""){
 }
 function customReportRenderTypes(){
   const types=[
-    {mode:"intraday",label:"Intraday Trading",icon:"ϟ",tone:"intraday"},
-    {mode:"swing",label:"Swing Trading",icon:"▥",tone:"swing"},
-    {mode:"longterm",label:"Long-Term Trading",icon:"▱",tone:"longterm"}
+    {mode:"intraday",label:"Intraday Trading",tone:"intraday"},
+    {mode:"swing",label:"Swing Trading",tone:"swing"},
+    {mode:"longterm",label:"Long-Term Trading",tone:"longterm"}
   ];
   return `${customReportRenderHeader("Custom Report Builder","Select Trading Type")}
-    <div class="cr-type-list">${types.map(item=>`<button type="button" class="cr-type-card" data-cr-type="${item.mode}"><span class="cr-type-icon ${item.tone}">${item.icon}</span><strong>${item.label}</strong><span class="cr-chevron">›</span></button>`).join("")}</div>`;
+    <div class="cr-type-list">${types.map(item=>`<button type="button" class="cr-type-card" data-cr-type="${item.mode}"><span class="cr-type-icon ${item.tone}">${tradeBookModeIconSvg(item.mode)}</span><strong>${item.label}</strong><span class="cr-chevron">›</span></button>`).join("")}</div>`;
 }
 function customReportRenderTypeHome(){
   const label=customReportTypeLabel(customReportState.mode);
@@ -2935,9 +2950,9 @@ function customDashboardOpenEditor(mode){
 function customDashboardRenderTypes(){
   return `<div class="cdb-page-heading"><button class="icon-btn" data-cdb-action="back-settings" type="button" aria-label="Back to Settings">‹</button><div><h2>Edit Dashboard</h2><p>Choose a trading type to customize its dashboard.</p></div></div>
     <div class="cdb-type-list">
-      <button class="cdb-type-card cdb-type-intraday" data-cdb-mode="intraday" type="button"><span class="cdb-type-icon">ϟ</span><span><strong>Intraday Trading</strong><small>Customize Intraday Dashboard</small></span><i>›</i></button>
-      <button class="cdb-type-card cdb-type-swing" data-cdb-mode="swing" type="button"><span class="cdb-type-icon">▥</span><span><strong>Swing Trading</strong><small>Customize Swing Dashboard</small></span><i>›</i></button>
-      <button class="cdb-type-card cdb-type-longterm" data-cdb-mode="longterm" type="button"><span class="cdb-type-icon">▱</span><span><strong>Long-Term Trading</strong><small>Customize Long-Term Dashboard</small></span><i>›</i></button>
+      <button class="cdb-type-card cdb-type-intraday" data-cdb-mode="intraday" type="button"><span class="cdb-type-icon">${tradeBookModeIconSvg("intraday")}</span><span><strong>Intraday Trading</strong><small>Customize Intraday Dashboard</small></span><i>›</i></button>
+      <button class="cdb-type-card cdb-type-swing" data-cdb-mode="swing" type="button"><span class="cdb-type-icon">${tradeBookModeIconSvg("swing")}</span><span><strong>Swing Trading</strong><small>Customize Swing Dashboard</small></span><i>›</i></button>
+      <button class="cdb-type-card cdb-type-longterm" data-cdb-mode="longterm" type="button"><span class="cdb-type-icon">${tradeBookModeIconSvg("longterm")}</span><span><strong>Long-Term Trading</strong><small>Customize Long-Term Dashboard</small></span><i>›</i></button>
     </div>
     <div class="cdb-info-panel"><strong>About Edit Dashboard</strong><p>Build a separate dashboard for each trading type. Choose the information you want, arrange the layout, adjust the visual style and save it without changing your trade records.</p></div>`;
 }

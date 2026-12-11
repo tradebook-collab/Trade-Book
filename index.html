@@ -38,7 +38,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261211-theme-switch-v1">
+  <link rel="stylesheet" href="style.css?v=20261211-icons-loader-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -47,7 +47,7 @@
 
 </head>
 <body>
-  <div id="tradebookLoadingScreen" class="tradebook-loading-screen is-hidden" role="status" aria-live="polite" aria-label="Trade Book loading" aria-hidden="true">
+  <div id="tradebookLoadingScreen" class="tradebook-loading-screen is-visible" role="status" aria-live="polite" aria-label="TradeBook loading" aria-hidden="false">
     <div class="tradebook-loading-content">
       <div class="tradebook-loading-brand" aria-label="Trade Book"><span>Trade</span><span class="tradebook-loading-brand-accent">Book</span></div>
       <div class="tradebook-loading-spinner" aria-hidden="true"></div>
@@ -212,10 +212,16 @@
         </div>
         <div><strong id="settingsName">User</strong><span id="settingsEmail">email</span></div>
       </div>
-      <button class="settings-row" data-settings-action="username"><span>Username</span><b id="settingsUsername">email</b><i>›</i></button>
-      <button class="settings-row" data-settings-action="password"><span>Password</span><b>••••••••</b><i>›</i></button>
+      <button class="settings-row settings-row-with-icon" data-settings-action="username" type="button">
+        <span class="settings-row-icon settings-account-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="3.5"></circle><path d="M4.5 20c.6-4 3.1-6 7.5-6s6.9 2 7.5 6"></path></svg></span>
+        <span>Username</span><b id="settingsUsername">email</b><i>›</i>
+      </button>
+      <button class="settings-row settings-row-with-icon" data-settings-action="password" type="button">
+        <span class="settings-row-icon settings-account-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4.5" y="10" width="15" height="10.5" rx="2"></rect><path d="M7.5 10V7.2a4.5 4.5 0 0 1 9 0V10M12 14v2.8"></path></svg></span>
+        <span>Password</span><b>••••••••</b><i>›</i>
+      </button>
       <button class="settings-row theme-settings-row" data-settings-action="theme" type="button">
-        <span class="settings-row-icon theme-settings-icon" aria-hidden="true">☾</span>
+        <span class="settings-row-icon theme-settings-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M19.4 15.2A8 8 0 0 1 8.8 4.6 8.4 8.4 0 1 0 19.4 15.2Z"></path></svg></span>
         <span>Theme</span><i>›</i>
       </button>
       <button class="settings-row export-import-settings-row" data-settings-action="export-import">
@@ -225,7 +231,7 @@
         <span>Export &amp; Import</span><i>›</i>
       </button>
       <button class="settings-row app-health-settings-row" data-settings-action="app-health-monitor" type="button">
-        <span class="settings-row-icon app-health-settings-icon" aria-hidden="true">✚</span>
+        <span class="settings-row-icon app-health-settings-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20.3 8.8c0 5.2-8.3 11-8.3 11s-8.3-5.8-8.3-11a4.5 4.5 0 0 1 8.3-2.4 4.5 4.5 0 0 1 8.3 2.4Z"></path><path d="M6.5 12h3l1.4-2.2 2.2 4.3 1.5-2.1h3"></path></svg></span>
         <span>App Health Monitor</span><i>›</i>
       </button>
       <button class="settings-row custom-dashboard-settings-row" data-settings-action="custom-dashboard-builder" type="button">
@@ -769,13 +775,13 @@
     </div>
     <div class="home-option-grid">
       <button class="home-option" data-home-mode="intraday">
-        <span class="home-option-icon icon-intraday" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4z"/><path d="M8 5v14M16 5v14"/></svg></span><span>Intraday Trading</span><b>›</b>
+        <span class="home-option-icon icon-intraday" aria-hidden="true"><svg class="trade-mode-inline-svg" viewBox="0 0 24 24"><rect x="2.5" y="3.5" width="19" height="15" rx="2"/><path d="M12 18.5v3M8.5 21.5h7M7 6.8v8M12 5.5v9.5M17 7.5v7.5"/><rect x="5.9" y="9.5" width="2.2" height="3.5" rx=".3" fill="currentColor" stroke="none"/><rect x="10.9" y="7.7" width="2.2" height="4.5" rx=".3" fill="currentColor" stroke="none"/><rect x="15.9" y="10" width="2.2" height="3.5" rx=".3" fill="currentColor" stroke="none"/></svg></span><span>Intraday Trading</span><b>›</b>
       </button>
       <button class="home-option" data-home-mode="swing">
-        <span class="home-option-icon icon-swing" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 17 9 12l3 3 7-8"/><path d="M15 7h4v4"/></svg></span><span>Swing Trading</span><b>›</b>
+        <span class="home-option-icon icon-swing" aria-hidden="true"><svg class="trade-mode-inline-svg" viewBox="0 0 24 24"><path d="M3.5 17 9 11.5l3.5 3.5 8-9"/><path d="M15.5 6h5v5"/></svg></span><span>Swing Trading</span><b>›</b>
       </button>
       <button class="home-option" data-home-mode="longterm">
-        <span class="home-option-icon icon-longterm" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 18h14"/><path d="M6 15V9h3v6M11 15V6h3v9M16 15v-3h3v3"/></svg></span><span>Long Term Trading</span><b>›</b>
+        <span class="home-option-icon icon-longterm" aria-hidden="true"><svg class="trade-mode-inline-svg" viewBox="0 0 24 24"><path d="M4 20h16"/><rect x="5.5" y="12" width="3" height="7" rx=".7"/><rect x="10.5" y="6" width="3" height="13" rx=".7"/><rect x="15.5" y="9" width="3" height="10" rx=".7"/></svg></span><span>Long Term Trading</span><b>›</b>
       </button>
       <button class="home-option calendar-home-option" data-home-mode="calendar">
         <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3.5" y="5" width="17" height="16" rx="2"/><path d="M7.5 3v4M16.5 3v4M3.5 9.5h17M8 13h2M14 13h2M8 17h2"/></svg></span><span>Trading Calendar</span><b>›</b>
@@ -790,19 +796,19 @@
         <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 15V11M12 15V7M16 15V9"/></svg></span><span>Custom Report Builder</span><b>›</b>
       </button>
       <button class="home-option" data-home-mode="install">
-        <span class="home-option-icon">⇩</span><span>Install App</span><b>›</b>
+        <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3v12m0 0 4.5-4.5M12 15l-4.5-4.5M4 17.5v3h16v-3"/></svg></span><span>Install App</span><b>›</b>
       </button>
       <button class="home-option" data-home-mode="backup">
-        <span class="home-option-icon">☁</span><span>Backup</span><b>›</b>
+        <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M7.2 18.5H6a4.5 4.5 0 0 1-.4-9 6.7 6.7 0 0 1 12.8-1.2A4.8 4.8 0 0 1 18 18.5h-1.2M12 21V12m0 0-3.2 3.2M12 12l3.2 3.2"/></svg></span><span>Backup</span><b>›</b>
       </button>
       <button class="home-option attachment-manager-home-option" data-home-mode="attachments">
         <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 15l3-3 2 2 3-4 2 2"/><circle cx="8" cy="8" r="1.2"/></svg></span><span>Attachment Manager</span><b>›</b>
       </button>
       <button class="home-option data-quality-home-option" data-home-mode="dataquality">
-        <span class="home-option-icon" aria-hidden="true">✓</span><span>Data Quality &amp; Error Detection</span><b>›</b>
+        <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 2.8 20 6v5.5c0 5-3.3 8.1-8 9.8-4.7-1.7-8-4.8-8-9.8V6l8-3.2Z"/><path d="m8.2 12.1 2.5 2.5 5.2-5.3"/></svg></span><span>Data Quality &amp; Error Detection</span><b>›</b>
       </button>
       <button class="home-option trade-history-home-option" data-home-mode="history">
-        <span class="home-option-icon" aria-hidden="true">◷</span><span>Trade History &amp; Recovery</span><b>›</b>
+        <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3.5 12a8.5 8.5 0 1 0 2.2-5.7M3.5 4.5v4.7h4.7M12 7v5l3.4 2"/></svg></span><span>Trade History &amp; Recovery</span><b>›</b>
       </button>
     </div>
   </section>
@@ -1514,7 +1520,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261211-theme-switch-v1"></script>
+  <script src="app.js?v=20261211-icons-loader-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1682,7 +1688,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261211-theme-switch-v1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261211-icons-loader-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }
