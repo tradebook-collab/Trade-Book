@@ -1,0 +1,26 @@
+{
+  "name": "tradebook-android-build",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Android APK build wrapper for the existing TradeBook web app",
+  "scripts": {
+    "prepare:web": "node scripts/prepare-web.mjs",
+    "build:bridge": "esbuild src/native-bridge.js --bundle --format=iife --target=es2020 --outfile=www/native-bridge.bundle.js",
+    "sync:android": "cap sync android",
+    "build:debug": "cd android && ./gradlew --no-daemon assembleDebug"
+  },
+  "dependencies": {
+    "@capacitor/android": "7.4.3",
+    "@capacitor/app": "7.0.2",
+    "@capacitor/browser": "7.0.2",
+    "@capacitor/core": "7.4.3",
+    "@capacitor/filesystem": "7.1.0",
+    "@capacitor/share": "7.0.2",
+    "@capacitor/splash-screen": "7.0.2",
+    "@capacitor/status-bar": "7.0.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "7.4.3",
+    "esbuild": "0.25.11"
+  }
+}
