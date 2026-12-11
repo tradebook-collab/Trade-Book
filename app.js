@@ -91,6 +91,21 @@ window.TradeBookLoading = (() => {
   let showTimer = null;
   let hideTimer = null;
   let displayed = true;
+  // The Backup workspace has its own inline status/progress UI. Keep all of
+  // its async work outside the generic full-screen loading controller.
+  let backupWorkspaceAsyncDepth = 0;
+
+  function isBackupWorkspaceVisible() {
+    const workspace = document.getElementById("backupWorkspace");
+    return Boolean(workspace && !workspace.classList.contains("hidden"));
+  }
+
+  function isBackupWorkspaceEvent(event) {
+    const target = event?.target instanceof Element ? event.target : null;
+    return Boolean(target && target.closest(
+      '#backupWorkspace, [data-home-mode="backup"], [data-mode="backup"]'
+    ));
+  }
 
   function show() {
     if (displayed) return;
@@ -118,7 +133,7 @@ window.TradeBookLoading = (() => {
     if (displayed || showTimer) return;
     showTimer = setTimeout(() => {
       showTimer = null;
-      if (initialPending || activeAsyncOperations > 0) show();
+      if (!isBackupWorkspaceVisible() && (initialPending || activeAsyncOperations > 0)) show();
     }, SHOW_AFTER_MS);
   }
 
@@ -139,9 +154,10 @@ window.TradeBookLoading = (() => {
   // Called at the beginning of a user-initiated action or page transition.
   // After initial startup, it starts a 250ms grace period before showing the overlay.
   function begin() {
-    // Startup navigation is covered by the initial splash. Do not queue a
-    // second action loader when startApp() opens the Home page for the first time.
-    if (initialPending) return;
+    // Startup navigation is covered by the initial splash. The Backup page
+    // has its own progress/status messages, so it never uses the full-screen
+    // action loader while entering or working inside that page.
+    if (initialPending || backupWorkspaceAsyncDepth > 0 || isBackupWorkspaceVisible()) return;
     recentActionUntil = Math.max(recentActionUntil, Date.now() + RECENT_ACTION_WINDOW_MS);
     scheduleShow();
   }
@@ -152,8 +168,21 @@ window.TradeBookLoading = (() => {
     scheduleHide();
   }
 
+  function suppressForBackupPage() {
+    if (initialPending || !isBackupWorkspaceVisible()) return;
+    cancelShowTimer();
+    if (hideTimer) clearTimeout(hideTimer);
+    hideTimer = null;
+    recentActionUntil = 0;
+    // Any generic operations that began just before entering this page must
+    // not keep a full-screen overlay above the Backup page's own progress UI.
+    activeAsyncOperations = 0;
+    hide();
+  }
+
   function beginAsyncOperation() {
-    const shouldTrack = initialPending || Date.now() <= recentActionUntil;
+    const shouldTrack = backupWorkspaceAsyncDepth === 0 && !isBackupWorkspaceVisible() &&
+      (initialPending || Date.now() <= recentActionUntil);
     if (!shouldTrack) return null;
     activeAsyncOperations += 1;
     if (hideTimer) clearTimeout(hideTimer);
@@ -197,19 +226,44 @@ window.TradeBookLoading = (() => {
       const finish = beginAsyncOperation();
       if (finish) Promise.resolve(result).then(finish, finish);
     };
+    const invokeListener = (callback, receiver, event) => {
+      const suppressBackupLoading = isBackupWorkspaceEvent(event);
+      if (suppressBackupLoading) backupWorkspaceAsyncDepth += 1;
+      const releaseBackupSuppression = () => {
+        if (suppressBackupLoading) {
+          backupWorkspaceAsyncDepth = Math.max(0, backupWorkspaceAsyncDepth - 1);
+        }
+      };
+
+      let result;
+      try {
+        result = callback.call(receiver, event);
+      } catch (error) {
+        releaseBackupSuppression();
+        throw error;
+      }
+
+      // Keep suppression active until the complete async click/change handler
+      // settles, including fetches and IndexedDB work performed after awaits.
+      if (suppressBackupLoading) {
+        if (result && typeof result.then === "function") {
+          Promise.resolve(result).then(releaseBackupSuppression, releaseBackupSuppression);
+        } else {
+          releaseBackupSuppression();
+        }
+      }
+      observeResult(result);
+      return result;
+    };
     let wrapper;
     if (typeof listener === "function") {
       wrapper = function(event) {
-        const result = listener.call(this, event);
-        observeResult(result);
-        return result;
+        return invokeListener(listener, this, event);
       };
     } else if (listener && typeof listener.handleEvent === "function") {
       wrapper = {
         handleEvent(event) {
-          const result = listener.handleEvent.call(listener, event);
-          observeResult(result);
-          return result;
+          return invokeListener(listener.handleEvent, listener, event);
         }
       };
     } else {
@@ -232,11 +286,10 @@ window.TradeBookLoading = (() => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || target.closest("#tradebookLoadingScreen")) return;
 
-    // Backup and Restore already provide their own visible 0–100% progress UI.
-    // Do not let the generic full-screen loading overlay cover those progress bars.
-    // Async fetch / XHR / IndexedDB tracking also stays inactive for these actions
-    // because this click does not start the generic recent-action tracking window.
-    if (target.closest("#driveBackupBtn, #restoreDriveBackupBtn")) return;
+    // The entire Backup workspace (including Connect, Backup, Refresh and
+    // Restore) uses local status/progress UI rather than the full-screen loader.
+    // Also skip the Home/Navigation button that opens the Backup workspace.
+    if (isBackupWorkspaceEvent(event) || isBackupWorkspaceVisible()) return;
 
     if (target.closest('input[type="file"],input[type="color"]')) return;
     const editable = target.closest(
@@ -308,6 +361,7 @@ window.TradeBookLoading = (() => {
   return {
     begin,
     finishInitial,
+    suppressForBackupPage,
     isVisible() { return displayed; }
   };
 })();
@@ -1117,7 +1171,7 @@ function syncTopbarNavigation(isHome){
   $("notificationBtn")?.classList.toggle("hidden", !isHome);
 }
 function setTradingMode(mode) {
-  window.TradeBookLoading?.begin();
+  if (mode !== "backup") window.TradeBookLoading?.begin();
   hideTradeBookHome();
   if (!['intraday','swing','longterm','graph','calendar','broker','backup','install','notifications','history','attachments','dataquality','customreports'].includes(mode)) return;
 
@@ -1320,6 +1374,7 @@ function setTradingMode(mode) {
   if (mode === "backup") {
     $("backupWorkspace")?.classList.remove("hidden");
     currentSection = "backupWorkspace";
+    window.TradeBookLoading?.suppressForBackupPage();
     updateDriveStatus();
     return;
   }
