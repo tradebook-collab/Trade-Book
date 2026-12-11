@@ -1,0 +1,27 @@
+{
+  "appId": "com.tradebook.app",
+  "appName": "TradeBook",
+  "webDir": "www",
+  "server": {
+    "hostname": "tradebook-collab.github.io",
+    "androidScheme": "https",
+    "cleartext": false
+  },
+  "android": {
+    "backgroundColor": "#0b1220",
+    "allowMixedContent": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 900,
+      "backgroundColor": "#0b1220",
+      "showSpinner": false,
+      "androidScaleType": "CENTER_CROP"
+    },
+    "StatusBar": {
+      "style": "LIGHT",
+      "backgroundColor": "#0b1220",
+      "overlaysWebView": false
+    }
+  }
+}

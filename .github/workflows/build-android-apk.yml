@@ -1,0 +1,95 @@
+name: Build TradeBook Android APK
+
+on:
+  push:
+    branches:
+      - android-apk-build
+    paths:
+      - '.github/workflows/build-android-apk.yml'
+      - 'android-build/**'
+      - '**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_API_LEVEL: '35'
+  ANDROID_BUILD_TOOLS: '35.0.0'
+
+jobs:
+  build:
+    name: Build installable Android APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout TradeBook source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-${ANDROID_API_LEVEL}" "build-tools;${ANDROID_BUILD_TOOLS}"
+
+      - name: Copy current website into Android bundle
+        run: |
+          mkdir -p android-build/www
+          rsync -a \
+            --exclude='.git/' \
+            --exclude='.github/' \
+            --exclude='android-build/' \
+            --exclude='*.zip' \
+            --exclude='worker.js' \
+            --exclude='tradebook-drive-worker.js' \
+            ./ android-build/www/
+
+      - name: Install Capacitor dependencies
+        working-directory: android-build
+        run: npm install --no-audit --no-fund
+
+      - name: Prepare web assets and native bridge
+        working-directory: android-build
+        run: |
+          npm run prepare:web
+          npm run build:bridge
+
+      - name: Generate Android project
+        working-directory: android-build
+        run: npx cap add android
+
+      - name: Sync Android project
+        working-directory: android-build
+        run: npx cap sync android
+
+      - name: Build Debug APK
+        working-directory: android-build/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK output
+        run: |
+          test -s android-build/android/app/build/outputs/apk/debug/app-debug.apk
+          file android-build/android/app/build/outputs/apk/debug/app-debug.apk
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: TradeBook-Android-APK
+          path: android-build/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
