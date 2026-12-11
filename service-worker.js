@@ -99,9 +99,9 @@ try {
 
 
 
-/* TradeBook PWA Service Worker - v36 Custom Dashboard Builder */
-const CACHE_NAME = "tradebook-pwa-v36-custom-dashboard";
-const BUILD = "20261210-custom-dashboard-v1";
+/* TradeBook PWA Service Worker - v37 Version Update Center */
+const CACHE_NAME = "tradebook-pwa-v37-version-center";
+const BUILD = "20261211-version-center-v1";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -116,6 +116,7 @@ const APP_SHELL = [
   "./fcm-config.js?v=20261210-custom-report-builder-v1",
   "./verify.html",
   "./manifest.json?v=20261210-custom-report-builder-v1",
+  "./version-info.json",
   "./icon-192.png",
   "./icon-512.png",
   "./favicon-64.png"
@@ -152,7 +153,7 @@ self.addEventListener("fetch", event => {
   if (!url.pathname.startsWith(appBase)) return;
 
   const path = url.pathname;
-  const isAppCode = /\/(app\.js|firebase-config\.js|fcm-config\.js|style\.css|index\.html)$/.test(path);
+  const isAppCode = /\/(app\.js|firebase-config\.js|fcm-config\.js|style\.css|index\.html|version-info\.json)$/.test(path);
 
   if (isAppCode || request.mode === "navigate") {
     event.respondWith(
@@ -167,7 +168,12 @@ self.addEventListener("fetch", event => {
         .catch(async () => {
           const cache = await caches.open(CACHE_NAME);
           const cached = await cache.match(request);
-          return cached || cache.match(new URL("./index.html", self.registration.scope).href);
+          if (cached) return cached;
+          if (path.endsWith("/version-info.json")) {
+            const bundledVersionFeed = await cache.match(new URL("./version-info.json", self.registration.scope).href);
+            if (bundledVersionFeed) return bundledVersionFeed;
+          }
+          return cache.match(new URL("./index.html", self.registration.scope).href);
         })
     );
     return;

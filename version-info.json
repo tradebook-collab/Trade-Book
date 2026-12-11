@@ -1,0 +1,27 @@
+{
+  "app": "TradeBook",
+  "latestVersion": "1.1.0",
+  "updateUrl": "https://github.com/tradebook-collab/Trade-Book/releases/latest",
+  "releases": [
+    {
+      "version": "1.1.0",
+      "date": "2026-12-11",
+      "title": "Version Update & Change Log Center",
+      "changes": [
+        "Added the Version Update & Change Log Center in Settings.",
+        "Added online version checking and a GitHub update link.",
+        "Added Version History with release dates and a separate What's New page for each version.",
+        "Kept the existing TradeBook data stores and local records unchanged.",
+        "Retained the previously added API Key management and navigation improvements."
+      ]
+    },
+    {
+      "version": "1.0.0",
+      "date": "2026-11-26",
+      "title": "Initial public release",
+      "changes": [
+        "Initial public TradeBook release."
+      ]
+    }
+  ]
+}

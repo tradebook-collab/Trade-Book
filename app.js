@@ -11164,6 +11164,247 @@ function setupApiAccessInteractions(){
 }
 
 /* ==========================================
+   TRADEBOOK VERSION UPDATE & CHANGE LOG CENTER
+   Release metadata is served from version-info.json at the GitHub Pages root.
+   This center never overwrites app files or touches user data.
+========================================== */
+const TRADEBOOK_APP_VERSION = "1.1.0";
+const TRADEBOOK_RELEASES_URL = "https://github.com/tradebook-collab/Trade-Book/releases/latest";
+const TRADEBOOK_VERSION_FALLBACK = {
+  latestVersion: "1.1.0",
+  updateUrl: TRADEBOOK_RELEASES_URL,
+  releases: [
+    {
+      version: "1.1.0",
+      date: "2026-12-11",
+      title: "Version Update & Change Log Center",
+      changes: [
+        "Added the Version Update & Change Log Center.",
+        "Added automatic release-version checking and GitHub update links.",
+        "Added version history with release dates and individual What's New pages.",
+        "Improved API Key management, expiry choices and navigation in the current TradeBook build."
+      ]
+    },
+    {
+      version: "1.0.0",
+      date: "2026-11-26",
+      title: "Initial public release",
+      changes: ["Initial public release of the TradeBook Trading Journal."]
+    }
+  ]
+};
+let versionCenterState = {
+  page: "overview",
+  selectedVersion: "",
+  manifest: TRADEBOOK_VERSION_FALLBACK,
+  feedAvailable: false,
+  checkedAt: ""
+};
+
+function versionCenterCompareVersions(left, right) {
+  const parse = value => String(value || "0").trim().replace(/^v/i, "").split(/[+-]/)[0].split(".").map(part => {
+    const n = Number.parseInt(part, 10);
+    return Number.isFinite(n) ? n : 0;
+  });
+  const a = parse(left), b = parse(right);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const x = a[i] || 0, y = b[i] || 0;
+    if (x > y) return 1;
+    if (x < y) return -1;
+  }
+  return 0;
+}
+
+function versionCenterFormatDate(value) {
+  if (!value) return "Date not available";
+  const raw = String(value).trim();
+  const date = /^\d{4}-\d{2}-\d{2}$/.test(raw) ? new Date(raw + "T00:00:00Z") : new Date(raw);
+  if (Number.isNaN(date.getTime())) return "Date not available";
+  return date.toLocaleDateString(undefined, { day: "2-digit", month: "short", year: "numeric", timeZone: "UTC" });
+}
+
+function versionCenterNormalizeManifest(input) {
+  if (!input || typeof input !== "object") throw new Error("The version information file is invalid.");
+  const latestVersion = String(input.latestVersion || "").trim().replace(/^v/i, "");
+  if (!/^\d+(?:\.\d+){1,3}$/.test(latestVersion)) throw new Error("The version information file has an invalid latestVersion.");
+  const source = Array.isArray(input.releases) ? input.releases : [];
+  const releases = source.filter(item => item && typeof item === "object" && /^v?\d+(?:\.\d+){1,3}$/.test(String(item.version || "")))
+    .map(item => ({
+      version: String(item.version).trim().replace(/^v/i, ""),
+      date: String(item.date || ""),
+      title: String(item.title || "TradeBook update").slice(0, 120),
+      changes: Array.isArray(item.changes) ? item.changes.map(change => String(change).trim().slice(0, 240)).filter(Boolean).slice(0, 30) : []
+    }))
+    .sort((a, b) => versionCenterCompareVersions(b.version, a.version));
+  if (!releases.some(item => item.version === latestVersion)) {
+    throw new Error("The latest version is missing from the release history.");
+  }
+  return { latestVersion, releases, updateUrl: TRADEBOOK_RELEASES_URL };
+}
+
+async function versionCenterLoadManifest() {
+  const url = new URL("./version-info.json", document.baseURI);
+  url.searchParams.set("_", String(Date.now()));
+  const response = await fetch(url.href, { method: "GET", cache: "no-store", credentials: "same-origin" });
+  if (!response.ok) throw new Error(`Version information could not be loaded (${response.status}).`);
+  const data = await response.json();
+  versionCenterState.manifest = versionCenterNormalizeManifest(data);
+  versionCenterState.feedAvailable = true;
+  versionCenterState.checkedAt = new Date().toISOString();
+  return versionCenterState.manifest;
+}
+
+function versionCenterShowPage(page) {
+  versionCenterState.page = page;
+  const pages = {
+    overview: "versionCenterOverviewPage",
+    history: "versionCenterHistoryPage",
+    details: "versionCenterDetailsPage"
+  };
+  Object.entries(pages).forEach(([name, id]) => $(id)?.classList.toggle("hidden", name !== page));
+  const root = $("versionUpdateWorkspace");
+  if (root) root.scrollTop = 0;
+}
+
+function versionCenterRenderOverview() {
+  const current = $("versionCenterCurrentVersion");
+  if (current) current.textContent = "v" + TRADEBOOK_APP_VERSION;
+  const notice = $("versionCenterUpdateNotice");
+  const updateButton = $("versionCenterUpdateNowBtn");
+  const feedStatus = $("versionCenterFeedStatus");
+  const compare = versionCenterCompareVersions(versionCenterState.manifest.latestVersion, TRADEBOOK_APP_VERSION);
+  if (updateButton) updateButton.classList.toggle("hidden", !(versionCenterState.feedAvailable && compare > 0));
+  if (notice) {
+    if (!versionCenterState.feedAvailable) {
+      notice.className = "version-update-notice unavailable";
+      notice.innerHTML = '<span class="version-notice-icon" aria-hidden="true">!</span><div><strong>Could not check for updates</strong><p>Current version information is shown, but the online release feed could not be reached. Check your internet connection and try again.</p></div>';
+    } else if (compare > 0) {
+      notice.className = "version-update-notice available";
+      notice.innerHTML = `<span class="version-notice-icon" aria-hidden="true">↑</span><div><strong>Update Available</strong><p>TradeBook v${safeText(versionCenterState.manifest.latestVersion)} is available. Open the update details to review what's new before downloading it from GitHub.</p></div>`;
+    } else if (compare === 0) {
+      notice.className = "version-update-notice current";
+      notice.innerHTML = '<span class="version-notice-icon" aria-hidden="true">✓</span><div><strong>You are up to date</strong><p>This device is using the latest version listed for TradeBook.</p></div>';
+    } else {
+      notice.className = "version-update-notice current";
+      notice.innerHTML = '<span class="version-notice-icon" aria-hidden="true">✓</span><div><strong>Current build is newer than the release feed</strong><p>The online version information needs to be updated by the repository owner.</p></div>';
+    }
+  }
+  if (feedStatus) feedStatus.textContent = versionCenterState.feedAvailable
+    ? `Release information checked ${versionCenterFormatDate(versionCenterState.checkedAt)}.`
+    : "Release history is using the bundled information until the online feed can be reached.";
+}
+
+function versionCenterRenderHistory() {
+  const host = $("versionCenterHistoryList");
+  if (!host) return;
+  const releases = versionCenterState.manifest.releases || [];
+  if (!releases.length) {
+    host.innerHTML = '<div class="version-empty-state">No version history is available yet.</div>';
+    return;
+  }
+  host.innerHTML = releases.map(release => `<button class="version-history-item" data-version-action="open-details" data-version="${safeText(release.version)}" type="button">
+    <span class="version-history-copy"><strong>v${safeText(release.version)}</strong><small>${safeText(versionCenterFormatDate(release.date))}</small></span>
+    <span class="version-history-arrow" aria-hidden="true">›</span>
+  </button>`).join("");
+}
+
+function versionCenterRenderDetails(version) {
+  const host = $("versionCenterDetailsHost");
+  if (!host) return;
+  const release = (versionCenterState.manifest.releases || []).find(item => item.version === version);
+  if (!release) {
+    host.innerHTML = '<div class="version-empty-state">This version could not be found in the release history.</div>';
+    return;
+  }
+  const isNewer = versionCenterCompareVersions(release.version, TRADEBOOK_APP_VERSION) > 0;
+  const changes = release.changes.length
+    ? release.changes.map(item => `<li><span aria-hidden="true">✓</span><p>${safeText(item)}</p></li>`).join("")
+    : '<li><span aria-hidden="true">•</span><p>No change details were added for this release.</p></li>';
+  host.innerHTML = `<div class="version-subpage-heading">
+      <button class="icon-btn" data-version-action="history" type="button" aria-label="Back to Version History">‹</button>
+      <div><h2>Version Details</h2><p>Release information and changes.</p></div>
+    </div>
+    <div class="version-detail-title"><div><strong>v${safeText(release.version)}</strong><small>${safeText(versionCenterFormatDate(release.date))}</small></div>
+      <span class="version-detail-pill ${isNewer ? "available" : release.version === versionCenterState.manifest.latestVersion ? "latest" : "previous"}">${isNewer ? "Update Available" : release.version === versionCenterState.manifest.latestVersion ? "Current" : "Previous"}</span>
+    </div>
+    <section class="version-whats-new-card"><h3><span aria-hidden="true">✦</span> What's New in v${safeText(release.version)}</h3><ul>${changes}</ul></section>
+    ${isNewer ? '<button class="version-primary-btn" data-version-action="get-update" type="button">Get Update (GitHub) <span aria-hidden="true">↗</span></button>' : ''}`;
+}
+
+async function openVersionUpdateWorkspace() {
+  closeSettings();
+  closeDrawer();
+  $("versionUpdateWorkspace")?.classList.remove("hidden");
+  versionCenterShowPage("overview");
+  versionCenterRenderOverview();
+  try {
+    await versionCenterLoadManifest();
+  } catch (error) {
+    console.warn("TradeBook version feed check failed:", error);
+    versionCenterState.feedAvailable = false;
+  }
+  versionCenterRenderOverview();
+}
+
+function closeVersionUpdateWorkspace() {
+  $("versionUpdateWorkspace")?.classList.add("hidden");
+  versionCenterShowPage("overview");
+  openSettings();
+}
+
+function versionCenterBack() {
+  if (versionCenterState.page === "details") {
+    versionCenterShowPage("history");
+    versionCenterRenderHistory();
+  } else if (versionCenterState.page === "history") {
+    versionCenterShowPage("overview");
+    versionCenterRenderOverview();
+  } else {
+    closeVersionUpdateWorkspace();
+  }
+}
+
+function versionCenterOpenDetails(version) {
+  versionCenterState.selectedVersion = String(version || "");
+  versionCenterRenderDetails(versionCenterState.selectedVersion);
+  versionCenterShowPage("details");
+}
+
+function versionCenterGetUpdate() {
+  // GitHub Pages is static hosting: the button opens the official releases page.
+  // It never overwrites app files or modifies the user's local IndexedDB data.
+  window.location.assign(TRADEBOOK_RELEASES_URL);
+}
+
+function setupVersionCenterInteractions() {
+  if (window.__tradeBookVersionCenterBound) return;
+  window.__tradeBookVersionCenterBound = true;
+  document.addEventListener("click", event => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    const openButton = target.closest("[data-version-center-open]");
+    if (openButton) {
+      event.preventDefault();
+      event.stopPropagation();
+      openVersionUpdateWorkspace();
+      return;
+    }
+    const root = $("versionUpdateWorkspace");
+    const button = target.closest("[data-version-action]");
+    if (!root || !button || !root.contains(button)) return;
+    event.preventDefault();
+    const action = button.dataset.versionAction;
+    if (action === "back") versionCenterBack();
+    else if (action === "history") {
+      versionCenterRenderHistory();
+      versionCenterShowPage("history");
+    } else if (action === "open-details") versionCenterOpenDetails(button.dataset.version);
+    else if (action === "update-details") versionCenterOpenDetails(versionCenterState.manifest.latestVersion);
+    else if (action === "get-update") versionCenterGetUpdate();
+  }, true);
+}
+
+/* ==========================================
    TRADEBOOK ACCOUNT + APPLICATION BOOT
 ========================================== */
 let tradeBookAuthUser = null;
@@ -13826,6 +14067,8 @@ setupPWAInstall();
 // Start authentication once. Login requires password + email OTP; first-time sign-up
 // continues to use its existing email-verification step.
 function startTradeBookInterface(){
+  // Bind standalone update-center navigation before optional startup modules.
+  try{setupVersionCenterInteractions();}catch(error){console.error("Could not initialize Version Update Center controls:",error);}
   // Bind API Key controls first and independently from optional startup tasks.
   // A later auth/navigation initialization error must not disable page buttons.
   try{setupApiAccessInteractions();}catch(error){console.error("Could not initialize API Key controls:",error);}

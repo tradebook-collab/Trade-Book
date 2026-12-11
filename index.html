@@ -25,7 +25,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261211-api-key-final-v1">
+  <link rel="stylesheet" href="style.css?v=20261211-version-center-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -223,6 +223,12 @@
         </span>
         <span class="api-access-settings-copy">API Key</span><i>›</i>
       </button>
+      <button class="settings-row version-center-settings-row" data-version-center-open type="button">
+        <span class="settings-row-icon version-center-settings-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><path d="M20 7v5h-5"></path><path d="M4.8 9A7.5 7.5 0 0 1 18 6l2 1"></path><path d="M4 17v-5h5"></path><path d="M19.2 15A7.5 7.5 0 0 1 6 18l-2-1"></path></svg>
+        </span>
+        <span>Version Update &amp; Change Log</span><i>›</i>
+      </button>
       <button id="logoutBtn" class="settings-row logout-row"><span>Logout</span><i>⇥</i></button>
       <button id="deleteAccountBtn" class="settings-row delete-row"><span>Delete Account</span><i>⌫</i></button>
     </div>
@@ -303,6 +309,42 @@
         <div class="api-revoke-key-name">Key Name: <strong id="apiRevokeKeyName">—</strong></div>
         <p id="apiRevokeError" class="api-inline-error" role="alert"></p>
         <div class="api-button-row"><button class="api-secondary-btn" data-api-action="view-keys" type="button">Cancel</button><button id="apiConfirmRevokeBtn" class="api-danger-btn" data-api-action="confirm-revoke" type="button">Revoke</button></div>
+      </section>
+    </div>
+  </section>
+
+  <section id="versionUpdateWorkspace" class="version-center-workspace hidden" aria-label="Version Update and Change Log Center">
+    <header class="version-center-header">
+      <button class="icon-btn" data-version-action="back" type="button" aria-label="Back">‹</button>
+      <div class="version-center-brand"><strong>TradeBook</strong><span>Version Update &amp; Change Log</span></div>
+    </header>
+    <div class="version-center-content">
+      <section id="versionCenterOverviewPage" class="version-center-page">
+        <div class="version-center-heading">
+          <span class="version-center-heading-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 7v5h-5"></path><path d="M4.8 9A7.5 7.5 0 0 1 18 6l2 1"></path><path d="M4 17v-5h5"></path><path d="M19.2 15A7.5 7.5 0 0 1 6 18l-2-1"></path></svg></span>
+          <div><h2>Version Update &amp; Change Log</h2><p>Check your current version, get updates and review what's new.</p></div>
+        </div>
+        <article class="version-current-card">
+          <span>Current Version</span>
+          <strong id="versionCenterCurrentVersion">v1.1.0</strong>
+          <small>Installed on this device</small>
+        </article>
+        <div id="versionCenterUpdateNotice" class="version-update-notice" role="status" aria-live="polite">
+          <span class="version-notice-icon" aria-hidden="true">↻</span>
+          <div><strong>Checking for updates…</strong><p>Checking the TradeBook release information.</p></div>
+        </div>
+        <button id="versionCenterUpdateNowBtn" class="version-primary-btn hidden" data-version-action="update-details" type="button">Update Now <span aria-hidden="true">›</span></button>
+        <button class="version-secondary-btn" data-version-action="history" type="button"><span aria-hidden="true">◷</span> Version History <span>›</span></button>
+        <p id="versionCenterFeedStatus" class="version-feed-status" role="status" aria-live="polite"></p>
+      </section>
+
+      <section id="versionCenterHistoryPage" class="version-center-page hidden">
+        <div class="version-subpage-heading"><div><h2>Version History</h2><p>Released TradeBook versions and their update dates.</p></div></div>
+        <div id="versionCenterHistoryList" class="version-history-list"><div class="version-empty-state">Loading version history…</div></div>
+      </section>
+
+      <section id="versionCenterDetailsPage" class="version-center-page hidden">
+        <div id="versionCenterDetailsHost"><div class="version-empty-state">Select a version to view its changes.</div></div>
       </section>
     </div>
   </section>
@@ -1448,7 +1490,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261211-api-key-navigation-v2"></script>
+  <script src="app.js?v=20261211-version-center-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1616,7 +1658,7 @@
   <script>
     if ("serviceWorker" in navigator) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./service-worker.js?v=20261210-custom-dashboard-v1", { scope: "./" })
+        navigator.serviceWorker.register("./service-worker.js?v=20261211-version-center-v1", { scope: "./" })
           .catch(err => console.warn("TradeBook service worker registration failed:", err));
       });
     }
