@@ -25,7 +25,7 @@
   <link rel="icon" type="image/png" sizes="64x64" href="favicon-64.png">
   <link rel="apple-touch-icon" sizes="192x192" href="icon-192.png">
   <title>TradeBook</title>
-  <link rel="stylesheet" href="style.css?v=20261211-api-access-v2">
+  <link rel="stylesheet" href="style.css?v=20261211-api-key-final-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -191,7 +191,7 @@
   </div>
   <div id="drawerBackdrop" class="drawer-backdrop hidden"></div>
   <div id="accountSettingsModal" class="account-settings hidden">
-    <div class="settings-card"><div class="settings-header"><button id="closeSettingsBtn" class="icon-btn">‹</button><h2>Settings</h2></div>
+    <div class="settings-card" id="settingsMainCard"><div class="settings-header"><button id="closeSettingsBtn" class="icon-btn">‹</button><h2>Settings</h2></div>
       <div class="settings-profile">
         <div class="profile-avatar-wrap">
           <div class="drawer-avatar" id="settingsAvatar">E</div>
@@ -201,10 +201,6 @@
       </div>
       <button class="settings-row" data-settings-action="username"><span>Username</span><b id="settingsUsername">email</b><i>›</i></button>
       <button class="settings-row" data-settings-action="password"><span>Password</span><b>••••••••</b><i>›</i></button>
-      <div id="passwordOptions" class="settings-subpanel hidden">
-        <button class="settings-row" data-settings-action="change-password"><span>Change Password</span><i>›</i></button>
-        <button class="settings-row" data-settings-action="forgot-password"><span>Forgot Password?</span><i>›</i></button>
-      </div>
       <button class="settings-row export-import-settings-row" data-settings-action="export-import">
         <span class="settings-row-icon export-import-combined-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24"><path d="M7 19V5m0 0L3.8 8.2M7 5l3.2 3.2"/><path d="M17 5v14m0 0 3.2-3.2M17 19l-3.2-3.2"/></svg>
@@ -219,80 +215,94 @@
         <span class="settings-row-icon custom-dashboard-settings-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24"><rect x="3" y="3" width="8" height="8" rx="1.5"></rect><rect x="13" y="3" width="8" height="5" rx="1.2"></rect><rect x="13" y="10" width="8" height="11" rx="1.5"></rect><rect x="3" y="13" width="8" height="8" rx="1.5"></rect></svg>
         </span>
-        <span class="custom-dashboard-settings-copy">Edit Dashboard<small>Customize Intraday, Swing &amp; Long-Term</small></span><i>›</i>
+        <span class="custom-dashboard-settings-copy">Edit Dashboard</span><i>›</i>
       </button>
       <button class="settings-row api-access-settings-row" data-settings-action="api-access" type="button">
-        <span class="settings-row-icon api-access-settings-icon" aria-hidden="true">⌘</span>
-        <span class="api-access-settings-copy">API Access<small>Create and manage read-only API keys</small></span><i>›</i>
+        <span class="settings-row-icon api-access-settings-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9 2 2-2 2 1 1-2 2-1-1-2 2"></path></svg>
+        </span>
+        <span class="api-access-settings-copy">API Key</span><i>›</i>
       </button>
       <button id="logoutBtn" class="settings-row logout-row"><span>Logout</span><i>⇥</i></button>
       <button id="deleteAccountBtn" class="settings-row delete-row"><span>Delete Account</span><i>⌫</i></button>
     </div>
+    <div id="passwordSettingsCard" class="settings-card hidden" aria-label="Password settings">
+      <div class="settings-header"><button id="passwordSettingsBackBtn" class="icon-btn" type="button" aria-label="Back to Settings">‹</button><h2>Password</h2></div>
+      <button class="settings-row" data-settings-action="change-password" type="button"><span>Change Password</span><i>›</i></button>
+      <button class="settings-row" data-settings-action="forgot-password" type="button"><span>Forgot Password?</span><i>›</i></button>
+    </div>
   </div>
 
 
-  <section id="apiAccessWorkspace" class="api-access-workspace hidden" aria-label="API Access">
+  <section id="apiAccessWorkspace" class="api-access-workspace hidden" aria-label="API Key">
     <header class="api-access-header">
       <button class="icon-btn" data-api-action="back-settings" type="button" aria-label="Back to Settings">‹</button>
       <div class="api-access-brand"><strong>TradeBook</strong><span>Secure Data API</span></div>
     </header>
     <div class="api-access-content">
       <section id="apiAccessOverviewPage" class="api-access-page">
-        <div class="api-access-page-heading"><div><h2>API Access</h2><p>Secure, read-only access to your TradeBook data.</p></div><span class="api-code-icon">&lt;/&gt;</span></div>
-        <div class="api-access-status-grid">
-          <article class="api-access-stat"><span>API Service</span><strong id="apiAccessServiceStatus" class="api-status-pill pending">Checking…</strong></article>
-          <article class="api-access-stat"><span>Active Keys</span><strong id="apiAccessActiveKeyCount">—</strong></article>
+        <div class="api-access-page-heading">
+          <div class="api-key-title"><span class="api-key-large-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9 2 2-2 2 1 1-2 2-1-1-2 2"></path></svg></span><div><h2>API Key</h2><p>Create and manage read-only API keys for your TradeBook data.</p></div></div>
         </div>
-        <div id="apiAccessNotice" class="api-access-notice" role="status" aria-live="polite">Connect to the secure API service to manage keys.</div>
-        <button class="api-primary-btn" data-api-action="open-create" type="button"><span aria-hidden="true">＋</span> Create API Key</button>
-        <div class="api-access-section-heading"><h3>Your API Keys</h3><button class="api-text-btn" data-api-action="refresh" type="button">Refresh</button></div>
-        <div id="apiAccessKeyList" class="api-key-list"><div class="api-empty-state">Loading API keys…</div></div>
-        <button class="api-secondary-btn" data-api-action="activity" type="button">View API Activity Log <span>›</span></button>
-        <div class="api-readonly-note"><strong>Read-only access</strong><p>API keys can read only the data and sections you allow. Creating, editing or deleting TradeBook records through this API is not supported.</p></div>
+        <div class="api-access-status-grid">
+          <article class="api-access-stat api-service-stat">
+            <span class="api-service-key-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9 2 2-2 2 1 1-2 2-1-1-2 2"></path></svg></span>
+            <span>API Service</span>
+            <strong id="apiAccessServiceStatus" class="api-status-pill pending">Checking…</strong>
+          </article>
+        </div>
+        <section id="apiAccessAutoSyncCard" class="api-auto-sync-card" aria-live="polite">
+          <div class="api-auto-sync-heading"><span class="api-auto-sync-icon" aria-hidden="true">↻</span><strong>Auto Sync</strong><span id="apiAccessAutoSyncState" class="api-auto-sync-state">Ready</span></div>
+          <p>Your trades, reports, broker data, custom fields, corporate actions, activities and trade history are synced automatically when you open this page and before a new API key is created. Your local records are not deleted.</p>
+          <small id="apiAccessCloudSyncStatus" class="api-small-muted" role="status" aria-live="polite">Cloud data has not been synced on this visit.</small>
+        </section>
+        <button class="api-primary-btn" data-api-action="open-create" type="button"><span aria-hidden="true">⌁</span> Create API Key</button>
+        <button class="api-secondary-btn api-view-keys-btn" data-api-action="view-keys" type="button"><span class="api-inline-key-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9 2 2-2 2 1 1-2 2-1-1-2 2"></path></svg></span> View API Keys <span>›</span></button>
+        <button class="api-secondary-btn api-howto-btn" data-api-action="how-to-use" type="button"><span aria-hidden="true">▣</span> How to Use API Key <small>Future Update</small><span>›</span></button>
+        <div class="api-readonly-note"><strong>Read-only access</strong><p>API keys can read only TradeBook data. Creating, editing or deleting TradeBook records through this API is not supported.</p></div>
       </section>
 
       <section id="apiAccessCreatePage" class="api-access-page hidden">
-        <div class="api-access-page-heading"><div><h2>Create API Key</h2><p>Give each connected app its own key.</p></div></div>
+        <div class="api-subpage-heading"><button class="icon-btn" data-api-action="overview" type="button" aria-label="Back to API Key">‹</button><div><h2>Create API Key</h2><p>Your current TradeBook sign-in is used automatically. Records sync before the key is created.</p></div></div>
         <form id="apiAccessCreateForm" novalidate>
           <label class="api-field-label" for="apiKeyName">Key Name</label>
-          <input id="apiKeyName" name="name" class="api-text-input" type="text" maxlength="48" placeholder="e.g., Analysis App" autocomplete="off" required>
-          <div class="api-access-section-heading"><h3>Permissions (Read-Only)</h3><span class="api-small-muted">Select access</span></div>
-          <label class="api-scope-option"><input type="checkbox" name="scope" value="trades" checked><span><strong>Trades</strong><small>Read your trade records and P&amp;L.</small></span></label>
-          <label class="api-scope-option"><input type="checkbox" name="scope" value="reports" checked><span><strong>Reports</strong><small>Read saved reports and summaries.</small></span></label>
-          <label class="api-scope-option"><input type="checkbox" name="scope" value="brokerData"><span><strong>Broker Data</strong><small>Read broker sheet records.</small></span></label>
-          <label class="api-scope-option"><input type="checkbox" name="scope" value="accountSummary"><span><strong>Account Summary</strong><small>Read high-level account totals.</small></span></label>
-          <div class="api-readonly-note"><strong>Read-only permissions</strong><p>There is no write permission. An external app cannot create, update or delete your TradeBook data.</p></div>
-          <label class="api-field-label" for="apiKeyRateLimit">Rate Limit</label>
-          <select id="apiKeyRateLimit" class="api-text-input" name="requestLimit"><option value="120" selected>120 requests per minute</option><option value="60">60 requests per minute</option><option value="30">30 requests per minute</option><option value="10">10 requests per minute</option></select>
+          <input id="apiKeyName" name="name" class="api-text-input" type="text" maxlength="48" placeholder="e.g., My Trading App" autocomplete="off" required>
+          <label class="api-field-label" for="apiKeyExpiry">Expiry (Valid for)</label>
+          <select id="apiKeyExpiry" class="api-text-input" name="expiry" required>
+            <option value="6m" selected>6 Months</option>
+            <option value="3m">3 Months</option>
+            <option value="1m">1 Month</option>
+            <option value="1w">1 Week</option>
+            <option value="1d">1 Day</option>
+            <option value="24h">24 Hours</option>
+            <option value="6h">6 Hours</option>
+            <option value="3h">3 Hours</option>
+            <option value="1h">1 Hour</option>
+          </select>
+          <div class="api-create-sync-note">All available TradeBook record categories are included with read-only access.</div>
+          <p id="apiCreateSyncStatus" class="api-small-muted" role="status" aria-live="polite"></p>
           <p id="apiCreateError" class="api-inline-error" role="alert"></p>
           <button id="apiCreateSubmitBtn" class="api-primary-btn" type="submit">Create Key</button>
           <button class="api-secondary-btn" data-api-action="overview" type="button">Cancel</button>
         </form>
       </section>
 
-      <section id="apiAccessRevealPage" class="api-access-page hidden">
-        <div class="api-reveal-icon">✓</div><h2 class="api-center-heading">API Key Created</h2>
-        <p class="api-center-copy">Your new API key is ready. Copy it now and store it securely. It will not be shown again.</p>
-        <div class="api-one-time-warning">⚠ Copy now — this key will not be displayed again.</div>
-        <label class="api-field-label" for="apiCreatedSecret">Your API Key</label>
-        <div class="api-secret-row"><input id="apiCreatedSecret" class="api-text-input" type="text" readonly autocomplete="off" spellcheck="false"><button class="api-copy-btn" data-api-action="copy-secret" type="button">Copy</button></div>
-        <div class="api-readonly-note"><strong>Next Steps</strong><ol><li>Copy and store the API key securely.</li><li>Use it as a Bearer token when accessing the TradeBook Data API.</li><li>You can revoke this key anytime from API Access.</li></ol></div>
-        <button class="api-primary-btn" data-api-action="finish-create" type="button">Done</button>
+      <section id="apiAccessKeysPage" class="api-access-page hidden">
+        <div class="api-subpage-heading"><button class="icon-btn" data-api-action="overview" type="button" aria-label="Back to API Key">‹</button><div><h2>API Keys</h2><p>View, copy, regenerate or revoke your keys.</p></div><button class="api-text-btn" data-api-action="refresh-keys" type="button">Refresh</button></div>
+        <div id="apiAccessKeyList" class="api-key-list"><div class="api-empty-state">Loading API keys…</div></div>
+      </section>
+
+      <section id="apiAccessHowToPage" class="api-access-page hidden">
+        <div class="api-subpage-heading"><button class="icon-btn" data-api-action="overview" type="button" aria-label="Back to API Key">‹</button><div><h2>How to Use API Key</h2></div></div>
+        <div class="api-future-update-panel"><span aria-hidden="true">🚀</span><strong>Future Update</strong><p>API usage guide, endpoints and examples will be available in a future update.</p></div>
       </section>
 
       <section id="apiAccessRevokePage" class="api-access-page hidden">
-        <div class="api-revoke-icon">⌫</div><h2 class="api-center-heading">Revoke API Key?</h2>
+        <div class="api-subpage-heading"><button class="icon-btn" data-api-action="view-keys" type="button" aria-label="Back to API Keys">‹</button><div><h2>Revoke API Key?</h2></div></div>
         <p class="api-center-copy">Connected apps using this key will lose access to your data immediately. This action cannot be undone.</p>
         <div class="api-revoke-key-name">Key Name: <strong id="apiRevokeKeyName">—</strong></div>
         <p id="apiRevokeError" class="api-inline-error" role="alert"></p>
-        <div class="api-button-row"><button class="api-secondary-btn" data-api-action="overview" type="button">Cancel</button><button id="apiConfirmRevokeBtn" class="api-danger-btn" data-api-action="confirm-revoke" type="button">Revoke Key</button></div>
-      </section>
-
-      <section id="apiAccessActivityPage" class="api-access-page hidden">
-        <div class="api-access-page-heading"><div><h2>API Activity Log</h2><p>View usage and activity for your API keys.</p></div></div>
-        <div class="api-activity-filters"><select id="apiActivityKeyFilter" class="api-text-input"><option value="all">All Keys</option></select><select id="apiActivityDateFilter" class="api-text-input"><option value="7">Last 7 Days</option><option value="30">Last 30 Days</option><option value="all">Latest 100 Events</option></select></div>
-        <div id="apiActivityList" class="api-activity-list"><div class="api-empty-state">Loading activity…</div></div>
-        <button class="api-secondary-btn" data-api-action="overview" type="button">‹ Back to API Access</button>
+        <div class="api-button-row"><button class="api-secondary-btn" data-api-action="view-keys" type="button">Cancel</button><button id="apiConfirmRevokeBtn" class="api-danger-btn" data-api-action="confirm-revoke" type="button">Revoke</button></div>
       </section>
     </div>
   </section>
@@ -420,7 +430,6 @@
   <section id="exportImportWorkspace" class="export-import-workspace hidden" aria-label="Export and Import">
     <div class="export-import-app-header">
       <div class="export-import-brand"><img src="icon-192.png" alt="TradeBook"><div><strong>TradeBook</strong><span>Trading Journal</span></div></div>
-      <span class="export-import-bell" aria-hidden="true">🔔</span>
     </div>
 
     <section id="exportImportHomePage" class="export-import-page">
@@ -1439,7 +1448,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261211-api-access-v1"></script>
+  <script src="app.js?v=20261211-api-key-final-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE

@@ -1021,15 +1021,23 @@ function hideTradeBookHome(){
 
 function syncTopbarNavigation(isHome){
   const homeBtn = $("newTradeBtn");
+  const onCustomDashboard = Boolean($("customDashboardWorkspace") && !$("customDashboardWorkspace").classList.contains("hidden"));
   if(homeBtn){
-    homeBtn.textContent = "Home";
-    homeBtn.setAttribute("aria-label", "Home");
-    homeBtn.title = "Go to Home";
-    homeBtn.classList.toggle("hidden", Boolean(isHome));
+    if(onCustomDashboard){
+      homeBtn.textContent = "‹";
+      homeBtn.setAttribute("aria-label", "Back");
+      homeBtn.title = "Back";
+      homeBtn.classList.add("cdb-topbar-back");
+      homeBtn.classList.remove("hidden");
+    }else{
+      homeBtn.textContent = "Home";
+      homeBtn.setAttribute("aria-label", "Home");
+      homeBtn.title = "Go to Home";
+      homeBtn.classList.remove("cdb-topbar-back");
+      homeBtn.classList.toggle("hidden", Boolean(isHome));
+    }
   }
   // The hamburger and notification bell belong only on the Home page.
-  // Other top-level pages use the Home button; contextual Back arrows are
-  // rendered only inside child/sub-pages.
   $("openDrawerBtn")?.classList.toggle("hidden", !isHome);
   $("notificationBtn")?.classList.toggle("hidden", !isHome);
 }
@@ -2831,8 +2839,23 @@ function customDashboardOpen(){
   customDashboardRender();
   window.scrollTo({top:0,behavior:"auto"});
 }
+function customDashboardTopbarBack(){
+  if(customDashboardState.page==="preview"){
+    customDashboardState.page="editor";
+    customDashboardRender();
+    return;
+  }
+  if(customDashboardState.page==="editor"){
+    customDashboardState.page="types";
+    customDashboardState.draft=null;
+    customDashboardRender();
+    return;
+  }
+  customDashboardCloseToSettings();
+}
 function customDashboardCloseToSettings(){
   $("customDashboardWorkspace")?.classList.add("hidden");
+  syncTopbarNavigation(false);
   const previous=customDashboardState.returnView;
   if(previous?.wasHome){
     showTradeBookHome();
@@ -10810,19 +10833,21 @@ async function startApp() {
 }
 
 /* ==========================================
-   TRADEBOOK READ-ONLY API ACCESS
-   Isolated from local trading data and IndexedDB.
+   TRADEBOOK READ-ONLY API KEY ACCESS
+   Uses the current Firebase session; no extra sign-in prompt.
 ========================================== */
 const TRADEBOOK_DATA_API_BASE = String(window.TRADEBOOK_DATA_API_BASE || "https://tradebook-data-api.tradebook2009.workers.dev").replace(/\/$/, "");
 let apiAccessKeysCache = [];
-let apiAccessActivityCache = [];
 let apiAccessPendingRevokeId = "";
-let apiAccessCreatedSecret = "";
+const apiAccessSecrets = new Map();
+
+const TRADEBOOK_SYNC_DATASETS = ["trades","reports","brokerData","fields","corporateActions","tradeActivities","tradeHistory"];
+const TRADEBOOK_API_DEFAULT_SCOPES = ["trades","reports","brokerData","fields","corporateActions","tradeActivities","tradeHistory","accountSummary"];
 
 function apiAccessShowPage(page){
   const pages={
-    overview:"apiAccessOverviewPage", create:"apiAccessCreatePage", reveal:"apiAccessRevealPage",
-    revoke:"apiAccessRevokePage", activity:"apiAccessActivityPage"
+    overview:"apiAccessOverviewPage", create:"apiAccessCreatePage",
+    keys:"apiAccessKeysPage", howto:"apiAccessHowToPage", revoke:"apiAccessRevokePage"
   };
   Object.entries(pages).forEach(([name,id])=>$(id)?.classList.toggle("hidden",name!==page));
   const root=$("apiAccessWorkspace");
@@ -10831,7 +10856,8 @@ function apiAccessShowPage(page){
 
 async function apiAccessRequest(path,options={}){
   const user=auth?.currentUser || tradeBookAuthUser;
-  if(!user) throw new Error("Sign in to your TradeBook account before managing API keys.");
+  if(!user) throw new Error("Your TradeBook session is not active. Return to TradeBook and sign in again.");
+  // Firebase automatically refreshes an expired ID token for an already signed-in user.
   const token=await user.getIdToken();
   const headers={"authorization":`Bearer ${token}`,"accept":"application/json",...(options.body?{"content-type":"application/json"}:{})};
   let response;
@@ -10841,7 +10867,7 @@ async function apiAccessRequest(path,options={}){
       cache:"no-store",credentials:"omit",redirect:"error"
     });
   }catch(error){
-    throw new Error("Could not connect to the TradeBook API service. The Cloudflare Worker must be deployed and configured first.");
+    throw new Error("Could not connect to the TradeBook API service. Check the Cloudflare Worker and internet connection.");
   }
   let data={};
   try{data=await response.json();}catch(_){throw new Error("The API service returned an invalid response.");}
@@ -10850,7 +10876,7 @@ async function apiAccessRequest(path,options={}){
 }
 
 function apiAccessFormatDate(value){
-  if(!value) return "Never";
+  if(!value) return "—";
   const date=new Date(value);
   if(Number.isNaN(date.getTime())) return "—";
   return date.toLocaleString(undefined,{day:"2-digit",month:"short",year:"numeric",hour:"2-digit",minute:"2-digit"});
@@ -10860,23 +10886,34 @@ function apiAccessRenderKeys(){
   const host=$("apiAccessKeyList");
   if(!host) return;
   const keys=apiAccessKeysCache;
-  const active=keys.filter(key=>key.status==="active").length;
-  if($("apiAccessActiveKeyCount")) $("apiAccessActiveKeyCount").textContent=String(active);
-  if(!keys.length){host.innerHTML='<div class="api-empty-state">No API keys yet. Create a key to connect an external app.</div>';return;}
+  if(!keys.length){
+    host.innerHTML='<div class="api-empty-state">No API keys yet. Create your first key to get started.</div>';
+    return;
+  }
   host.innerHTML=keys.map(key=>{
-    const scopes=(key.scopes||[]).map(scope=>({brokerData:"Broker Data",accountSummary:"Account Summary",trades:"Trades",reports:"Reports"}[scope]||scope)).join(", ");
     const active=key.status==="active";
-    return `<article class="api-key-card">
-      <div class="api-key-card-top"><strong>${safeText(key.name)}</strong><span class="api-status-pill ${active?"active":"revoked"}">${active?"Active":"Revoked"}</span></div>
-      <code>${safeText(key.prefix||"tbk_live_••••••")}</code>
-      <p>Permissions: ${safeText(scopes||"None")}</p>
-      <small>Last used: ${safeText(apiAccessFormatDate(key.lastUsedAt))}</small>
-      ${active?`<button class="api-key-revoke-link" data-api-action="revoke" data-key-id="${safeText(key.id)}" data-key-name="${safeText(key.name)}" type="button">Revoke key</button>`:"<small class=\"api-revoked-label\">Access revoked</small>"}
+    const expired=key.status==="expired";
+    const statusLabel=active?"Active":expired?"Expired":"Revoked";
+    const prefix=String(key.prefix||"tbk_live_••••••");
+    const secret=apiAccessSecrets.get(String(key.id))||"";
+    const displayed=secret||prefix;
+    const copyHint=secret?"Copy API key":"The full key is not stored after this session. Regenerate to get a new copyable key.";
+    const scopes=(key.scopes||[]).map(scope=>({
+      brokerData:"Broker Data",accountSummary:"Account Summary",trades:"Trades",reports:"Reports",
+      fields:"Custom Fields",corporateActions:"Corporate Actions",tradeActivities:"Activities",tradeHistory:"Trade History"
+    }[scope]||scope)).join(", ");
+    return `<article class="api-key-card" data-key-id="${safeText(key.id)}">
+      <div class="api-key-card-top"><strong>${safeText(key.name)}</strong><span class="api-status-pill ${active?"active":expired?"pending":"revoked"}">${statusLabel}</span></div>
+      <div class="api-key-secret-line"><code title="${secret?"One-time visible API key":"Masked key prefix"}">${safeText(displayed)}</code><button class="api-copy-icon-btn" data-api-action="copy-key" data-key-id="${safeText(key.id)}" type="button" aria-label="${copyHint}" title="${copyHint}"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"></path></svg></button></div>
+      <div class="api-key-actions">
+        <button class="api-regenerate-btn" data-api-action="regenerate" data-key-id="${safeText(key.id)}" data-key-name="${safeText(key.name)}" type="button" ${active?"":"disabled"}><span aria-hidden="true">↻</span> Regenerate</button>
+        <button class="api-revoke-btn" data-api-action="revoke" data-key-id="${safeText(key.id)}" data-key-name="${safeText(key.name)}" type="button" ${active?"":"disabled"}><span aria-hidden="true">▣</span> Revoke</button>
+      </div>
+      <div class="api-key-dates"><small>Created: ${safeText(apiAccessFormatDate(key.createdAt))}</small><small>Expires: ${safeText(apiAccessFormatDate(key.expiresAt))}</small></div>
+      ${scopes?`<small class="api-key-scopes">${safeText(scopes)}</small>`:""}
     </article>`;
   }).join("");
 }
-
-const TRADEBOOK_SYNC_DATASETS = ["trades","reports","brokerData","fields","corporateActions","tradeActivities","tradeHistory"];
 
 function apiSyncStableRecord(record, fallbackId){
   if(record && typeof record === "object" && !Array.isArray(record)){
@@ -10889,23 +10926,23 @@ function apiSyncStableRecord(record, fallbackId){
 function apiSyncRecordsForDataset(backup, dataset){
   const source = backup?.[dataset];
   if(Array.isArray(source)) return source.map((record,index)=>apiSyncStableRecord(record,`${dataset}-${index+1}`));
-  if(source && typeof source === "object"){
-    const rows=[];
-    Object.entries(source).forEach(([key,value])=>{
-      if(Array.isArray(value)) value.forEach((record,index)=>rows.push(apiSyncStableRecord(record,`${key}-${index+1}`)));
-      else rows.push(apiSyncStableRecord(value,key));
-    });
-    return rows;
-  }
+  if(source && typeof source === "object") return Object.entries(source).map(([key,value])=>apiSyncStableRecord(value,key));
   return [];
 }
 
-async function apiAccessRunCloudSync(button){
-  if(!(auth?.currentUser || tradeBookAuthUser)) throw new Error("Sign in before starting Cloud Sync.");
-  if(button){button.disabled=true;button.textContent="Preparing backup…";}
+function apiAccessSetAutoSyncState(state,message){
+  const pill=$("apiAccessAutoSyncState");
+  const status=$("apiAccessCloudSyncStatus");
+  if(pill){pill.textContent=state;pill.className=`api-auto-sync-state ${state==="Synced"?"success":state==="Syncing…"?"working":state==="Error"?"error":""}`;}
+  if(status) status.textContent=message||"";
+}
+
+async function apiAccessRunCloudSync(){
+  if(!(auth?.currentUser || tradeBookAuthUser)) throw new Error("Your TradeBook session is not active. Sign in again and retry.");
   let syncId="";
+  apiAccessSetAutoSyncState("Syncing…","Preparing your latest local TradeBook records…");
   try{
-    // Reuse the app's validated backup builder; this reads existing app data and does not clear IndexedDB.
+    // Build from the app's existing backup snapshot. This reads local records and does not clear IndexedDB.
     const backup=await createDriveBackupData();
     const datasets={};
     TRADEBOOK_SYNC_DATASETS.forEach(name=>datasets[name]=apiSyncRecordsForDataset(backup,name));
@@ -10922,12 +10959,12 @@ async function apiAccessRunCloudSync(button){
     syncId=started.syncId;
     let completed=0;
     for(const [dataset,rows] of Object.entries(datasets)){
-      let chunk=[], chunkBytes=120;
+      let chunk=[],chunkBytes=120;
       const sendChunk=async()=>{
         if(!chunk.length)return;
         await apiAccessRequest("/api/sync/chunk",{method:"POST",body:{syncId,dataset,records:chunk}});
         completed+=chunk.length;
-        if(button) button.textContent=`Syncing… ${completed}/${total}`;
+        apiAccessSetAutoSyncState("Syncing…",`Uploading records… ${completed}/${total}`);
         chunk=[];chunkBytes=120;
       };
       for(const row of rows){
@@ -10938,97 +10975,43 @@ async function apiAccessRunCloudSync(button){
       await sendChunk();
     }
     const result=await apiAccessRequest("/api/sync/complete",{method:"POST",body:{syncId}});
-    if($("apiAccessCloudSyncStatus")) $("apiAccessCloudSyncStatus").textContent=`Last sync: ${apiAccessFormatDate(result.completedAt)} · ${total} records`;
-    if($("apiAccessNotice")) $("apiAccessNotice").textContent=`Cloud Sync completed. ${total} records are now available to your read-only API keys.`;
-    showToast(`Cloud Sync completed: ${total} records uploaded.`);
-    return result;
+    apiAccessSetAutoSyncState("Synced",`Last sync: ${apiAccessFormatDate(result.completedAt)} · ${total} records`);
+    return {...result,totalRecords:total};
   }catch(error){
     if(syncId){try{await apiAccessRequest("/api/sync/abort",{method:"POST",body:{syncId}});}catch(abortError){console.warn("Could not close incomplete Cloud Sync session:",abortError);}}
+    apiAccessSetAutoSyncState("Error",`Auto Sync failed: ${error.message||"Unknown error"}`);
     throw error;
-  }finally{
-    if(button){button.disabled=false;button.textContent="Sync Now";}
   }
 }
 
-async function apiAccessHandleCloudSync(button){
-  const status=$("apiAccessCloudSyncStatus");
-  if(status) status.textContent="Preparing local data…";
-  try{await apiAccessRunCloudSync(button);}
-  catch(error){if(status)status.textContent=`Sync not completed: ${error.message||"Unknown error"}`;showToast(error.message||"Cloud Sync failed.");}
-}
-
-function apiAccessEnsureCloudSyncUI(){
-  const notice=$("apiAccessNotice");
-  if(!notice || $("apiAccessCloudSyncCard")) return;
-  const card=document.createElement("section");
-  card.id="apiAccessCloudSyncCard";
-  card.className="api-readonly-note";
-  card.style.margin="14px 0";
-  card.innerHTML='<strong>Cloud Sync</strong><p>Upload a verified snapshot of your trades, reports, broker data, custom fields, corporate actions, activities and trade history. Your local records are not deleted.</p><button id="apiAccessCloudSyncButton" class="api-primary-btn" type="button">Sync Now</button><small id="apiAccessCloudSyncStatus" class="api-small-muted" role="status" aria-live="polite">Cloud data has not been checked on this device.</small>';
-  notice.insertAdjacentElement("afterend",card);
-  $("apiAccessCloudSyncButton")?.addEventListener("click",event=>apiAccessHandleCloudSync(event.currentTarget));
-}
-
-async function apiAccessLoadOverview(){
-  apiAccessEnsureCloudSyncUI();
-  const notice=$("apiAccessNotice"), status=$("apiAccessServiceStatus"), list=$("apiAccessKeyList");
-  if(list) list.innerHTML='<div class="api-empty-state">Loading API keys…</div>';
+async function apiAccessLoadOverview(options={}){
+  const status=$("apiAccessServiceStatus");
   if(status){status.textContent="Checking…";status.className="api-status-pill pending";}
+  try{
+    await apiAccessRequest("/api/keys");
+    if(status){status.textContent="Connected";status.className="api-status-pill active";}
+    if(options.autoSync){
+      try{await apiAccessRunCloudSync();}
+      catch(error){console.warn("Automatic API data sync failed:",error);}
+    }
+  }catch(error){
+    if(status){status.textContent="Not Connected";status.className="api-status-pill revoked";}
+    apiAccessSetAutoSyncState("Error","Cloud data is not synced. Check the API service connection.");
+    showToast(error.message||"API service is not connected.");
+  }
+}
+
+async function apiAccessLoadKeys(){
+  const host=$("apiAccessKeyList");
+  if(host)host.innerHTML='<div class="api-empty-state">Loading API keys…</div>';
   try{
     const result=await apiAccessRequest("/api/keys");
     apiAccessKeysCache=Array.isArray(result.keys)?result.keys:[];
     apiAccessRenderKeys();
-    if(status){status.textContent="Connected";status.className="api-status-pill active";}
-    if(notice) notice.textContent="API service connected. Trading records will be available through the read-only endpoints after cloud data sync is configured.";
   }catch(error){
-    apiAccessKeysCache=[];
-    if(list) list.innerHTML=`<div class="api-empty-state api-empty-error">${safeText(error.message)}</div>`;
-    if(status){status.textContent="Unavailable";status.className="api-status-pill revoked";}
-    if($("apiAccessActiveKeyCount")) $("apiAccessActiveKeyCount").textContent="—";
-    if(notice) notice.textContent="API service is not connected. Deploy and configure the Cloudflare Worker before creating or managing API keys.";
+    if(host)host.innerHTML=`<div class="api-empty-state api-empty-error">${safeText(error.message)}</div>`;
+    throw error;
   }
-}
-
-function openApiAccessWorkspace(){
-  if(!(auth?.currentUser || tradeBookAuthUser)){showToast("Sign in to your TradeBook account first.");return;}
-  closeSettings();closeDrawer();
-  $("apiAccessWorkspace")?.classList.remove("hidden");
-  apiAccessShowPage("overview");
-  apiAccessLoadOverview();
-}
-function closeApiAccessWorkspace(){
-  $("apiAccessWorkspace")?.classList.add("hidden");
-  apiAccessCreatedSecret="";
-  if($("apiCreatedSecret")) $("apiCreatedSecret").value="";
-  openSettings();
-}
-function apiAccessOpenCreate(){
-  $("apiAccessCreateForm")?.reset();
-  if($("apiCreateError")) $("apiCreateError").textContent="";
-  apiAccessShowPage("create");
-  $("apiKeyName")?.focus();
-}
-
-async function apiAccessCreateKey(event){
-  event.preventDefault();
-  const button=$("apiCreateSubmitBtn"), errorNode=$("apiCreateError");
-  const name=String($("apiKeyName")?.value||"").trim();
-  const scopes=[...document.querySelectorAll('#apiAccessCreateForm input[name="scope"]:checked')].map(input=>input.value);
-  const requestLimit=Number($("apiKeyRateLimit")?.value||120);
-  if(errorNode) errorNode.textContent="";
-  if(!name){if(errorNode)errorNode.textContent="Enter a name for this API key.";return;}
-  if(!scopes.length){if(errorNode)errorNode.textContent="Select at least one read-only permission.";return;}
-  if(button){button.disabled=true;button.textContent="Creating…";}
-  try{
-    const result=await apiAccessRequest("/api/keys",{method:"POST",body:{name,scopes,requestLimit}});
-    if(!result.secret) throw new Error("The API service did not return a new key. No key was saved on this device.");
-    apiAccessCreatedSecret=result.secret;
-    if($("apiCreatedSecret")) $("apiCreatedSecret").value=apiAccessCreatedSecret;
-    apiAccessShowPage("reveal");
-    // Showing the one-time secret must never depend on a separate key-list refresh.
-    apiAccessLoadKeysSilently().catch(error=>console.warn("API key list refresh failed after key creation:",error));
-  }catch(error){if(errorNode)errorNode.textContent=error.message||"Could not create the API key.";}
-  finally{if(button){button.disabled=false;button.textContent="Create Key";}}
 }
 
 async function apiAccessLoadKeysSilently(){
@@ -11037,15 +11020,73 @@ async function apiAccessLoadKeysSilently(){
   apiAccessRenderKeys();
 }
 
-async function apiAccessCopySecret(){
-  if(!apiAccessCreatedSecret) return;
+function openApiAccessWorkspace(){
+  if(!(auth?.currentUser || tradeBookAuthUser)){showToast("Sign in to your TradeBook account first.");return;}
+  closeSettings();closeDrawer();
+  $("apiAccessWorkspace")?.classList.remove("hidden");
+  apiAccessShowPage("overview");
+  apiAccessLoadOverview({autoSync:true});
+}
+function closeApiAccessWorkspace(){
+  $("apiAccessWorkspace")?.classList.add("hidden");
+  openSettings();
+}
+function apiAccessOpenCreate(){
+  $("apiAccessCreateForm")?.reset();
+  if($("apiCreateError")) $("apiCreateError").textContent="";
+  if($("apiCreateSyncStatus")) $("apiCreateSyncStatus").textContent="";
+  apiAccessShowPage("create");
+  $("apiKeyName")?.focus();
+}
+
+async function apiAccessCreateKey(event){
+  event.preventDefault();
+  const button=$("apiCreateSubmitBtn"),errorNode=$("apiCreateError"),syncNode=$("apiCreateSyncStatus");
+  const name=String($("apiKeyName")?.value||"").trim();
+  const expiry=String($("apiKeyExpiry")?.value||"6m");
+  if(errorNode)errorNode.textContent="";
+  if(syncNode)syncNode.textContent="";
+  if(!name){if(errorNode)errorNode.textContent="Enter a name for this API key.";return;}
+  if(button){button.disabled=true;button.textContent="Syncing Records…";}
   try{
-    if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(apiAccessCreatedSecret);
+    if(syncNode)syncNode.textContent="Automatically syncing all available TradeBook records…";
+    const sync=await apiAccessRunCloudSync();
+    if(syncNode)syncNode.textContent=`Sync completed: ${Number(sync.totalRecords||0)} records. Creating your API key…`;
+    if(button)button.textContent="Creating Key…";
+    const result=await apiAccessRequest("/api/keys",{method:"POST",body:{
+      name,scopes:TRADEBOOK_API_DEFAULT_SCOPES,requestLimit:120,expiry
+    }});
+    if(!result.secret || !result.key?.id) throw new Error("The API service did not return a new key. No key was stored on this device.");
+    apiAccessSecrets.set(String(result.key.id),result.secret);
+    apiAccessKeysCache=[result.key,...apiAccessKeysCache.filter(key=>String(key.id)!==String(result.key.id))];
+    apiAccessRenderKeys();
+    apiAccessShowPage("keys");
+    showToast("API key created. Copy it using the icon beside the key.");
+    apiAccessLoadKeysSilently().catch(error=>console.warn("Could not refresh API keys after creation; the newly created key remains visible.",error));
+  }catch(error){
+    if(errorNode)errorNode.textContent=error.message||"Could not create the API key.";
+    if(syncNode && !syncNode.textContent)syncNode.textContent="Automatic sync did not finish. The API key was not created.";
+  }finally{
+    if(button){button.disabled=false;button.textContent="Create Key";}
+  }
+}
+
+async function apiAccessCopyKey(id){
+  const secret=apiAccessSecrets.get(String(id||""));
+  if(!secret){
+    showToast("For security, the full key is shown only when created or regenerated. Regenerate this key to copy a new one.");
+    return;
+  }
+  try{
+    if(navigator.clipboard?.writeText) await navigator.clipboard.writeText(secret);
     else{
-      const input=$("apiCreatedSecret");input?.focus();input?.select();
-      if(!document.execCommand("copy")) throw new Error("Copy was blocked by this browser. Select and copy the key manually.");
+      const temporary=document.createElement("textarea");
+      temporary.value=secret;temporary.setAttribute("readonly","");temporary.style.position="fixed";temporary.style.opacity="0";
+      document.body.appendChild(temporary);temporary.select();
+      const copied=document.execCommand("copy");temporary.remove();
+      if(!copied) throw new Error("Copy was blocked by this browser.");
     }
-    showToast("API key copied. Store it securely; it will not be shown again.");
+    showToast("API key copied. Store it securely.");
   }catch(error){showToast(error.message||"Could not copy the API key.");}
 }
 
@@ -11056,75 +11097,63 @@ function apiAccessOpenRevoke(id,name){
   apiAccessShowPage("revoke");
 }
 async function apiAccessConfirmRevoke(button){
-  if(!apiAccessPendingRevokeId) return;
+  if(!apiAccessPendingRevokeId)return;
   const errorNode=$("apiRevokeError");
-  if(errorNode) errorNode.textContent="";
+  if(errorNode)errorNode.textContent="";
   button.disabled=true;button.textContent="Revoking…";
   try{
     await apiAccessRequest(`/api/keys/${encodeURIComponent(apiAccessPendingRevokeId)}/revoke`,{method:"POST",body:{}});
+    const revokedId=apiAccessPendingRevokeId;
+    apiAccessSecrets.delete(revokedId);
+    apiAccessKeysCache=apiAccessKeysCache.map(key=>String(key.id)===revokedId?{...key,status:"revoked"}:key);
+    apiAccessRenderKeys();
     apiAccessPendingRevokeId="";
-    await apiAccessLoadOverview();
-    apiAccessShowPage("overview");
+    apiAccessShowPage("keys");
     showToast("API key revoked. Connected apps can no longer use it.");
+    apiAccessLoadKeysSilently().catch(error=>console.warn("Could not refresh the API key list after revocation.",error));
   }catch(error){if(errorNode)errorNode.textContent=error.message||"Could not revoke this API key.";}
-  finally{button.disabled=false;button.textContent="Revoke Key";}
+  finally{button.disabled=false;button.textContent="Revoke";}
 }
 
-function apiAccessRenderActivity(){
-  const host=$("apiActivityList");if(!host)return;
-  const keyFilter=$("apiActivityKeyFilter")?.value||"all";
-  const days=$("apiActivityDateFilter")?.value||"7";
-  const cutoff=days==="all"?0:Date.now()-Number(days)*24*60*60*1000;
-  const rows=apiAccessActivityCache.filter(item=>(keyFilter==="all"||item.keyId===keyFilter)&&(!cutoff||new Date(item.createdAt).getTime()>=cutoff));
-  if(!rows.length){host.innerHTML='<div class="api-empty-state">No API activity found for this filter.</div>';return;}
-  host.innerHTML=rows.map(item=>{
-    const result=String(item.result||"");
-    const resultClass=result.toLowerCase()==="success"?"success":result.toLowerCase()==="limited"?"limited":"failed";
-    return `<article class="api-activity-row"><div class="api-activity-main"><strong>${safeText(item.event||"API Event")}</strong><small>${safeText(item.keyName||"Unknown key")}</small><small>${safeText(apiAccessFormatDate(item.createdAt))}</small></div><div class="api-activity-result"><span class="api-activity-pill ${resultClass}">${safeText(result||"Unknown")}</span><small>${Number(item.requests||0)>0?`${Number(item.requests)} request(s)`:"—"}</small></div></article>`;
-  }).join("");
-}
-
-async function apiAccessOpenActivity(){
-  apiAccessShowPage("activity");
-  const host=$("apiActivityList");if(host)host.innerHTML='<div class="api-empty-state">Loading activity…</div>';
+async function apiAccessRegenerateKey(button){
+  const id=String(button.dataset.keyId||"");
+  const name=String(button.dataset.keyName||"API Key");
+  if(!id)return;
+  if(!window.confirm(`Regenerate "${name}"? The current key will stop working immediately. The new key will keep the existing expiry date.`))return;
+  button.disabled=true;button.textContent="Regenerating…";
   try{
-    const result=await apiAccessRequest("/api/activity?limit=100");
-    apiAccessActivityCache=Array.isArray(result.activities)?result.activities:[];
-    const selector=$("apiActivityKeyFilter");
-    if(selector){
-      const current=selector.value||"all";
-      selector.innerHTML='<option value="all">All Keys</option>'+apiAccessKeysCache.map(key=>`<option value="${safeText(key.id)}">${safeText(key.name)}</option>`).join("");
-      selector.value=[...selector.options].some(option=>option.value===current)?current:"all";
-    }
-    apiAccessRenderActivity();
-  }catch(error){if(host)host.innerHTML=`<div class="api-empty-state api-empty-error">${safeText(error.message)}</div>`;}
+    const result=await apiAccessRequest(`/api/keys/${encodeURIComponent(id)}/regenerate`,{method:"POST",body:{}});
+    if(!result.secret)throw new Error("The API service did not return the regenerated key.");
+    apiAccessSecrets.set(id,result.secret);
+    apiAccessKeysCache=apiAccessKeysCache.map(key=>String(key.id)===id?{...key,prefix:result.prefix||key.prefix,expiresAt:result.expiresAt||key.expiresAt,status:"active"}:key);
+    apiAccessRenderKeys();
+    showToast("API key regenerated. Copy the new key using the icon beside it.");
+    apiAccessLoadKeysSilently().catch(error=>console.warn("Could not refresh the API key list after regeneration.",error));
+  }catch(error){showToast(error.message||"Could not regenerate the API key.");}
+  finally{button.disabled=false;button.innerHTML='<span aria-hidden="true">↻</span> Regenerate';}
 }
 
 function setupApiAccessInteractions(){
   if(window.__tradeBookApiAccessBound)return;
   window.__tradeBookApiAccessBound=true;
   const settingsRow=document.querySelector('[data-settings-action="api-access"]');
-  if(settingsRow) settingsRow.setAttribute("aria-label","API Access — create and manage read-only API keys");
+  if(settingsRow)settingsRow.setAttribute("aria-label","API Key");
   document.addEventListener("click",async event=>{
     const button=event.target.closest("[data-api-action]");if(!button)return;
     const action=button.dataset.apiAction;
     event.preventDefault();
     if(action==="back-settings"){closeApiAccessWorkspace();return;}
-    if(action==="overview"){apiAccessShowPage("overview");await apiAccessLoadOverview();return;}
+    if(action==="overview"){apiAccessShowPage("overview");return;}
     if(action==="open-create"){apiAccessOpenCreate();return;}
-    if(action==="refresh"){await apiAccessLoadOverview();return;}
-    if(action==="activity"){await apiAccessOpenActivity();return;}
-    if(action==="copy-secret"){await apiAccessCopySecret();return;}
-    if(action==="finish-create"){
-      apiAccessCreatedSecret="";if($("apiCreatedSecret"))$("apiCreatedSecret").value="";
-      apiAccessShowPage("overview");await apiAccessLoadOverview();showToast("API key created. Keep your copied key safe.");return;
-    }
+    if(action==="view-keys"){apiAccessShowPage("keys");await apiAccessLoadKeys();return;}
+    if(action==="refresh-keys"){await apiAccessLoadKeys();return;}
+    if(action==="how-to-use"){apiAccessShowPage("howto");return;}
+    if(action==="copy-key"){await apiAccessCopyKey(button.dataset.keyId);return;}
     if(action==="revoke"){apiAccessOpenRevoke(button.dataset.keyId,button.dataset.keyName);return;}
     if(action==="confirm-revoke"){await apiAccessConfirmRevoke(button);return;}
+    if(action==="regenerate"){await apiAccessRegenerateKey(button);return;}
   });
   $("apiAccessCreateForm")?.addEventListener("submit",apiAccessCreateKey);
-  $("apiActivityKeyFilter")?.addEventListener("change",apiAccessRenderActivity);
-  $("apiActivityDateFilter")?.addEventListener("change",apiAccessRenderActivity);
 }
 
 /* ==========================================
@@ -11213,8 +11242,18 @@ function closeAuthGate(){ $('authGate')?.classList.add('hidden'); window.TradeBo
 function openDrawer(){ syncAccountUI(tradeBookAuthUser); $('sideDrawer')?.classList.remove('hidden'); $('drawerBackdrop')?.classList.remove('hidden'); }
 function closeDrawer(){ $('sideDrawer')?.classList.add('hidden'); $('drawerBackdrop')?.classList.add('hidden'); }
 window.openSettings = openSettings;
-function openSettings(){ closeDrawer(); syncAccountUI(tradeBookAuthUser); $('accountSettingsModal')?.classList.remove('hidden'); }
-function closeSettings(){ $('accountSettingsModal')?.classList.add('hidden'); $('passwordOptions')?.classList.add('hidden'); }
+function openSettings(){
+  closeDrawer();
+  syncAccountUI(tradeBookAuthUser);
+  $("settingsMainCard")?.classList.remove("hidden");
+  $("passwordSettingsCard")?.classList.add("hidden");
+  $("accountSettingsModal")?.classList.remove("hidden");
+}
+function closeSettings(){
+  $("accountSettingsModal")?.classList.add("hidden");
+  $("settingsMainCard")?.classList.remove("hidden");
+  $("passwordSettingsCard")?.classList.add("hidden");
+}
 
 /* ==========================================
    LOCAL ACCOUNT DATA EXPORT / IMPORT
@@ -13046,6 +13085,10 @@ function setupTopbarAndAccountNavigation(){
 
   $("newTradeBtn")?.addEventListener("click", (event) => {
     event.preventDefault();
+    if(!$("customDashboardWorkspace")?.classList.contains("hidden")){
+      customDashboardTopbarBack();
+      return;
+    }
     showTradeBookHome();
   });
 
@@ -13065,6 +13108,14 @@ function setupTopbarAndAccountNavigation(){
   });
 
   document.addEventListener("click", async (event) => {
+    const passwordSettingsBack = event.target.closest("#passwordSettingsBackBtn");
+    if(passwordSettingsBack){
+      event.preventDefault();
+      $("passwordSettingsCard")?.classList.add("hidden");
+      $("settingsMainCard")?.classList.remove("hidden");
+      return;
+    }
+
     const settingsAction = event.target.closest("[data-settings-action]");
     if(settingsAction){
       event.preventDefault();
@@ -13075,7 +13126,8 @@ function setupTopbarAndAccountNavigation(){
         const username = user?.email || $("settingsUsername")?.textContent || "Not available";
         showToast(`Username: ${username}`);
       } else if(action === "password") {
-        $("passwordOptions")?.classList.toggle("hidden");
+        $("settingsMainCard")?.classList.add("hidden");
+        $("passwordSettingsCard")?.classList.remove("hidden");
       } else if(action === "change-password") {
         if(!auth?.currentUser) {
           showToast("Please log in again to change your password.");

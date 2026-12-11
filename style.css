@@ -3956,3 +3956,101 @@ button.health-check-item:active{border-color:#209dff}
 .api-activity-filters{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin:14px 0}.api-activity-filters .api-text-input{font-size:12px;padding:9px}.api-activity-list{display:grid;gap:8px}.api-activity-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px;border:1px solid #2a496a;border-radius:11px;background:#10243a}.api-activity-main,.api-activity-result{display:flex;flex-direction:column;gap:4px}.api-activity-main strong{font-size:12px}.api-activity-main small,.api-activity-result small{color:#8ea5c0;font-size:10px}.api-activity-result{align-items:flex-end;flex:0 0 auto}.api-activity-pill{padding:4px 8px;border-radius:999px;font-size:10px;font-weight:800}.api-activity-pill.success{background:#103e35;color:#79e3b5}.api-activity-pill.limited{background:#493b1e;color:#f2d07c}.api-activity-pill.failed{background:#48232e;color:#ff9aa7}
 .api-empty-state{padding:20px 13px;text-align:center;border:1px dashed #34516e;border-radius:12px;color:#a2b5cc;font-size:12px;line-height:1.5}.api-empty-error{border-color:#75404a;color:#ffadb7}
 @media(max-width:520px){.api-access-content{padding:14px 12px 34px}.api-access-page{padding:16px;border-radius:16px}.api-access-page h2{font-size:22px}.api-access-header{min-height:58px;padding:7px 12px}.api-access-status-grid{gap:8px}.api-access-stat{padding:12px}.api-activity-row{padding:10px}.api-activity-main strong{font-size:11px}}
+
+
+/* ==========================================
+   TRADEBOOK API KEY + ACCOUNT NAV UPDATES
+========================================== */
+.settings-card.hidden{display:none!important}
+.password-settings-page-title{margin:0}
+.topbar #newTradeBtn.cdb-topbar-back{
+  width:46px;min-width:46px;height:46px;padding:0;border-radius:12px;
+  font-size:30px;line-height:1;display:grid;place-items:center;
+}
+.api-access-status-grid{grid-template-columns:1fr;margin-bottom:14px}
+.api-service-stat{
+  display:grid;grid-template-columns:38px minmax(0,1fr) auto;
+  align-items:center;gap:10px;min-height:64px;padding:12px 15px;
+}
+.api-service-stat>span:nth-child(2){font-size:14px;color:#e8f2ff;font-weight:800}
+.api-service-stat>strong{font-size:12px!important}
+.api-service-key-icon,.api-key-large-icon,.api-inline-key-icon{
+  display:grid;place-items:center;color:#55bfff;background:#0b385d;
+  border:1px solid #155783;border-radius:12px;
+}
+.api-service-key-icon{width:36px;height:36px}
+.api-service-key-icon svg,.api-key-large-icon svg,.api-inline-key-icon svg{
+  width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2;
+  stroke-linecap:round;stroke-linejoin:round;
+}
+.api-key-title{display:flex;align-items:center;gap:13px}
+.api-key-title h2{margin:0}
+.api-key-title p{margin:6px 0 0}
+.api-key-large-icon{width:48px;height:48px;flex:0 0 48px}
+.api-key-large-icon svg{width:30px;height:30px}
+.api-auto-sync-card{
+  margin:14px 0;padding:15px;border:1px solid #2c5275;border-radius:14px;
+  background:linear-gradient(145deg,#102c49,#0c2239);
+}
+.api-auto-sync-heading{display:flex;align-items:center;gap:9px}
+.api-auto-sync-heading strong{font-size:15px;color:#eaf4ff}
+.api-auto-sync-icon{width:30px;height:30px;display:grid;place-items:center;
+  border-radius:50%;background:#0d3a4b;color:#52e0a7;font-size:22px;font-weight:800}
+.api-auto-sync-state{margin-left:auto;padding:4px 9px;border-radius:999px;
+  background:#173951;color:#b8d9f4;font-size:11px;font-weight:800}
+.api-auto-sync-state.success{background:#103e35;color:#75e5b8}
+.api-auto-sync-state.working{background:#3a3219;color:#f1d27c}
+.api-auto-sync-state.error{background:#48232e;color:#ff9aa7}
+.api-auto-sync-card p{margin:8px 0 7px;font-size:13px;line-height:1.55;color:#b8cbe0}
+.api-small-muted{display:block;color:#8fa9c4;font-size:11px;line-height:1.5}
+.api-view-keys-btn,.api-howto-btn{margin-top:10px;justify-content:flex-start}
+.api-view-keys-btn>span:last-child,.api-howto-btn>span:last-child{margin-left:auto}
+.api-inline-key-icon{width:29px;height:29px;flex:0 0 29px}
+.api-inline-key-icon svg{width:19px;height:19px}
+.api-howto-btn small{
+  margin-left:auto;padding:4px 8px;border-radius:999px;background:#123d63;
+  color:#9ad0ff;font-size:10px;font-weight:800;
+}
+.api-subpage-heading{display:flex;align-items:center;gap:12px;margin-bottom:18px}
+.api-subpage-heading>.icon-btn{width:44px;height:44px;flex:0 0 44px;font-size:26px}
+.api-subpage-heading>div{flex:1;min-width:0}
+.api-subpage-heading h2{margin:0}
+.api-subpage-heading p{margin:5px 0 0;font-size:12px;line-height:1.45}
+.api-subpage-heading>.api-text-btn{width:auto;flex:0 0 auto}
+.api-create-sync-note{margin:14px 0;padding:12px;border:1px solid #2d5275;border-radius:11px;
+  background:#102a45;color:#bcd4ee;font-size:12px;line-height:1.5}
+.api-key-list{display:grid;gap:12px}
+.api-key-card{padding:15px;border:1px solid #2c5275;border-radius:14px;background:linear-gradient(145deg,#102b47,#0a1d32)}
+.api-key-card-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.api-key-card-top strong{font-size:15px;color:#f0f6ff;overflow-wrap:anywhere}
+.api-key-secret-line{display:flex;align-items:center;gap:8px;margin:12px 0 10px;padding:7px 8px 7px 11px;
+  border:1px solid #284b6a;border-radius:10px;background:#081a2c;min-width:0}
+.api-key-secret-line code{display:block;flex:1;min-width:0;overflow-wrap:anywhere;color:#b9d6f5;font-size:11px;line-height:1.45}
+.api-copy-icon-btn{width:38px;height:36px;flex:0 0 38px;display:grid;place-items:center;
+  border:1px solid #235d8a;border-radius:9px;background:#0c3455;color:#9bd2ff;cursor:pointer}
+.api-copy-icon-btn svg{width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.api-key-dates{display:grid;gap:5px;margin:8px 0}
+.api-key-dates small,.api-key-scopes{display:block;color:#9fb6d0;font-size:11px;line-height:1.45}
+.api-key-scopes{margin-top:7px;color:#a9c4df}
+.api-key-actions{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:13px}
+.api-regenerate-btn,.api-revoke-btn{min-height:43px;display:flex;align-items:center;justify-content:center;gap:7px;
+  border-radius:10px;padding:8px 10px;font-size:13px;font-weight:800;cursor:pointer}
+.api-regenerate-btn{border:1px solid #1677bd;background:#0d385b;color:#9bd6ff}
+.api-revoke-btn{border:1px solid #943b4a;background:#431e2b;color:#ff9aa7}
+.api-regenerate-btn:disabled,.api-revoke-btn:disabled{opacity:.45;cursor:not-allowed}
+.api-future-update-panel{min-height:240px;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  gap:12px;padding:20px;text-align:center;border:1px dashed #3984b7;border-radius:15px;background:#0b2036}
+.api-future-update-panel>span{font-size:42px}
+.api-future-update-panel strong{font-size:21px;color:#f4f8ff}
+.api-future-update-panel p{max-width:340px;margin:0;color:#b5c9e0;font-size:14px;line-height:1.6}
+.api-access-workspace .api-button-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:14px}
+.api-access-workspace .api-button-row .api-secondary-btn,
+.api-access-workspace .api-button-row .api-danger-btn{width:100%}
+@media(max-width:420px){
+  .api-access-content{padding:16px 13px 36px}
+  .api-access-page{padding:16px}
+  .api-service-stat{grid-template-columns:34px minmax(0,1fr) auto;padding:10px 11px}
+  .api-key-actions{gap:7px}
+}
+
+.api-access-settings-icon svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
