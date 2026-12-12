@@ -100,8 +100,8 @@ try {
 
 
 /* TradeBook PWA Service Worker - Premium PWA & Mobile */
-const CACHE_NAME = "tradebook-pwa-v40-premium-mobile";
-const BUILD = "20261211-premium-pwa-mobile-v1";
+const CACHE_NAME = "tradebook-pwa-v41-api-key-guide";
+const BUILD = "20261212-api-key-guide-v1";
 const APP_SHELL = [
   "./",
   "./index.html",

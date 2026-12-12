@@ -11202,6 +11202,34 @@ async function apiAccessCreateKey(event){
   }
 }
 
+const TRADEBOOK_ANALYSIS_WEBSITE_URL = "https://tradebook-collab.github.io/Trade-Book-Analysis/";
+
+async function apiAccessCopyAnalysisLink(){
+  try{
+    if(navigator.clipboard?.writeText && window.isSecureContext){
+      await navigator.clipboard.writeText(TRADEBOOK_ANALYSIS_WEBSITE_URL);
+    }else{
+      const temporary=document.createElement("textarea");
+      temporary.value=TRADEBOOK_ANALYSIS_WEBSITE_URL;
+      temporary.setAttribute("readonly","");
+      temporary.setAttribute("aria-hidden","true");
+      temporary.style.position="fixed";
+      temporary.style.left="-9999px";
+      temporary.style.top="0";
+      document.body.appendChild(temporary);
+      temporary.select();
+      temporary.setSelectionRange(0,temporary.value.length);
+      const copied=document.execCommand("copy");
+      temporary.remove();
+      if(!copied) throw new Error("Copy was blocked by this browser. Select and copy the website link instead.");
+    }
+    showToast("Analysis website link copied.");
+  }catch(error){
+    console.warn("Could not copy the TradeBook Analysis website link:",error);
+    showToast(error?.message||"Could not copy the website link. Please copy it manually.");
+  }
+}
+
 async function apiAccessCopyKey(id){
   const secret=apiAccessSecrets.get(String(id||""));
   if(!secret){
@@ -11287,6 +11315,7 @@ function setupApiAccessInteractions(){
       if(action==="view-keys"){apiAccessShowPage("keys");await apiAccessLoadKeys();return;}
       if(action==="refresh-keys"){await apiAccessLoadKeys();return;}
       if(action==="how-to-use"){apiAccessShowPage("howto");return;}
+      if(action==="copy-analysis-link"){await apiAccessCopyAnalysisLink();return;}
       if(action==="copy-key"){await apiAccessCopyKey(button.dataset.keyId);return;}
       if(action==="revoke"){apiAccessOpenRevoke(button.dataset.keyId,button.dataset.keyName);return;}
       if(action==="confirm-revoke"){await apiAccessConfirmRevoke(button);return;}

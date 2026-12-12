@@ -8436,3 +8436,65 @@ html[data-theme="light"] .pwa-network-pill.is-offline {
     font-size: 16px;
   }
 }
+
+
+/* ==========================================
+   TRADEBOOK API KEY HOW-TO GUIDE
+   Scoped to the existing API Key help page only.
+========================================== */
+.api-howto-page-heading{align-items:flex-start}
+.api-howto-page-heading>div{padding-top:2px}
+.api-howto-page-heading p{max-width:520px;margin-top:7px!important;font-size:13px;line-height:1.55}
+.api-howto-method{margin-top:16px;padding:16px;border:1px solid #1d987e;border-radius:18px;background:linear-gradient(145deg,rgba(10,43,54,.96),rgba(5,25,38,.96));box-shadow:0 12px 28px rgba(0,0,0,.12)}
+.api-howto-method-two{border-color:#4b80ef;background:linear-gradient(145deg,rgba(13,34,68,.96),rgba(7,22,46,.96))}
+.api-howto-method-heading{display:flex;align-items:center;gap:13px;margin-bottom:15px}
+.api-howto-method-heading>div{min-width:0}
+.api-howto-method-heading h3{margin:0;color:#f2f8ff;font-size:17px;line-height:1.35}
+.api-howto-method-badge{display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:0 13px;border-radius:999px;background:linear-gradient(110deg,#5cf0aa,#32d4a7);color:#06251e;font-size:13px;font-weight:900;white-space:nowrap}
+.api-howto-method-two .api-howto-method-badge{background:linear-gradient(110deg,#78a5ff,#4779f4);color:#071b45}
+.api-howto-recommended{display:inline-block;margin-top:3px;color:#69e8b2;font-size:12px;font-weight:800}
+.api-howto-steps{display:grid;gap:10px}
+.api-howto-step{display:grid;grid-template-columns:32px 42px minmax(0,1fr);align-items:center;gap:10px;min-width:0;padding:10px;border:1px solid #234664;border-radius:14px;background:rgba(5,23,42,.68)}
+.api-howto-step-number{width:30px;height:30px;display:grid;place-items:center;border-radius:50%;background:#5ae6a8;color:#06281e;font-size:15px;font-weight:900}
+.api-howto-method-two .api-howto-step-number{background:#719bff;color:#071a43}
+.api-howto-step-icon{width:42px;height:42px;display:grid;place-items:center;border:1px solid #235c59;border-radius:12px;background:#0d343b;color:#72ecb5}
+.api-howto-method-two .api-howto-step-icon{border-color:#34568c;background:#102a4d;color:#b5ceff}
+.api-howto-step-icon svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.api-howto-step-copy{min-width:0}
+.api-howto-step-copy strong{display:block;color:#f1f7ff;font-size:14px}
+.api-howto-step-copy p{margin:3px 0 0;color:#b7c9dc;font-size:13px;line-height:1.5;overflow-wrap:anywhere}
+.api-howto-link-row{display:grid;grid-template-columns:24px minmax(0,1fr) auto;align-items:center;gap:9px;margin-top:14px;padding:8px 9px;border:1px solid #36c69a;border-radius:12px;background:rgba(5,24,39,.78)}
+.api-howto-link-icon{display:grid;place-items:center;color:#7ee9be;font-size:22px}
+.api-howto-url{min-width:0;color:#e6f4ff;font-size:12px;line-height:1.45;overflow-wrap:anywhere;text-decoration:none}
+.api-howto-url:hover{text-decoration:underline}
+.api-howto-copy-btn{min-height:40px;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 10px;border:1px solid #327c70;border-radius:9px;background:#103b3b;color:#b8f4da;font:inherit;font-size:12px;font-weight:800;white-space:nowrap;cursor:pointer}
+.api-howto-copy-btn svg{width:17px;height:17px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.api-howto-open-link{min-height:48px;display:flex;align-items:center;justify-content:center;gap:9px;margin-top:10px;padding:10px 14px;border:1px solid #54e3a5;border-radius:12px;background:linear-gradient(110deg,#66f0a7,#26d2a0);color:#06271d;text-align:center;text-decoration:none;font-size:15px;font-weight:900;box-shadow:0 8px 19px rgba(23,197,133,.13)}
+.api-howto-open-link:hover{filter:brightness(1.06)}
+.api-howto-open-link:focus-visible,.api-howto-copy-btn:focus-visible,.api-howto-url:focus-visible{outline:3px solid #b5ffdf;outline-offset:3px}
+.api-howto-security-note{margin:13px 1px 0;padding:11px 12px;border:1px solid #34568c;border-radius:11px;background:rgba(7,20,42,.72);color:#c3d4ee!important;font-size:12px;line-height:1.55}
+.api-howto-security-note strong{color:#dce8ff}
+@media(max-width:520px){
+  .api-howto-method{padding:13px;border-radius:15px}
+  .api-howto-method-heading{align-items:flex-start;flex-direction:column;gap:9px}
+  .api-howto-method-heading h3{font-size:16px}
+  .api-howto-step{grid-template-columns:28px 38px minmax(0,1fr);gap:8px;padding:9px}
+  .api-howto-step-number{width:27px;height:27px;font-size:13px}
+  .api-howto-step-icon{width:38px;height:38px}
+  .api-howto-step-copy strong{font-size:13px}
+  .api-howto-step-copy p{font-size:12px}
+  .api-howto-link-row{grid-template-columns:20px minmax(0,1fr);gap:7px}
+  .api-howto-copy-btn{grid-column:1/-1;width:100%}
+  .api-howto-url{font-size:11px}
+  .api-howto-open-link{font-size:14px}
+}
+html[data-theme="light"] .api-howto-method{border-color:#9bcfbd;background:linear-gradient(145deg,#f3fbf8,#f5f8fb);box-shadow:0 8px 22px rgba(30,70,90,.07)}
+html[data-theme="light"] .api-howto-method-two{border-color:#a9bff0;background:linear-gradient(145deg,#f3f7ff,#f7f9fd)}
+html[data-theme="light"] .api-howto-method-heading h3,
+html[data-theme="light"] .api-howto-step-copy strong{color:#12304d}
+html[data-theme="light"] .api-howto-step{border-color:#d2dfea;background:#fff}
+html[data-theme="light"] .api-howto-step-copy p{color:#405b78}
+html[data-theme="light"] .api-howto-link-row{border-color:#86cdb9;background:#fff}
+html[data-theme="light"] .api-howto-url{color:#17456a}
+html[data-theme="light"] .api-howto-security-note{border-color:#cfdaed;background:#f5f8ff;color:#385779!important}
+html[data-theme="light"] .api-howto-security-note strong{color:#173d70}

@@ -43,7 +43,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261211-premium-pwa-mobile-v1">
+  <link rel="stylesheet" href="style.css?v=20261212-api-key-guide-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -299,7 +299,7 @@
         </section>
         <button class="api-primary-btn" data-api-action="open-create" type="button"><span aria-hidden="true">⌁</span> Create API Key</button>
         <button class="api-secondary-btn api-view-keys-btn" data-api-action="view-keys" type="button"><span class="api-inline-key-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9 2 2-2 2 1 1-2 2-1-1-2 2"></path></svg></span> View API Keys <span>›</span></button>
-        <button class="api-secondary-btn api-howto-btn" data-api-action="how-to-use" type="button"><span aria-hidden="true">▣</span> How to Use API Key <small>Future Update</small><span>›</span></button>
+        <button class="api-secondary-btn api-howto-btn" data-api-action="how-to-use" type="button"><span aria-hidden="true">▣</span> How to Use API Key <span>›</span></button>
         <div class="api-readonly-note"><strong>Read-only access</strong><p>API keys can read only TradeBook data. Creating, editing or deleting TradeBook records through this API is not supported.</p></div>
       </section>
 
@@ -333,9 +333,64 @@
         <div id="apiAccessKeyList" class="api-key-list"><div class="api-empty-state">Loading API keys…</div></div>
       </section>
 
-      <section id="apiAccessHowToPage" class="api-access-page hidden">
-        <div class="api-subpage-heading"><button class="icon-btn" data-api-action="overview" type="button" aria-label="Back to API Key">‹</button><div><h2>How to Use API Key</h2></div></div>
-        <div class="api-future-update-panel"><span aria-hidden="true">🚀</span><strong>Future Update</strong><p>API usage guide, endpoints and examples will be available in a future update.</p></div>
+      <section id="apiAccessHowToPage" class="api-access-page hidden" aria-labelledby="apiAccessHowToTitle">
+        <div class="api-subpage-heading api-howto-page-heading">
+          <button class="icon-btn" data-api-action="overview" type="button" aria-label="Back to API Key">‹</button>
+          <div>
+            <h2 id="apiAccessHowToTitle">How to Use API Key</h2>
+            <p>Follow the steps below to create your API key and analyze your trading performance.</p>
+          </div>
+        </div>
+
+        <article class="api-howto-method api-howto-method-one" aria-labelledby="apiHowToMethodOneTitle">
+          <header class="api-howto-method-heading">
+            <span class="api-howto-method-badge">Method One</span>
+            <div>
+              <h3 id="apiHowToMethodOneTitle">Use TradeBook Analysis Website</h3>
+              <span class="api-howto-recommended">Recommended</span>
+            </div>
+          </header>
+
+          <div class="api-howto-steps">
+            <div class="api-howto-step">
+              <span class="api-howto-step-number" aria-hidden="true">1</span>
+              <span class="api-howto-step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9 2 2-2 2 1 1-2 2-1-1-2 2"></path></svg></span>
+              <div class="api-howto-step-copy"><strong>Step 1</strong><p>Create your API Key in TradeBook and copy it.</p></div>
+            </div>
+            <div class="api-howto-step">
+              <span class="api-howto-step-number" aria-hidden="true">2</span>
+              <span class="api-howto-step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 19h18"></path><path d="M5 16l4-5 4 2 6-8"></path><path d="M14 5h5v5"></path></svg></span>
+              <div class="api-howto-step-copy"><strong>Step 2</strong><p>Paste the copied API Key into the TradeBook Analysis website and run the analysis.</p></div>
+            </div>
+          </div>
+
+          <div class="api-howto-link-row">
+            <span class="api-howto-link-icon" aria-hidden="true">↗</span>
+            <a class="api-howto-url" href="https://tradebook-collab.github.io/Trade-Book-Analysis/" target="_blank" rel="noopener noreferrer">https://tradebook-collab.github.io/Trade-Book-Analysis/</a>
+            <button class="api-howto-copy-btn" data-api-action="copy-analysis-link" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"></rect><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"></path></svg><span>Copy Link</span></button>
+          </div>
+          <a class="api-howto-open-link" href="https://tradebook-collab.github.io/Trade-Book-Analysis/" target="_blank" rel="noopener noreferrer"><span aria-hidden="true">↗</span> Open Analysis Website</a>
+        </article>
+
+        <article class="api-howto-method api-howto-method-two" aria-labelledby="apiHowToMethodTwoTitle">
+          <header class="api-howto-method-heading">
+            <span class="api-howto-method-badge">Method Two</span>
+            <div><h3 id="apiHowToMethodTwoTitle">Use on Any Supported Website</h3></div>
+          </header>
+          <div class="api-howto-steps">
+            <div class="api-howto-step">
+              <span class="api-howto-step-number" aria-hidden="true">1</span>
+              <span class="api-howto-step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="8" cy="15" r="4"></circle><path d="M11 12l9-9 2 2-2 2 1 1-2 2-1-1-2 2"></path></svg></span>
+              <div class="api-howto-step-copy"><strong>Step 1</strong><p>Create your API Key in TradeBook and copy it.</p></div>
+            </div>
+            <div class="api-howto-step">
+              <span class="api-howto-step-number" aria-hidden="true">2</span>
+              <span class="api-howto-step-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="13" rx="2"></rect><path d="M8 21h8M12 17v4"></path></svg></span>
+              <div class="api-howto-step-copy"><strong>Step 2</strong><p>Paste the API Key into any compatible website of your choice and follow its instructions to run the analysis.</p></div>
+            </div>
+          </div>
+          <p class="api-howto-security-note"><strong>Security reminder:</strong> Only use your API Key on websites you trust. A read-only key can still expose the TradeBook data included in its permissions.</p>
+        </article>
       </section>
 
       <section id="apiAccessRevokePage" class="api-access-page hidden">
@@ -1564,7 +1619,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261211-premium-pwa-mobile-v1"></script>
+  <script src="app.js?v=20261212-api-key-guide-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1732,13 +1787,13 @@
   <script>
     // Register the app-scoped service worker after the first page load. The
     // updateViaCache setting prevents a cached worker script from blocking releases.
-    window.__TRADEBOOK_PWA_BUILD__ = "20261211-premium-pwa-mobile-v1";
+    window.__TRADEBOOK_PWA_BUILD__ = "20261212-api-key-guide-v1";
     window.__TRADEBOOK_PWA_REGISTRATION__ = null;
     if ("serviceWorker" in navigator && window.isSecureContext) {
       window.addEventListener("load", async () => {
         try {
           const registration = await navigator.serviceWorker.register(
-            "./service-worker.js?v=20261211-premium-pwa-mobile-v1",
+            "./service-worker.js?v=20261212-api-key-guide-v1",
             { scope: "./", updateViaCache: "none" }
           );
           window.__TRADEBOOK_PWA_REGISTRATION__ = registration;
