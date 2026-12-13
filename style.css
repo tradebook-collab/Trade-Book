@@ -477,7 +477,7 @@ input,select,textarea{width:100%;min-width:0;min-height:39px;padding:9px 10px;co
 
 /* v29: column resize is driven only by the visible ↔ handle. */
 .report-table th[data-report-select-column],
-.report-table th[data-broker-select-column]{touch-action:pan-x pan-y;}
+.report-table th[data-broker-select-column]{touch-action:pan-y !important;}
 .report-resize-handle{touch-action:none !important;pointer-events:auto !important;}
 .report-table td{touch-action:pan-x pan-y;}
 

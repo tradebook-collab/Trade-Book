@@ -612,6 +612,13 @@ let brokerData = {headings:["Date","Amount Paid","Amount Received"],rows:[],widt
 let selectedBrokerCell = null;
 let selectedBrokerColumn = null;
 let selectedBrokerRange = null;
+// A completed drag across column headers also produces a browser click on
+// the pointer-capture header. Suppress only that synthetic follow-up click so
+// it cannot collapse the multi-column selection immediately.
+const sheetColumnDragClickState = {
+  report: { header: null, timer: null },
+  broker: { header: null, timer: null }
+};
 
 let graphMode = "intraday";
 let graphType = "bar";
@@ -6915,10 +6922,12 @@ function deleteBrokerColumn(){
 }
 function attachBrokerEvents(){
   enableMobileCellRangeSelection("[data-broker-input]", "broker");
-  document.querySelectorAll("[data-broker-input]").forEach(input=>{input.addEventListener("focus",()=>{pushBrokerHistory();selectedBrokerCell=input.dataset.brokerInput;selectedBrokerColumn=Number(String(selectedBrokerCell).split(":")[1]);document.querySelectorAll(".report-selected-cell").forEach(x=>x.classList.remove("report-selected-cell"));input.closest("td")?.classList.add("report-selected-cell"); if(!selectedBrokerRange || !sheetRangeContains(selectedBrokerRange,Number(String(selectedBrokerCell).split(":")[0]),Number(String(selectedBrokerCell).split(":")[1]))) selectedBrokerRange={start:{row:Number(String(selectedBrokerCell).split(":")[0]),column:Number(String(selectedBrokerCell).split(":")[1])},end:{row:Number(String(selectedBrokerCell).split(":")[0]),column:Number(String(selectedBrokerCell).split(":")[1])}}; requestAnimationFrame(()=>renderSheetSelectionHandles("broker")); syncBrokerToolbarToSelection();});input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.rows[r][c]=input.value;saveBrokerData();});input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(120);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});});
+  document.querySelectorAll("[data-broker-input]").forEach(input=>{input.addEventListener("focus",()=>{pushBrokerHistory();selectedBrokerCell=input.dataset.brokerInput;const [r,c]=selectedBrokerCell.split(":").map(Number);selectedBrokerColumn=c;selectedBrokerRange={start:{row:r,column:c},end:{row:r,column:c}};const container=$("brokerTableContainer");container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));container?.querySelectorAll("[data-broker-select-column]").forEach(h=>h.removeAttribute("data-selected-column"));input.closest("td")?.classList.add("report-selected-cell");requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));syncBrokerToolbarToSelection();});input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.rows[r][c]=input.value;saveBrokerData();});input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(120);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});});
   document.querySelectorAll("[data-broker-cell]").forEach(cell=>cell.addEventListener("click",e=>{if(e.target.closest("textarea,input,button"))return;const [row,col]=cell.dataset.brokerCell.split(":").map(Number);if(e.shiftKey&&selectedBrokerCell){const [sr,sc]=selectedBrokerCell.split(":").map(Number);updateBrokerRangeSelection({start:{row:sr,column:sc},end:{row:row,column:col}});}else updateBrokerRangeSelection({start:{row:row,column:col},end:{row:row,column:col}});requestAnimationFrame(()=>syncBrokerToolbarToSelection());}));
-  document.querySelectorAll("[data-broker-row]").forEach(rowEl=>rowEl.querySelector(".report-row-number")?.addEventListener("click",()=>{const row=Number(rowEl.dataset.brokerRow);if(!Number.isFinite(row))return;selectedBrokerCell=row+":0";selectedBrokerColumn=0;selectedBrokerRange={start:{row:row,column:0},end:{row:row,column:Math.max(0,brokerData.headings.length-1)}};document.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));rowEl.querySelector("td[data-broker-cell]")?.classList.add("report-selected-cell");syncBrokerToolbarToSelection();showToast("Row selected.");}));
+  document.querySelectorAll("[data-broker-row]").forEach(rowEl=>rowEl.querySelector(".report-row-number")?.addEventListener("click",()=>{const row=Number(rowEl.dataset.brokerRow);if(!Number.isFinite(row))return;updateBrokerRangeSelection({start:{row:row,column:0},end:{row:row,column:Math.max(0,brokerData.headings.length-1)}});showToast("Row selected.");}));
   document.querySelectorAll("[data-broker-select-column]").forEach(h=>h.addEventListener("click",e=>{
+    const dragClick=sheetColumnDragClickState.broker;
+    if(dragClick.header===h){dragClick.header=null;if(dragClick.timer)clearTimeout(dragClick.timer);dragClick.timer=null;e.preventDefault();e.stopImmediatePropagation();return;}
     if(e.target.closest("input,.report-resize-handle"))return;
     const col=Number(h.dataset.brokerSelectColumn);
     const maxRow=Math.max(0,brokerData.rows.length-1);
@@ -7995,12 +8004,13 @@ function renderSheetSelectionHandles(kind){
 function updateReportRangeSelection(range){
   selectedReportRange=normalizeSheetRange(range);
   if(selectedReportRange){ const a=findMergeAnchor(getReportConfig().merges,selectedReportRange.start.row,selectedReportRange.start.column); selectedReportCell=a.row+":"+a.column; selectedReportColumn=a.column; }
-  document.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));
+  const container=$("reportTableContainer");
+  container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));
   const b=sheetRangeBounds(selectedReportRange);
-  document.querySelectorAll("[data-report-select-column]").forEach(header=>header.removeAttribute("data-selected-column"));
+  container?.querySelectorAll("[data-report-select-column]").forEach(header=>header.removeAttribute("data-selected-column"));
   if(b) {
-    document.querySelectorAll("[data-report-cell]").forEach(cell=>{const [r,c]=cell.dataset.reportCell.split(":").map(Number);if(r>=b.r1&&r<=b.r2&&c>=b.c1&&c<=b.c2)cell.classList.add("report-selected-range");});
-    document.querySelectorAll("[data-report-select-column]").forEach(header=>{const c=Number(header.dataset.reportSelectColumn);if(c>=b.c1&&c<=b.c2)header.setAttribute("data-selected-column","true");});
+    container?.querySelectorAll("[data-report-cell]").forEach(cell=>{const [r,c]=cell.dataset.reportCell.split(":").map(Number);if(r>=b.r1&&r<=b.r2&&c>=b.c1&&c<=b.c2)cell.classList.add("report-selected-range");});
+    container?.querySelectorAll("[data-report-select-column]").forEach(header=>{const c=Number(header.dataset.reportSelectColumn);if(c>=b.c1&&c<=b.c2)header.setAttribute("data-selected-column","true");});
   }
   syncReportToolbarToSelection(); updateMergeButtonState("report");
   requestAnimationFrame(()=>renderSheetSelectionHandles("report"));
@@ -8008,50 +8018,67 @@ function updateReportRangeSelection(range){
 function updateBrokerRangeSelection(range){
   selectedBrokerRange=normalizeSheetRange(range);
   if(selectedBrokerRange){ const a=findMergeAnchor(brokerData.merges,selectedBrokerRange.start.row,selectedBrokerRange.start.column); selectedBrokerCell=a.row+":"+a.column; selectedBrokerColumn=a.column; }
-  document.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));
+  const container=$("brokerTableContainer");
+  container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));
   const b=sheetRangeBounds(selectedBrokerRange);
-  document.querySelectorAll("[data-broker-select-column]").forEach(header=>header.removeAttribute("data-selected-column"));
+  container?.querySelectorAll("[data-broker-select-column]").forEach(header=>header.removeAttribute("data-selected-column"));
   if(b) {
-    document.querySelectorAll("[data-broker-cell]").forEach(cell=>{const [r,c]=cell.dataset.brokerCell.split(":").map(Number);if(r>=b.r1&&r<=b.r2&&c>=b.c1&&c<=b.c2)cell.classList.add("report-selected-range");});
-    document.querySelectorAll("[data-broker-select-column]").forEach(header=>{const c=Number(header.dataset.brokerSelectColumn);if(c>=b.c1&&c<=b.c2)header.setAttribute("data-selected-column","true");});
+    container?.querySelectorAll("[data-broker-cell]").forEach(cell=>{const [r,c]=cell.dataset.brokerCell.split(":").map(Number);if(r>=b.r1&&r<=b.r2&&c>=b.c1&&c<=b.c2)cell.classList.add("report-selected-range");});
+    container?.querySelectorAll("[data-broker-select-column]").forEach(header=>{const c=Number(header.dataset.brokerSelectColumn);if(c>=b.c1&&c<=b.c2)header.setAttribute("data-selected-column","true");});
   }
   syncBrokerToolbarToSelection(); updateMergeButtonState("broker");
   requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));
 }
 function enableMobileColumnRangeSelection(selector, kind){
+  const dataKey=kind==="report"?"reportSelectColumn":"brokerSelectColumn";
   document.querySelectorAll(selector).forEach(header=>{
     let dragging=false, startCol=null, lastCol=null, pointerId=null;
-    header.addEventListener("pointerdown", event=>{
-      if(event.target.closest("input,button,.report-column-resize,.report-col-resize")) return;
-      startCol=Number(header.dataset[kind==="report"?"reportSelectColumn":"brokerSelectColumn"]);
+    const cleanup=(move,up,cancel)=>{
+      document.removeEventListener("pointermove",move);
+      document.removeEventListener("pointerup",up);
+      document.removeEventListener("pointercancel",cancel);
+      pointerId=null; startCol=null; lastCol=null;
+    };
+    header.addEventListener("pointerdown",event=>{
+      if(event.target.closest("input,button,.report-resize-handle,.report-column-resize,.report-col-resize")) return;
+      if(event.button!==undefined&&event.button!==0) return;
+      startCol=Number(header.dataset[dataKey]);
+      if(!Number.isFinite(startCol)) return;
       lastCol=startCol; pointerId=event.pointerId; dragging=false;
       try{header.setPointerCapture?.(pointerId);}catch(e){}
       const move=ev=>{
         if(pointerId!==ev.pointerId) return;
         const el=document.elementFromPoint(ev.clientX,ev.clientY)?.closest(selector);
-        if(!el) return;
-        const col=Number(el.dataset[kind==="report"?"reportSelectColumn":"brokerSelectColumn"]);
-        if(!Number.isFinite(col) || col===lastCol) return;
+        if(!el || el.closest(".report-table")!==header.closest(".report-table")) return;
+        const col=Number(el.dataset[dataKey]);
+        if(!Number.isFinite(col)||col===lastCol) return;
         dragging=true; lastCol=col;
         const maxRow=Math.max(0,(kind==="report"?getReportRows():brokerData.rows).length-1);
-        if(kind==="report") updateReportRangeSelection({start:{row:0,column:startCol},end:{row:maxRow,column:col}});
-        else updateBrokerRangeSelection({start:{row:0,column:startCol},end:{row:maxRow,column:col}});
+        const next={start:{row:0,column:startCol},end:{row:maxRow,column:col}};
+        if(kind==="report") updateReportRangeSelection(next); else updateBrokerRangeSelection(next);
       };
       const up=ev=>{
         if(pointerId!==ev.pointerId) return;
-        document.removeEventListener("pointermove",move);
-        document.removeEventListener("pointerup",up);
         if(dragging){
           const a=Math.min(startCol,lastCol), b=Math.max(startCol,lastCol);
           const maxRow=Math.max(0,(kind==="report"?getReportRows():brokerData.rows).length-1);
-          if(kind==="report") updateReportRangeSelection({start:{row:0,column:a},end:{row:maxRow,column:b}});
-          else updateBrokerRangeSelection({start:{row:0,column:a},end:{row:maxRow,column:b}});
+          const finalRange={start:{row:0,column:a},end:{row:maxRow,column:b}};
+          if(kind==="report") updateReportRangeSelection(finalRange); else updateBrokerRangeSelection(finalRange);
           showToast(`${b-a+1} columns selected. Tap Merge to combine them.`);
+          const clickState=sheetColumnDragClickState[kind];
+          clickState.header=header;
+          if(clickState.timer) clearTimeout(clickState.timer);
+          clickState.timer=setTimeout(()=>{if(clickState.header===header)clickState.header=null;clickState.timer=null;},350);
         }
-        startCol=null; lastCol=null; pointerId=null;
+        cleanup(move,up,cancel);
       };
-      document.addEventListener("pointermove",move);
-      document.addEventListener("pointerup",up,{once:false});
+      const cancel=ev=>{
+        if(pointerId!==ev.pointerId) return;
+        cleanup(move,up,cancel);
+      };
+      document.addEventListener("pointermove",move,{passive:true});
+      document.addEventListener("pointerup",up,{passive:true});
+      document.addEventListener("pointercancel",cancel,{passive:true});
     },{passive:true});
   });
 }
@@ -8669,11 +8696,7 @@ function attachReportCellEvents() {
     cell.addEventListener("click", event => {
       if (event.target.closest("textarea,input,button")) return;
       const [row,column] = cell.dataset.reportCell.split(":").map(Number);
-      selectedReportCell = row + ":" + column;
-      selectedReportColumn = column;
-      document.querySelectorAll(".report-selected-cell").forEach(x => x.classList.remove("report-selected-cell"));
-      cell.classList.add("report-selected-cell");
-      syncReportToolbarToSelection();
+      updateReportRangeSelection({start:{row,column},end:{row,column}});
       requestAnimationFrame(() => syncReportToolbarToSelection());
     });
   });
@@ -8682,11 +8705,7 @@ function attachReportCellEvents() {
     rowEl.querySelector(".report-row-number")?.addEventListener("click", () => {
       const row = Number(rowEl.dataset.reportRow);
       if (!Number.isFinite(row)) return;
-      selectedReportCell = row + ":0";
-      selectedReportColumn = 0;
-      document.querySelectorAll(".report-selected-cell").forEach(x => x.classList.remove("report-selected-cell"));
-      rowEl.querySelector("td[data-report-cell]")?.classList.add("report-selected-cell");
-      syncReportToolbarToSelection();
+      updateReportRangeSelection({start:{row,column:0},end:{row,column:Math.max(0,getReportConfig().headings.length-1)}});
       showToast("Row selected.");
     });
   });
@@ -8697,13 +8716,12 @@ function attachReportCellEvents() {
       selectedReportCell = input.dataset.reportInput;
       selectedReportColumn = Number(String(selectedReportCell).split(":")[1]);
       const [fr,fc]=selectedReportCell.split(":").map(Number);
-      if(!selectedReportRange || !sheetRangeContains(selectedReportRange,fr,fc)) selectedReportRange={start:{row:fr,column:fc},end:{row:fr,column:fc}}; requestAnimationFrame(()=>renderSheetSelectionHandles("report"));
-
-      document.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(cell => {
-        cell.classList.remove("report-selected-cell");
-      });
-
+      selectedReportRange={start:{row:fr,column:fc},end:{row:fr,column:fc}};
+      const container=$("reportTableContainer");
+      container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(cell=>cell.classList.remove("report-selected-cell","report-selected-range"));
+      container?.querySelectorAll("[data-report-select-column]").forEach(header=>header.removeAttribute("data-selected-column"));
       input.closest("td")?.classList.add("report-selected-cell");
+      requestAnimationFrame(()=>renderSheetSelectionHandles("report"));
       // Keep every toolbar control synchronized with the formatting of the
       // newly selected cell. The cell may use the fixed default style even
       // when the toolbar was previously showing the formatting of another
@@ -8748,6 +8766,8 @@ function attachReportCellEvents() {
 
   document.querySelectorAll("[data-report-select-column]").forEach(header => {
     header.addEventListener("click",event => {
+      const dragClick=sheetColumnDragClickState.report;
+      if(dragClick.header===header){dragClick.header=null;if(dragClick.timer)clearTimeout(dragClick.timer);dragClick.timer=null;event.preventDefault();event.stopImmediatePropagation();return;}
       if (event.target.closest("button,input,.report-resize-handle")) return;
 
       const col=Number(header.dataset.reportSelectColumn);
@@ -8766,6 +8786,11 @@ function attachReportCellEvents() {
       pushReportHistory(currentReportPeriod);
       selectedReportColumn = Number(input.dataset.reportHeading);
       selectedReportCell = null;
+      selectedReportRange = null;
+      const container=$("reportTableContainer");
+      container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(cell=>cell.classList.remove("report-selected-cell","report-selected-range"));
+      container?.querySelectorAll("[data-report-select-column]").forEach(header=>header.removeAttribute("data-selected-column"));
+      clearSheetSelectionHandles();
       syncReportToolbarToSelection();
     });
 
@@ -12163,12 +12188,27 @@ function startForgotOtpTimer(){
 function clearForgotOtpInputs(){ document.querySelectorAll('.forgot-otp-box').forEach(el=>el.value=''); }
 function getForgotOtpInputValue(){ return [...document.querySelectorAll('.forgot-otp-box')].map(el=>el.value).join(''); }
 function showForgotFlowView(id){ document.querySelectorAll('#forgotPasswordFlowModal .forgot-flow-view').forEach(v=>v.classList.add('hidden')); $(id)?.classList.remove('hidden'); }
-function closeForgotPasswordFlow(){
-  clearForgotOtpTimer(); forgotOtpExpiresAt=0; clearForgotOtpInputs();
+function closeForgotPasswordFlow(event){
+  event?.preventDefault?.();
+  event?.stopPropagation?.();
+
+  // Hide first so the close action remains reliable even if optional cleanup
+  // below encounters a browser-specific error.
   $('forgotPasswordFlowModal')?.classList.add('hidden');
-  $('forgotFlowEmailError').textContent=''; $('forgotFlowOtpError').textContent=''; $('forgotFlowPasswordError').textContent='';
-  $('forgotFlowPasswordMatch').textContent=''; $('forgotFlowPasswordMatch').classList.remove('match');
-  if($('forgotNewPassword')) $('forgotNewPassword').value=''; if($('forgotConfirmPassword')) $('forgotConfirmPassword').value=''; updateForgotPasswordStrength();
+  clearForgotOtpTimer();
+  forgotOtpExpiresAt=0;
+  clearForgotOtpInputs();
+  window.__tradeBookForgotResetToken='';
+  window.__tradeBookForgotResetEmail='';
+
+  ['forgotFlowEmailError','forgotFlowOtpError','forgotFlowPasswordError'].forEach(id=>{
+    const el=$(id); if(el) el.textContent='';
+  });
+  const match=$('forgotFlowPasswordMatch');
+  if(match){match.textContent='';match.classList.remove('match');}
+  if($('forgotNewPassword')) $('forgotNewPassword').value='';
+  if($('forgotConfirmPassword')) $('forgotConfirmPassword').value='';
+  try{updateForgotPasswordStrength();}catch(error){console.warn('Forgot Password form cleanup failed:',error);}
 }
 function openForgotPasswordFlow(){
   const email=auth?.currentUser?.email || tradeBookAuthUser?.email || '';
@@ -12519,7 +12559,22 @@ function setupForgotPasswordFlow(){
   $('forgotFlowVerifyOtpBtn')?.addEventListener('click',verifyForgotOtp);
   $('forgotFlowResendBtn')?.addEventListener('click',resendForgotOtp);
   $('forgotFlowChangePasswordBtn')?.addEventListener('click',changeForgotPassword);
-  $('closeForgotFlowBtn')?.addEventListener('click',closeForgotPasswordFlow);
+  if(!document.documentElement.dataset.forgotFlowCloseBound){
+    const closeFromControl=event=>{
+      const closeButton=event.target?.closest?.('#closeForgotFlowBtn');
+      const modal=$('forgotPasswordFlowModal');
+      if(!closeButton || modal?.classList.contains('hidden')) return;
+      event.preventDefault();
+      event.stopPropagation();
+      closeForgotPasswordFlow();
+    };
+    // pointerup handles touch reliably on mobile; click keeps keyboard and
+    // assistive-technology activation working. The hidden-state guard makes
+    // the second event harmless when both are emitted for one tap.
+    document.addEventListener('pointerup',closeFromControl,true);
+    document.addEventListener('click',closeFromControl,true);
+    document.documentElement.dataset.forgotFlowCloseBound='true';
+  }
   $('forgotFlowDoneBtn')?.addEventListener('click',closeForgotPasswordFlow);
   ['forgotNewPassword','forgotConfirmPassword'].forEach(id=>$(id)?.addEventListener('input',updateForgotPasswordStrength));
   document.querySelectorAll('.forgot-otp-box').forEach((input,index)=>{
