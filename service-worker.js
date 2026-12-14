@@ -100,8 +100,8 @@ try {
 
 
 /* TradeBook PWA Service Worker - Premium PWA & Mobile */
-const CACHE_NAME = "tradebook-pwa-v44-opencalc-inline-v2";
-const BUILD = "20261214-opencalc-inline-v2";
+const CACHE_NAME = "tradebook-pwa-v46-broker-toolbar-v2";
+const BUILD = "20261214-broker-toolbar-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -177,7 +177,7 @@ self.addEventListener("fetch", event => {
   if (!url.pathname.startsWith(appBase)) return;
 
   const path = url.pathname;
-  const isAppCode = /\/(app\.js|firebase-config\.js|fcm-config\.js|style\.css|index\.html|manifest\.json|version-info\.json)$/.test(path);
+  const isAppCode = /\/(app\.js|firebase-config\.js|fcm-config\.js|style\.css|opencalc-tradebook\.js|index\.html|manifest\.json|version-info\.json)$/.test(path);
 
   if (isAppCode || request.mode === "navigate") {
     event.respondWith((async () => {
