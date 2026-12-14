@@ -14097,7 +14097,8 @@ function setupTopbarAndAccountNavigation(){
         }
         openPasswordModal(true);
       } else if(action === "forgot-password") {
-        closeSettings();
+        // Keep Settings open behind the Forgot Password modal. Closing the
+        // modal should return the user to the same Settings screen.
         openForgotPasswordFlow();
       } else if(action === "export-import") {
         openExportImportWorkspace();
