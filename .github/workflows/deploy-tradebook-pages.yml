@@ -1,0 +1,50 @@
+name: Deploy TradeBook with OpenCalc
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build-and-deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Build pinned OpenCalc browser assets
+        shell: bash
+        run: |
+          npm install --prefix "$RUNNER_TEMP/opencalc-build" --no-audit --no-fund --save-exact @opencalc/sheet@0.0.1
+          "$RUNNER_TEMP/opencalc-build/node_modules/.bin/opencalc-assets" ./opencalc-sdk
+          test -s "opencalc-sdk/embed.js"
+          test -s "opencalc-sdk/opencalc-assets.json"
+
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
