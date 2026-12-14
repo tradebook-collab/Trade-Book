@@ -21,21 +21,82 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout TradeBook
         uses: actions/checkout@v4
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 20
 
-      - name: Build pinned OpenCalc browser assets
+      - name: Checkout pinned OpenCalc source
+        uses: actions/checkout@v4
+        with:
+          repository: CasualOffice/opencalc
+          ref: c6e2c05205ee50fe6abf2e3886ece1aa13157452
+          path: .opencalc-src
+
+      - name: Install Rust WebAssembly toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --locked
+
+      - name: Build OpenCalc WebAssembly engine
+        working-directory: .opencalc-src
+        run: wasm-pack build crates/casual-calc-wasm --release --target web --out-dir pkg
+
+      - name: Assemble complete OpenCalc SDK package
+        working-directory: .opencalc-src
+        run: node sdk/build-packages.mjs
+
+      - name: Copy complete SDK assets into TradeBook
         shell: bash
         run: |
-          npm install --prefix "$RUNNER_TEMP/opencalc-build" --no-audit --no-fund --save-exact @opencalc/sheet@0.0.1
-          "$RUNNER_TEMP/opencalc-build/node_modules/.bin/opencalc-assets" ./opencalc-sdk
-          test -s "opencalc-sdk/embed.js"
-          test -s "opencalc-sdk/opencalc-assets.json"
+          set -euo pipefail
+          test -s ".opencalc-src/sdk/packages/sheet/dist/embed.js"
+          test -s ".opencalc-src/sdk/packages/sheet/dist/editor.js"
+          test -s ".opencalc-src/sdk/packages/sheet/dist/editor.core.js"
+          test -s ".opencalc-src/sdk/packages/sheet/dist/pkg/casual_calc_wasm_bg.wasm"
+          test -s ".opencalc-src/sdk/packages/sheet/dist/opencalc-assets.json"
+          rm -rf opencalc-sdk
+          mkdir -p opencalc-sdk
+          cp -a .opencalc-src/sdk/packages/sheet/dist/. opencalc-sdk/
+          test -s "opencalc-sdk/editor.core.js"
+          test -s "opencalc-sdk/pkg/casual_calc_wasm_bg.wasm"
+
+      - name: Verify editor module references
+        shell: bash
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFile, access } from 'node:fs/promises';
+          const root = new URL('./opencalc-sdk/', import.meta.url);
+          const entry = await readFile(new URL('editor.js', root), 'utf8');
+          if (!entry.includes('./editor.core.js')) {
+            throw new Error('editor.js does not reference editor.core.js as expected');
+          }
+          for (const file of ['embed.js', 'editor.js', 'editor.core.js', 'editor.css', 'editor.html', 'pkg/casual_calc_wasm.js', 'pkg/casual_calc_wasm_bg.wasm']) {
+            await access(new URL(file, root));
+          }
+          console.log('OpenCalc entry, core, styles, HTML and WASM assets are present.');
+          NODE
+
+      - name: Install OpenCalc browser test dependencies
+        working-directory: .opencalc-src/tests/browser
+        run: npm ci --no-audit --no-fund
+
+      - name: Install Chromium for OpenCalc SDK install test
+        working-directory: .opencalc-src/tests/browser
+        run: npx playwright install --with-deps chromium
+
+      - name: Verify packaged OpenCalc editor boots
+        working-directory: .opencalc-src/tests/browser
+        run: npx playwright test -c sdk-install/playwright.config.mjs
+
+      - name: Remove build-only OpenCalc source checkout
+        run: rm -rf .opencalc-src
 
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
