@@ -8545,3 +8545,25 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
     justify-content:flex-start !important;
   }
 }
+
+
+/* Shared TradeBook toolbar host: the same control strip moves between Broker and Reports. */
+.tb-oc-toolbar-mount,
+.tb-oc-toolbar-bundle { display:contents; }
+
+/* Keep the native colour input in the render tree so Android Chrome's showPicker()
+   can open it from a trusted tap; display:none/hidden blocks the picker. */
+.tb-oc-color-input {
+  position:absolute !important;
+  width:1px !important;
+  height:1px !important;
+  min-height:1px !important;
+  padding:0 !important;
+  margin:0 !important;
+  border:0 !important;
+  opacity:0 !important;
+  pointer-events:none !important;
+  clip-path:inset(50%) !important;
+  overflow:hidden !important;
+  white-space:nowrap !important;
+}

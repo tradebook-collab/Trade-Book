@@ -46,13 +46,23 @@
   const mountFor = context => $(isReportContext(context) ? "reportOpenCalcMount" : "brokerOpenCalcMount");
   const brokerToolbar = () => $("tbOcBrokerToolbar");
   const brokerActions = () => $("tbOcBrokerSheetActions");
+  const toolbarBundle = () => $("tbOcBrokerToolbarBundle");
+  const isWorkbookContext = context => context === "broker" || isReportContext(context);
+
+  function placeTradeBookToolbar(context) {
+    const bundle = toolbarBundle();
+    const target = $(isReportContext(context) ? "reportOpenCalcToolbarMount" : "brokerOpenCalcToolbarMount");
+    if (!bundle || !target) throw new Error("The TradeBook toolbar area for this spreadsheet could not be found.");
+    if (bundle.parentElement !== target) target.appendChild(bundle);
+  }
 
   function syncBrokerToolbarState() {
     const root = brokerToolbar();
     const actions = brokerActions();
     if (!root || !actions) return;
     const currentUid = String(activeUid || window.__tradeBookActiveUid || "");
-    const ready = activeContext === "broker" && !!activeSheetUid && activeSheetUid === currentUid && !!editorApi && !openPromise && !brokerToolbarBusy;
+    const ready = isWorkbookContext(activeContext) && !!activeSheetUid && activeSheetUid === currentUid &&
+      !!editorApi && !openPromise && !brokerToolbarBusy;
     [...root.querySelectorAll("button,input,select"), ...actions.querySelectorAll("button,input,select")].forEach(control => {
       control.disabled = !ready;
     });
@@ -195,6 +205,7 @@
   }
 
   async function ensureSdk(context) {
+    placeTradeBookToolbar(context);
     if (!customElements.get("opencalc-sheet")) {
       if (!importPromise) {
         importPromise = import(MODULE_URL).catch(error => {
@@ -216,12 +227,13 @@
     if (sheetElement.parentElement !== mount) mount.appendChild(sheetElement);
     editorApi = await sheetElement.ready;
     await sheetElement.configure({ access: "edit" });
-    // Replace only the Broker Sheet's top ribbon with TradeBook's existing
-    // toolbar. Reports & Analytics keeps its current OpenCalc chrome unchanged.
-    // The Broker formula bar, grid, sheet tabs, selection handles and status bar stay visible.
-    sheetElement.chrome(context === "broker"
-      ? { header: false, menubar: false, toolbar: false, formulabar: true, tabs: true, statusbar: true, localePicker: false }
-      : { header: false, menubar: true, toolbar: true, formulabar: true, tabs: true, statusbar: true, localePicker: false });
+    // Replace the native ribbon on BOTH Broker and Reports with the single
+    // existing TradeBook toolbar. Keep OpenCalc's formula bar, grid, selection,
+    // sheet tabs and status bar untouched.
+    sheetElement.chrome({
+      header: false, menubar: false, toolbar: false,
+      formulabar: true, tabs: true, statusbar: true, localePicker: false
+    });
     sheetElement.theme({
       light: { accentColor: "#16865f", selectionColor: "rgba(22,134,95,.18)" },
       dark: { accentColor: "#21b47f", selectionColor: "rgba(33,180,127,.22)" }
@@ -325,6 +337,9 @@
       return sheet;
     })();
     openPromise = task;
+    // Disable the shared toolbar for the duration of a workbook switch so a
+    // fast tap cannot modify the workbook that is being replaced.
+    syncBrokerToolbarState();
     try { return await task; }
     catch (error) {
       showError(error?.message || error, requestedContext);
@@ -474,33 +489,36 @@
     sheetElement.setColorScheme(selected);
   }
 
-  function requireBrokerEditor() {
-    if (activeContext !== "broker" || !activeSheetUid || !editorApi) {
-      throw new Error("Open the Broker Sheet before using its toolbar.");
+  function requireActiveSheetEditor() {
+    if (!isWorkbookContext(activeContext) || !activeSheetUid || !editorApi) {
+      throw new Error("Open a Broker or Reports spreadsheet before using the toolbar.");
     }
     if (activeSheetUid !== uidOrThrow()) {
-      throw new Error("The active TradeBook account changed. Reopen the Broker Sheet.");
+      throw new Error("The active TradeBook account changed. Reopen this spreadsheet.");
     }
     return editorApi;
   }
 
   async function runBrokerToolbarAction(button, task, options = {}) {
-    if (brokerToolbarBusy) return;
+    if (brokerToolbarBusy) return false;
     brokerToolbarBusy = true;
     if (button) button.disabled = true;
+    const actionUid = activeSheetUid;
+    const actionContext = activeContext;
     syncBrokerToolbarState();
     try {
-      const editor = requireBrokerEditor();
+      const editor = requireActiveSheetEditor();
       const result = await task(editor);
-      if (options.persist !== false && activeSheetUid && activeContext === "broker") {
-        await persistActive(activeSheetUid, "broker");
+      if (options.persist !== false && actionUid && isWorkbookContext(actionContext) &&
+          activeSheetUid === actionUid && activeContext === actionContext) {
+        await persistActive(actionUid, actionContext);
       }
       refreshBrokerToolbarControls();
       return result;
     } catch (error) {
-      showError(error?.message || error, "broker");
-      status("Broker toolbar action could not be completed.", "broker");
-      console.error("TradeBook Broker toolbar action failed:", error);
+      showError(error?.message || error, actionContext);
+      status("Toolbar action could not be completed.", actionContext);
+      console.error("TradeBook spreadsheet toolbar action failed:", error);
       return false;
     } finally {
       brokerToolbarBusy = false;
@@ -520,7 +538,7 @@
   }
 
   function refreshBrokerToolbarControls() {
-    if (activeContext !== "broker" || !editorApi) return;
+    if (!isWorkbookContext(activeContext) || !editorApi) return;
     try {
       const state = editorApi.state;
       const wasm = editorApi.wasmApi();
@@ -545,16 +563,14 @@
           $("tbOcBrokerFontFamily").value = [...$("tbOcBrokerFontFamily").options].find(option => option.value.toLowerCase() === family.toLowerCase()).value;
         }
       }
-      const fontColour = normalizedCellColour(format.fc);
-      if (fontColour) {
-        if ($("tbOcBrokerTextColor")) $("tbOcBrokerTextColor").value = fontColour;
-        setBrokerSwatch("tbOcBrokerTextColorSwatch", fontColour);
-      }
-      const fillColour = normalizedCellColour(format.bg);
-      if (fillColour) {
-        if ($("tbOcBrokerCellColor")) $("tbOcBrokerCellColor").value = fillColour;
-        setBrokerSwatch("tbOcBrokerCellColorSwatch", fillColour);
-      }
+      // A cell with no explicit colour uses the TradeBook picker defaults;
+      // do not leave a stale swatch from whichever cell was selected earlier.
+      const fontColour = normalizedCellColour(format.fc) || "#edf3fc";
+      if ($("tbOcBrokerTextColor")) $("tbOcBrokerTextColor").value = fontColour;
+      setBrokerSwatch("tbOcBrokerTextColorSwatch", fontColour);
+      const fillColour = normalizedCellColour(format.bg) || "#111c2e";
+      if ($("tbOcBrokerCellColor")) $("tbOcBrokerCellColor").value = fillColour;
+      setBrokerSwatch("tbOcBrokerCellColorSwatch", fillColour);
     } catch (_) {
       // Keep the toolbar usable if a selection has no explicit cell format yet.
     }
@@ -590,13 +606,28 @@
       });
     };
 
+    const openNativeColorPicker = input => {
+      if (!input || input.disabled) return;
+      // showPicker() is the supported user-gesture API on current Android Chrome.
+      // The click fallback covers browsers that implement colour inputs but not showPicker.
+      try {
+        if (typeof input.showPicker === "function") input.showPicker();
+        else input.click();
+      } catch (_) {
+        try { input.click(); } catch (error) { console.warn("TradeBook colour picker could not open:", error); }
+      }
+    };
     byId("tbOcBrokerTextColorBtn")?.addEventListener("click", event => {
       event.preventDefault();
-      if (activeContext === "broker" && activeSheetUid && editorApi && !brokerToolbarBusy) byId("tbOcBrokerTextColor")?.click();
+      if (isWorkbookContext(activeContext) && activeSheetUid && editorApi && !brokerToolbarBusy) {
+        openNativeColorPicker(byId("tbOcBrokerTextColor"));
+      }
     });
     byId("tbOcBrokerCellColorBtn")?.addEventListener("click", event => {
       event.preventDefault();
-      if (activeContext === "broker" && activeSheetUid && editorApi && !brokerToolbarBusy) byId("tbOcBrokerCellColor")?.click();
+      if (isWorkbookContext(activeContext) && activeSheetUid && editorApi && !brokerToolbarBusy) {
+        openNativeColorPicker(byId("tbOcBrokerCellColor"));
+      }
     });
     byId("tbOcBrokerTextColor")?.addEventListener("change", event => {
       const colour = event.target.value;
@@ -621,8 +652,9 @@
     bindClick("tbOcBrokerItalicBtn", editor => editor.toggleItalic());
     bindClick("tbOcBrokerWrapBtn", editor => editor.toggleWrap());
     bindClick("tbOcBrokerSaveBtn", async () => {
-      const record = await saveNow(activeSheetUid, "broker");
-      status("Saved on this device · " + new Date(record.updatedAt).toLocaleTimeString(), "broker");
+      const context = activeContext;
+      const record = await saveNow(activeSheetUid, context);
+      status("Saved on this device · " + new Date(record.updatedAt).toLocaleTimeString(), context);
       return record;
     }, { persist: false });
     document.querySelectorAll("[data-tb-oc-broker-halign]").forEach(button => {
@@ -659,7 +691,9 @@
       editor.insertLines();
     });
     bindClick("tbOcBrokerDeleteRowBtn", editor => {
-      editor.selectRow(Number(editor.state.sel.row || 0));
+      // Preserve a multi-row selection made from the row headers. Otherwise
+      // remove the row containing the active cell.
+      if (editor.state.selKind !== "rows") editor.selectRow(Number(editor.state.sel.row || 0));
       editor.deleteLines();
     });
     bindClick("tbOcBrokerAddColumnBtn", editor => {
@@ -668,7 +702,8 @@
       editor.insertLines();
     });
     bindClick("tbOcBrokerDeleteColumnBtn", editor => {
-      editor.selectColumn(Number(editor.state.sel.col || 0));
+      // Preserve a multi-column selection made from the column headers.
+      if (editor.state.selKind !== "cols") editor.selectColumn(Number(editor.state.sel.col || 0));
       editor.deleteLines();
     });
     bindClick("tbOcBrokerEditColumnBtn", editor => {
