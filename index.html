@@ -43,7 +43,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261214-broker-reports-toolbar-v3">
+  <link rel="stylesheet" href="style.css?v=20261214-tradebook-native-sheet-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -1118,14 +1118,9 @@
         <div class="section-heading"><div><h2>Reports &amp; Analytics</h2><p>Manually maintain your trading reports</p></div></div>
         <div class="report-tabs"><button class="report-tab active" data-report-period="daily">Daily</button><button class="report-tab" data-report-period="weekly">Weekly</button><button class="report-tab" data-report-period="monthly">Monthly</button><button class="report-tab" data-report-period="yearly">Yearly</button></div>
 
-        <div class="opencalc-hostbar">
-          <div class="opencalc-host-copy"><strong>Reports &amp; Analytics Spreadsheet</strong><span>OpenCalc sheet · separate saved workbook for each trading mode and report period</span></div>
-          <div class="opencalc-host-actions"><button type="button" class="secondary-btn" data-opencalc-action="save" disabled>Save</button><button type="button" class="primary-btn" data-opencalc-action="download" disabled>Download .xlsx</button></div>
-        </div>
-        <div id="reportOpenCalcToolbarMount" class="tb-oc-toolbar-mount" aria-label="Reports spreadsheet toolbar"></div>
-        <div id="reportOpenCalcError" class="opencalc-error hidden" role="alert" aria-live="assertive"></div>
-        <div id="reportOpenCalcMount" class="opencalc-mount" aria-label="Reports and Analytics spreadsheet"></div>
-        <p id="reportOpenCalcStatus" class="opencalc-status" role="status" aria-live="polite">OpenCalc report sheet is ready to open.</p>
+        <div id="reportOpenCalcToolbarMount" class="tb-oc-toolbar-mount" aria-label="TradeBook Reports spreadsheet toolbar"></div>
+        <div id="reportTableContainer" class="report-table-container tradebook-native-sheet" aria-label="TradeBook Reports and Analytics spreadsheet" role="region" tabindex="0"></div>
+        <div class="tradebook-sheet-footer"><span class="tradebook-sheet-tab active">Sheet1</span><span class="tradebook-sheet-footer-status" id="reportOpenCalcStatus" role="status" aria-live="polite">Saved on this device</span></div>
       </section>
 
       <section id="fieldManagerSection" class="page-section">
@@ -1181,6 +1176,11 @@
 
       <div id="brokerOpenCalcToolbarMount" class="tb-oc-toolbar-mount">
         <div id="tbOcBrokerToolbarBundle" class="tb-oc-toolbar-bundle">
+        <div class="tradebook-sheet-formula-bar" role="group" aria-label="Cell address and formula bar">
+          <input id="tbSheetNameBox" class="tradebook-sheet-name-box" type="text" value="A1" aria-label="Selected cell or range" readonly>
+          <input id="tbSheetFormulaInput" class="tradebook-sheet-formula-input" type="text" placeholder="value or =formula" aria-label="Cell value or formula" autocomplete="off" spellcheck="false">
+          <span id="tbSheetSelectionInfo" class="tradebook-sheet-selection-info" aria-live="polite">1R × 1C</span>
+        </div>
         <div id="tbOcBrokerToolbar" class="broker-sheet-toolbar report-toolbar">
           <div class="report-format-group">
             <label>Text Color<button type="button" class="color-tool-btn" id="tbOcBrokerTextColorBtn"><span class="color-swatch" id="tbOcBrokerTextColorSwatch"></span><span>Choose Color</span></button><input type="color" id="tbOcBrokerTextColor" class="tb-oc-color-input" value="#edf3fc" aria-label="Choose text color"></label>
@@ -1238,9 +1238,8 @@
         </div>
         </div>
       </div>
-      <div id="brokerOpenCalcError" class="opencalc-error hidden" role="alert" aria-live="assertive"></div>
-      <div id="brokerOpenCalcMount" class="opencalc-mount" aria-label="Broker spreadsheet"></div>
-      <p id="brokerOpenCalcStatus" class="opencalc-status" role="status" aria-live="polite">OpenCalc Broker Sheet is ready to open.</p>
+      <div id="brokerTableContainer" class="report-table-container broker-table-container tradebook-native-sheet" aria-label="TradeBook Broker spreadsheet" role="region" tabindex="0"></div>
+      <div class="tradebook-sheet-footer"><span class="tradebook-sheet-tab active">Sheet1</span><span class="tradebook-sheet-footer-status" id="brokerOpenCalcStatus" role="status" aria-live="polite">Saved on this device</span></div>
     </section>
 
     <section id="graphChartSection" class="page-section graph-chart-section hidden" data-top-level-page="graph">
@@ -1551,8 +1550,8 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="opencalc-tradebook.js?v=20261214-broker-reports-toolbar-v3"></script>
-  <script src="app.js?v=20261214-broker-reports-toolbar-v3"></script>
+  <script src="opencalc-tradebook.js?v=20261214-tradebook-native-sheet-v1"></script>
+  <script src="app.js?v=20261214-tradebook-native-sheet-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1720,13 +1719,13 @@
   <script>
     // Register the app-scoped service worker after the first page load. The
     // updateViaCache setting prevents a cached worker script from blocking releases.
-    window.__TRADEBOOK_PWA_BUILD__ = "20261214-broker-reports-toolbar-v3";
+    window.__TRADEBOOK_PWA_BUILD__ = "20261214-tradebook-native-sheet-v1";
     window.__TRADEBOOK_PWA_REGISTRATION__ = null;
     if ("serviceWorker" in navigator && window.isSecureContext) {
       window.addEventListener("load", async () => {
         try {
           const registration = await navigator.serviceWorker.register(
-            "./service-worker.js?v=20261214-broker-reports-toolbar-v3",
+            "./service-worker.js?v=20261214-tradebook-native-sheet-v1",
             { scope: "./", updateViaCache: "none" }
           );
           window.__TRADEBOOK_PWA_REGISTRATION__ = registration;

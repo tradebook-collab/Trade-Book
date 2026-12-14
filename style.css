@@ -8567,3 +8567,207 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
   overflow:hidden !important;
   white-space:nowrap !important;
 }
+
+/* ==========================================================
+   TradeBook-owned spreadsheet surface
+   Compact OpenCalc-inspired grid, native formula bar and green
+   selection handles. All cells are rendered by TradeBook.
+========================================================== */
+.tradebook-native-sheet {
+  position: relative;
+  width: 100%;
+  min-height: 340px;
+  max-height: min(68vh, 720px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  background: var(--panel, #0f1726);
+  border: 1px solid var(--border, #29364a);
+  border-radius: 8px;
+  isolation: isolate;
+}
+.tradebook-native-sheet .report-table {
+  min-width: max-content;
+  table-layout: fixed;
+  font-size: 12px;
+}
+.tradebook-native-sheet .report-table th,
+.tradebook-native-sheet .report-table td {
+  min-width: 120px;
+  max-width: 420px;
+  padding: 0;
+  border: 1px solid var(--border, #344256);
+}
+.tradebook-native-sheet .report-table th {
+  height: 48px;
+  background: var(--panel2, #172235);
+}
+.tradebook-native-sheet .report-table .report-row-number {
+  width: 38px;
+  min-width: 38px !important;
+  max-width: 38px;
+}
+.tradebook-native-sheet .report-cell-input {
+  min-height: 38px;
+  height: 100%;
+  padding: 7px 8px;
+  font-size: 12px;
+  line-height: 1.35;
+  overflow: hidden;
+  cursor: cell;
+  touch-action: pan-x pan-y;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.tradebook-native-sheet .report-cell-input[readonly] {
+  caret-color: transparent;
+}
+.tradebook-native-sheet .report-cell-input.tradebook-cell-editing {
+  cursor: text;
+  -webkit-user-select: text;
+  user-select: text;
+  outline: 2px solid #21b47f;
+  outline-offset: -2px;
+  background: color-mix(in srgb, #21b47f 7%, transparent);
+}
+.tradebook-native-sheet .report-heading-input {
+  min-height: 28px;
+  padding: 4px 6px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.tradebook-native-sheet .sheet-col-letter {
+  padding: 3px 7px 0;
+  font-size: 10px;
+  color: var(--muted, #9aa7b7);
+}
+.tradebook-sheet-formula-bar {
+  display: grid;
+  grid-template-columns: minmax(62px, 86px) minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  margin: 0 0 8px;
+  padding: 7px;
+  border: 1px solid var(--border, #29364a);
+  border-radius: 8px;
+  background: var(--panel, #0f1726);
+}
+.tradebook-sheet-name-box,
+.tradebook-sheet-formula-input {
+  width: 100%;
+  min-width: 0;
+  min-height: 36px;
+  padding: 7px 9px;
+  border: 1px solid var(--border, #344256);
+  border-radius: 6px;
+  background: var(--panel2, #172235);
+  color: var(--text, #edf3fc);
+  font-size: 12px;
+  box-sizing: border-box;
+}
+.tradebook-sheet-name-box {
+  text-align: center;
+  font-weight: 700;
+  opacity: .9;
+}
+.tradebook-sheet-formula-input {
+  text-align: left;
+}
+.tradebook-sheet-selection-info {
+  min-width: max-content;
+  color: var(--muted, #a0adbd);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.tradebook-sheet-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 36px;
+  padding: 4px 8px;
+  border: 1px solid var(--border, #29364a);
+  border-top: 0;
+  border-radius: 0 0 8px 8px;
+  background: var(--panel2, #172235);
+}
+.tradebook-sheet-tab {
+  display: inline-flex;
+  align-items: center;
+  min-height: 26px;
+  padding: 2px 12px;
+  border-bottom: 2px solid transparent;
+  color: var(--text, #edf3fc);
+  font-size: 11px;
+}
+.tradebook-sheet-tab.active {
+  border-bottom-color: #21b47f;
+  color: #21b47f;
+  font-weight: 700;
+}
+.tradebook-sheet-footer-status {
+  color: var(--muted, #9aa7b7);
+  font-size: 11px;
+  text-align: right;
+}
+.tradebook-native-sheet .report-selected-cell,
+.tradebook-native-sheet .report-selected-range {
+  outline: 1px solid rgba(33,180,127,.9);
+  outline-offset: -1px;
+  background: rgba(33,180,127,.12) !important;
+  box-shadow: inset 0 0 0 1px rgba(33,180,127,.22);
+}
+.tradebook-native-sheet .report-table th[data-selected-column="true"] {
+  background: rgba(33,180,127,.18) !important;
+  box-shadow: inset 0 -2px 0 #21b47f;
+}
+.tradebook-native-sheet .report-table td:has(.report-selected-range) {
+  background: rgba(33,180,127,.1) !important;
+}
+.tradebook-native-sheet .sheet-range-handle {
+  width: 22px;
+  height: 22px;
+  margin-left: -11px;
+  margin-top: -11px;
+  z-index: 2001;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  touch-action: none;
+}
+.tradebook-native-sheet .sheet-range-handle::after {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 5px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: #21b47f;
+  border: 2px solid #f7fffb;
+  box-shadow: 0 1px 5px rgba(0,0,0,.55);
+}
+.tradebook-native-sheet .sheet-range-handle:active::after {
+  left: 3px;
+  top: 3px;
+  width: 16px;
+  height: 16px;
+}
+#tbOcBrokerToolbarBundle { width: 100%; }
+#tbOcBrokerToolbarBundle .broker-sheet-toolbar,
+#tbOcBrokerToolbarBundle .broker-sheet-actions { margin-top: 6px; }
+@media (max-width: 600px) {
+  .tradebook-native-sheet { max-height: 62vh; min-height: 300px; }
+  .tradebook-sheet-formula-bar { grid-template-columns: 64px minmax(0,1fr); }
+  .tradebook-sheet-selection-info { grid-column: 1 / -1; justify-self: end; }
+}
+
+/* Selected row headers follow the same green range treatment as selected columns. */
+.tradebook-native-sheet .report-row-number[data-selected-row="true"] {
+  background: rgba(33,180,127,.18) !important;
+  color: #21b47f !important;
+  box-shadow: inset -2px 0 0 #21b47f;
+}
+.tradebook-native-sheet .report-cell-input { touch-action: manipulation; }

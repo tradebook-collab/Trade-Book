@@ -6623,6 +6623,331 @@ function setupPeriodCompareEvents() {
 
 
 /* ==========================================
+   TRADEBOOK NATIVE SPREADSHEET WORKSPACE
+   The same TradeBook-owned toolbar is moved between Broker and Reports.
+   The existing TradeBook table models remain the source of truth.
+========================================== */
+let tradeBookSheetContext = "broker";
+let tradeBookSheetCellSaveTimer = null;
+
+function activateTradeBookSheetContext(kind) {
+  const context = kind === "report" ? "report" : "broker";
+  const bundle = $("tbOcBrokerToolbarBundle");
+  const mount = $(context === "report" ? "reportOpenCalcToolbarMount" : "brokerOpenCalcToolbarMount");
+  if (!bundle || !mount) return;
+  if (bundle.parentElement !== mount) mount.appendChild(bundle);
+  tradeBookSheetContext = context;
+  const root = $("tbOcBrokerToolbar");
+  if (root) root.dataset.sheetContext = context;
+  syncTradeBookFormulaBar(context);
+  syncTradeBookToolbarFromSelection(context);
+  syncTradeBookHistoryButtons();
+}
+
+function tradeBookColumnName(index) {
+  let n = Number(index) + 1, result = "";
+  while (n > 0) { const remainder = (n - 1) % 26; result = String.fromCharCode(65 + remainder) + result; n = Math.floor((n - 1) / 26); }
+  return result;
+}
+
+function tradeBookCellAddress(row, column) {
+  return tradeBookColumnName(column) + String(Number(row) + 1);
+}
+
+function tradeBookGetRawCell(kind, row, column) {
+  if (kind === "report") return String(getReportRows()[row]?.[column] ?? "");
+  return String(brokerData.rows[row]?.[column] ?? "");
+}
+
+function tradeBookCellNumber(kind, row, column, visited) {
+  const raw = tradeBookGetRawCell(kind, row, column).trim();
+  if (!raw) return 0;
+  if (!raw.startsWith("=")) {
+    const number = Number(raw.replace(/[,₹$]/g, ""));
+    return Number.isFinite(number) ? number : 0;
+  }
+  const key = row + ":" + column;
+  if (visited.has(key)) throw new Error("Circular reference");
+  visited.add(key);
+  try { return tradeBookEvaluateFormula(kind, raw.slice(1), visited); }
+  finally { visited.delete(key); }
+}
+
+function tradeBookEvaluateFormula(kind, source, visited = new Set()) {
+  const tokens = String(source).match(/[A-Za-z]{1,3}[0-9]+|[A-Za-z]+|(?:\d+\.?\d*|\.\d+)|[()+\-*/^,:]/g) || [];
+  const compact = String(source).replace(/\s+/g, "");
+  if (!tokens.length || tokens.join("") !== compact) throw new Error("Invalid formula");
+  let at = 0;
+  const peek = () => tokens[at];
+  const take = () => tokens[at++];
+  const readReference = token => {
+    const match = /^([A-Z]{1,3})([1-9]\d*)$/i.exec(token || "");
+    if (!match) throw new Error("Invalid cell reference");
+    let column = 0;
+    for (const letter of match[1].toUpperCase()) column = column * 26 + letter.charCodeAt(0) - 64;
+    return { row: Number(match[2]) - 1, column: column - 1 };
+  };
+  const readPrimary = () => {
+    const token = take();
+    if (token === "+") return readPrimary();
+    if (token === "-") return -Number(readPrimary());
+    if (token === "(") { const value = readExpression(); if (take() !== ")") throw new Error("Missing )"); return value; }
+    if (token === undefined) throw new Error("Missing value");
+    if (/^(?:\d+\.?\d*|\.\d+)$/.test(token)) return Number(token);
+    if (/^[A-Za-z]{1,3}[0-9]+$/.test(token)) {
+      const first = readReference(token);
+      if (peek() === ":") {
+        take(); const second = readReference(take());
+        const values = [];
+        for (let r = Math.min(first.row, second.row); r <= Math.max(first.row, second.row); r++) {
+          for (let c = Math.min(first.column, second.column); c <= Math.max(first.column, second.column); c++) values.push(tradeBookCellNumber(kind, r, c, visited));
+        }
+        return values;
+      }
+      return tradeBookCellNumber(kind, first.row, first.column, visited);
+    }
+    if (/^[A-Za-z]+$/.test(token)) {
+      const fn = token.toUpperCase();
+      if (take() !== "(") throw new Error("Unknown name " + token);
+      const args = [];
+      while (peek() !== ")" && at < tokens.length) {
+        args.push(readExpression());
+        if (peek() === ",") take(); else break;
+      }
+      if (take() !== ")") throw new Error("Missing )");
+      const values = args.flat(Infinity).map(Number).filter(Number.isFinite);
+      if (fn === "SUM") return values.reduce((a,b) => a+b, 0);
+      if (fn === "AVERAGE") return values.length ? values.reduce((a,b) => a+b, 0) / values.length : 0;
+      if (fn === "MIN") return values.length ? Math.min(...values) : 0;
+      if (fn === "MAX") return values.length ? Math.max(...values) : 0;
+      if (fn === "COUNT") return values.length;
+      if (fn === "PRODUCT") return values.reduce((a,b) => a*b, 1);
+      throw new Error("Unsupported function " + fn);
+    }
+    throw new Error("Invalid formula token");
+  };
+  const readPower = () => { let value = readPrimary(); while (peek() === "^") { take(); value = Math.pow(Number(value), Number(readPrimary())); } return value; };
+  const readTerm = () => { let value = readPower(); while (peek() === "*" || peek() === "/") { const op = take(); const rhs = Number(readPower()); value = op === "*" ? Number(value) * rhs : (rhs === 0 ? NaN : Number(value) / rhs); } return value; };
+  const readExpression = () => { let value = readTerm(); while (peek() === "+" || peek() === "-") { const op = take(); const rhs = Number(readTerm()); value = op === "+" ? Number(value) + rhs : Number(value) - rhs; } return value; };
+  const result = Number(readExpression());
+  if (at !== tokens.length || !Number.isFinite(result)) throw new Error("Formula result is not a finite number");
+  return result;
+}
+
+function tradeBookDisplayCell(kind, row, column) {
+  const raw = tradeBookGetRawCell(kind, row, column);
+  if (!raw.trim().startsWith("=")) return raw;
+  try {
+    const value = tradeBookCellNumber(kind, row, column, new Set());
+    return Number.isInteger(value) ? String(value) : String(Number(value.toFixed(8)));
+  } catch (_) { return "#ERROR"; }
+}
+
+function syncTradeBookFormulaBar(kind = tradeBookSheetContext) {
+  const input = $("tbSheetFormulaInput"), name = $("tbSheetNameBox"), info = $("tbSheetSelectionInfo");
+  if (!input || !name || !info) return;
+  const report = kind === "report";
+  const range = report ? selectedReportRange : selectedBrokerRange;
+  const bounds = sheetRangeBounds(range);
+  const selected = report ? selectedReportCell : selectedBrokerCell;
+  if (!bounds) {
+    name.value = selected ? tradeBookCellAddress(...selected.split(":").map(Number)) : "A1";
+    info.textContent = "1R × 1C";
+    input.value = selected ? tradeBookGetRawCell(kind, ...selected.split(":").map(Number)) : "";
+    return;
+  }
+  const rows = bounds.r2 - bounds.r1 + 1, columns = bounds.c2 - bounds.c1 + 1;
+  const startAddress = tradeBookCellAddress(bounds.r1, bounds.c1);
+  const endAddress = tradeBookCellAddress(bounds.r2, bounds.c2);
+  name.value = rows === 1 && columns === 1 ? startAddress : startAddress + ":" + endAddress;
+  info.textContent = rows + "R × " + columns + "C";
+  input.value = tradeBookGetRawCell(kind, bounds.r1, bounds.c1);
+  input.dataset.dirty = "0";
+}
+
+function commitTradeBookFormulaBar() {
+  const input = $("tbSheetFormulaInput");
+  if (!input) return;
+  const kind = tradeBookSheetContext;
+  const range = kind === "report" ? selectedReportRange : selectedBrokerRange;
+  const bounds = sheetRangeBounds(range);
+  if (!bounds) return;
+  const row = bounds.r1, column = bounds.c1, value = input.value;
+  clearTimeout(tradeBookSheetCellSaveTimer);
+  if (kind === "report") {
+    pushReportHistory(currentReportPeriod);
+    saveReportCell(row, column, value);
+    clearTimeout(tradeBookSheetCellSaveTimer);
+    tradeBookSheetCellSaveTimer = null;
+    saveReportToDatabase().then(() => renderReportTable()).catch(error => showToast("Cell save failed: " + error.message));
+  } else {
+    pushBrokerHistory();
+    while (brokerData.rows.length <= row) brokerData.rows.push(Array(brokerData.headings.length).fill(""));
+    while (brokerData.rows[row].length < brokerData.headings.length) brokerData.rows[row].push("");
+    brokerData.rows[row][column] = value;
+    saveBrokerData();
+    renderBrokerSheet();
+  }
+  const status = $(kind === "report" ? "reportOpenCalcStatus" : "brokerOpenCalcStatus");
+  if (status) status.textContent = "Saved on this device";
+}
+
+function syncTradeBookToolbarFromSelection(kind = tradeBookSheetContext) {
+  const report = kind === "report";
+  const style = report ? getReportToolbarStyleSnapshot() : getBrokerToolbarStyleSnapshot();
+  if (!style) return;
+  const size = $("tbOcBrokerFontSize"), family = $("tbOcBrokerFontFamily");
+  if (size) size.value = String(style.fontSize || 14);
+  if (family) family.value = style.fontFamily || "Arial";
+  const textColor = $("tbOcBrokerTextColor"), cellColor = $("tbOcBrokerCellColor");
+  if (textColor && /^#[0-9a-f]{6}$/i.test(style.color || "")) textColor.value = style.color;
+  if (cellColor && /^#[0-9a-f]{6}$/i.test(style.background || "")) cellColor.value = style.background;
+  const textSwatch = $("tbOcBrokerTextColorSwatch"), fillSwatch = $("tbOcBrokerCellColorSwatch");
+  if (textSwatch) textSwatch.style.background = style.color || "#edf3fc";
+  if (fillSwatch) fillSwatch.style.background = style.background || "#111c2e";
+  $("tbOcBrokerBoldBtn")?.classList.toggle("active", !!style.bold);
+  $("tbOcBrokerItalicBtn")?.classList.toggle("active", !!style.italic);
+  $("tbOcBrokerWrapBtn")?.classList.toggle("active", style.wrap !== false);
+  document.querySelectorAll("[data-tb-oc-broker-halign]").forEach(button => button.classList.toggle("active", button.dataset.tbOcBrokerHalign === (style.align || "left")));
+  document.querySelectorAll("[data-tb-oc-broker-valign]").forEach(button => button.classList.toggle("active", button.dataset.tbOcBrokerValign === (style.vertical || "middle")));
+}
+
+function getBrokerToolbarStyleSnapshot() {
+  const style = cloneSpreadsheetStyle(brokerData.defaultStyle);
+  if (selectedBrokerCell) {
+    const [row,column] = selectedBrokerCell.split(":").map(Number);
+    return cloneSpreadsheetStyle({...style, ...(brokerData.columnStyles[column] || {}), ...(brokerData.cells[row + ":" + column] || {})});
+  }
+  if (selectedBrokerColumn !== null) return cloneSpreadsheetStyle({...style, ...(brokerData.columnStyles[selectedBrokerColumn] || {})});
+  return style;
+}
+
+function getReportToolbarStyleSnapshot() {
+  const config = getReportConfig();
+  const style = cloneSpreadsheetStyle(config.defaultStyle);
+  if (selectedReportCell) {
+    const [row,column] = selectedReportCell.split(":").map(Number);
+    return cloneSpreadsheetStyle({...style, ...(config.columnStyles[column] || {}), ...(config.cells[row + ":" + column] || {})});
+  }
+  if (selectedReportColumn !== null) return cloneSpreadsheetStyle({...style, ...(config.columnStyles[selectedReportColumn] || {})});
+  return style;
+}
+
+function syncTradeBookHistoryButtons() {
+  const report = tradeBookSheetContext === "report";
+  const stack = report ? (reportHistory[currentReportPeriod] || {undo:[],redo:[]}) : brokerHistory;
+  const undo = $("tbOcBrokerUndoBtn"), redo = $("tbOcBrokerRedoBtn");
+  if (undo) undo.disabled = !(stack.undo && stack.undo.length);
+  if (redo) redo.disabled = !(stack.redo && stack.redo.length);
+}
+
+function setupTradeBookNativeSheetToolbar() {
+  const bundle = $("tbOcBrokerToolbarBundle");
+  if (!bundle || bundle.dataset.nativeWired === "1") return;
+  bundle.dataset.nativeWired = "1";
+  const byId = id => $(id);
+  const wrapTask = task => Promise.resolve().then(task).catch(error => showToast(error?.message || "Spreadsheet action failed."));
+  const apply = (property, value) => tradeBookSheetContext === "report" ? applyReportFormatting(property, value) : applyBrokerFormatting(property, value);
+  const toggle = property => tradeBookSheetContext === "report" ? toggleReportFormatting(property) : toggleBrokerFormatting(property);
+  const colorPicker = id => {
+    const input = byId(id);
+    if (!input) return;
+    try { if (typeof input.showPicker === "function") input.showPicker(); else input.click(); } catch (_) { input.click(); }
+  };
+  byId("tbOcBrokerTextColorBtn")?.addEventListener("click", () => colorPicker("tbOcBrokerTextColor"));
+  byId("tbOcBrokerCellColorBtn")?.addEventListener("click", () => colorPicker("tbOcBrokerCellColor"));
+  byId("tbOcBrokerTextColor")?.addEventListener("change", event => apply("color", event.target.value));
+  byId("tbOcBrokerCellColor")?.addEventListener("change", event => apply("background", event.target.value));
+  byId("tbOcBrokerFontSize")?.addEventListener("change", event => apply("fontSize", Number(event.target.value)));
+  byId("tbOcBrokerFontFamily")?.addEventListener("change", event => apply("fontFamily", event.target.value));
+  byId("tbOcBrokerBoldBtn")?.addEventListener("click", () => toggle("bold"));
+  byId("tbOcBrokerItalicBtn")?.addEventListener("click", () => toggle("italic"));
+  byId("tbOcBrokerWrapBtn")?.addEventListener("click", () => toggle("wrap"));
+  bundle.querySelectorAll("[data-tb-oc-broker-halign]").forEach(button => button.addEventListener("click", () => apply("align", button.dataset.tbOcBrokerHalign)));
+  bundle.querySelectorAll("[data-tb-oc-broker-valign]").forEach(button => button.addEventListener("click", () => apply("vertical", button.dataset.tbOcBrokerValign)));
+  byId("tbOcBrokerSaveBtn")?.addEventListener("click", () => wrapTask(() => { if (tradeBookSheetContext === "report") return saveAllReportData(); saveBrokerData(); const status = $("brokerOpenCalcStatus"); if (status) status.textContent = "Saved on this device"; showToast("Broker sheet saved."); }));
+  byId("tbOcBrokerUndoBtn")?.addEventListener("click", () => tradeBookSheetContext === "report" ? undoReport() : undoBroker());
+  byId("tbOcBrokerRedoBtn")?.addEventListener("click", () => tradeBookSheetContext === "report" ? redoReport() : redoBroker());
+  byId("tbOcBrokerInsertRowBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? insertReportRowBelowSelected() : insertBrokerRowBelowSelected()));
+  byId("tbOcBrokerInsertColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? insertReportColumnRightOfSelected() : insertBrokerColumnRightOfSelected()));
+  byId("tbOcBrokerMergeBtn")?.addEventListener("click", () => mergeRangeIntoModel(tradeBookSheetContext === "report" ? "report" : "broker"));
+  byId("tbOcBrokerAddRowBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? addReportRow() : addBrokerRow()));
+  byId("tbOcBrokerDeleteRowBtn")?.addEventListener("click", () => {
+    if (tradeBookSheetContext === "report") {
+      const b = sheetRangeBounds(selectedReportRange);
+      if (!b) return showToast("Select a row first.");
+      wrapTask(() => deleteReportRow(b.r1));
+    } else wrapTask(() => deleteBrokerRow());
+  });
+  byId("tbOcBrokerAddColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? addReportColumn() : addBrokerColumn()));
+  byId("tbOcBrokerEditColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? editReportColumn() : editBrokerColumn()));
+  byId("tbOcBrokerDeleteColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? deleteReportColumn() : deleteBrokerColumn()));
+  byId("tbOcBrokerExportBtn")?.addEventListener("click", event => {
+    event.stopPropagation();
+    byId("tbOcBrokerExportMenu")?.classList.toggle("hidden");
+  });
+  bundle.querySelectorAll("[data-tb-oc-broker-export]").forEach(item => item.addEventListener("click", () => {
+    byId("tbOcBrokerExportMenu")?.classList.add("hidden");
+    const kind = tradeBookSheetContext;
+    const format = item.dataset.tbOcBrokerExport;
+    if (format === "csv") kind === "report" ? exportCurrentReportCSV() : exportBrokerCSV();
+    else if (format === "pdf") kind === "report" ? exportCurrentReportPDF() : exportBrokerPDF();
+    else if (format === "xlsx") exportTradeBookSheetXlsx(kind);
+  }));
+  document.addEventListener("click", event => {
+    if (!event.target.closest("#tbOcBrokerSheetActions .export-menu-wrap")) byId("tbOcBrokerExportMenu")?.classList.add("hidden");
+  });
+  const formula = byId("tbSheetFormulaInput");
+  formula?.addEventListener("keydown", event => {
+    if (event.key === "Enter") { event.preventDefault(); formula.dataset.dirty = "0"; commitTradeBookFormulaBar(); }
+  });
+  formula?.addEventListener("blur", () => {
+    if (formula.dataset.dirty === "1") { formula.dataset.dirty = "0"; commitTradeBookFormulaBar(); }
+  });
+  formula?.addEventListener("input", () => { formula.dataset.dirty = "1"; });
+  bundle.querySelectorAll("button,input,select").forEach(control => { control.disabled = false; });
+  syncTradeBookHistoryButtons();
+}
+
+function exportTradeBookSheetXlsx(kind) {
+  const report = kind === "report";
+  const headings = report ? getReportConfig().headings.slice() : brokerData.headings.slice();
+  const rows = report ? getReportRows().map(row => row.slice()) : brokerData.rows.map(row => row.slice());
+  const sheetName = report ? "Reports" : "Broker";
+  const xml = value => String(value ?? "").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");
+  const colName = tradeBookColumnName;
+  const sheetRows = [headings, ...rows];
+  const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheetData>${sheetRows.map((row,ri) => `<row r="${ri+1}">${row.map((value,ci) => { const ref=colName(ci)+String(ri+1); const text=String(value ?? ""); if (/^=/.test(text)) return `<c r="${ref}"><f>${xml(text.slice(1))}</f></c>`; if (!text) return ""; return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xml(text)}</t></is></c>`; }).join("")}</row>`).join("")}</sheetData></worksheet>`;
+  const files = {
+    "[Content_Types].xml": `<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>`,
+    "_rels/.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`,
+    "xl/workbook.xml": `<?xml version="1.0" encoding="UTF-8"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="${sheetName}" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+    "xl/_rels/workbook.xml.rels": `<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>`,
+    "xl/worksheets/sheet1.xml": sheetXml
+  };
+  const encoder = new TextEncoder();
+  const crcTable = exportTradeBookSheetXlsx.crcTable || (exportTradeBookSheetXlsx.crcTable = (() => { const table = new Uint32Array(256); for (let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=(c&1)?(0xedb88320^(c>>>1)):(c>>>1);table[n]=c>>>0;}return table; })());
+  const crc32 = bytes => { let crc=0xffffffff; for (const byte of bytes) crc=crcTable[(crc^byte)&255]^(crc>>>8); return (crc^0xffffffff)>>>0; };
+  const le16 = (n) => [n & 255, (n >>> 8) & 255];
+  const le32 = (n) => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+  const chunks = [], central = []; let offset = 0;
+  Object.entries(files).forEach(([name, content]) => {
+    const nameBytes = encoder.encode(name), data = encoder.encode(content), crc = crc32(data);
+    const local = new Uint8Array([0x50,0x4b,0x03,0x04,...le16(20),...le16(0),...le16(0),...le16(0),...le16(0),...le32(crc),...le32(data.length),...le32(data.length),...le16(nameBytes.length),...le16(0),...nameBytes,...data]);
+    chunks.push(local);
+    const cd = new Uint8Array([0x50,0x4b,0x01,0x02,...le16(20),...le16(20),...le16(0),...le16(0),...le16(0),...le16(0),...le32(crc),...le32(data.length),...le32(data.length),...le16(nameBytes.length),...le16(0),...le16(0),...le16(0),...le16(0),...le32(0),...le32(offset),...nameBytes]);
+    central.push(cd); offset += local.length;
+  });
+  const centralSize = central.reduce((sum, part) => sum + part.length, 0);
+  const end = new Uint8Array([0x50,0x4b,0x05,0x06,...le16(0),...le16(0),...le16(central.length),...le16(central.length),...le32(centralSize),...le32(offset),...le16(0)]);
+  const blob = new Blob([...chunks, ...central, end], {type:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"});
+  const url = URL.createObjectURL(blob), link = document.createElement("a");
+  link.href = url; link.download = report ? `${currentMode}-${currentReportPeriod}-TradeBook.xlsx` : "TradeBook-Broker.xlsx";
+  document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+  showToast("Excel workbook exported.");
+}
+
+/* ==========================================
    BROKER TRANSACTION DETAILS - SHEETS STYLE
 ========================================== */
 
@@ -6677,17 +7002,16 @@ function brokerStyle(style){
   return [style.color?`color:${style.color}`:"",style.background?`background:${style.background}`:"",style.fontSize?`font-size:${style.fontSize}px`:"",style.fontFamily?`font-family:${style.fontFamily}`:"",style.bold?"font-weight:bold":"",style.italic?"font-style:italic":"",style.align?`text-align:${style.align}`:"",style.vertical?`vertical-align:${style.vertical}`:"",style.wrap===false?"white-space:nowrap":"white-space:pre-wrap"].filter(Boolean).join(";");
 }
 function renderBrokerSheet(){
-  if ($("brokerOpenCalcMount") && window.TradeBookOpenCalc) {
-    openTradeBookOpenCalc("broker");
-    return;
-  }
+  if (currentSection === "brokerWorkspace") activateTradeBookSheetContext("broker");
   installSheetSelectionViewportListeners();
   const c=$("brokerTableContainer"); if(!c)return;
   const h=brokerData.headings; brokerData.merges=Array.isArray(brokerData.merges)?brokerData.merges:[];
-  const header=h.map((heading,col)=>`<th data-broker-select-column="${col}" style="width:${Number(brokerData.widths[col])||150}px"><div class="sheet-col-letter">${brokerColumnName(col)}</div><div class="report-header-content"><input class="report-heading-input" data-broker-heading="${col}" value="${safeText(heading)}"></div><span class="report-resize-handle" data-broker-resize-column="${col}"></span></th>`).join("");
-  const body=brokerData.rows.map((row,r)=>{const height=Number(brokerData.rowHeights[r])||44;const cells=[];for(let col=0;col<h.length;col++){const merge=findMergeAt(brokerData.merges,r,col);if(merge&&(r!==merge.r1||col!==merge.c1))continue;const key=r+":"+col;const merged={...brokerData.defaultStyle,...(brokerData.columnStyles[col]||{}),...(brokerData.cells[key]||{})};const css=brokerStyle(merged);const colspan=merge?merge.c2-merge.c1+1:1;const rowspan=merge?merge.r2-merge.r1+1:1;cells.push(`<td colspan="${colspan}" rowspan="${rowspan}" data-broker-cell="${key}" style="${css};height:${height}px"><textarea class="report-cell-input broker-cell-input" data-broker-input="${key}" style="${css}">${safeText(row[col]||"")}</textarea></td>`);}return `<tr data-broker-row="${r}" style="height:${height}px"><td class="report-row-number"><span>${r+1}</span><span class="report-row-resize" data-broker-resize-row="${r}"></span></td>${cells.join("")}</tr>`}).join("");
-  c.innerHTML=`<table class="report-table broker-sheet"><thead><tr><th class="report-row-number sheet-corner">#</th>${header}</tr></thead><tbody>${body||`<tr><td colspan="${h.length+1}" class="empty-cell">No transaction rows. Click Add Row to begin.</td></tr>`}</tbody></table>`;
+  const header=h.map((heading,col)=>`<th data-broker-select-column="${col}" style="width:${Number(brokerData.widths[col])||120}px"><div class="sheet-col-letter">${brokerColumnName(col)}</div><div class="report-header-content"><input class="report-heading-input" data-broker-heading="${col}" value="${safeText(heading)}" aria-label="Column heading ${col+1}"></div><span class="report-resize-handle" data-broker-resize-column="${col}"></span></th>`).join("");
+  const visibleRows=Math.max(30,brokerData.rows.length+10);
+  const body=Array.from({length:visibleRows},(_,r)=>{const row=brokerData.rows[r]||Array(h.length).fill("");const height=Number(brokerData.rowHeights[r])||40;const cells=[];for(let col=0;col<h.length;col++){const merge=findMergeAt(brokerData.merges,r,col);if(merge&&(r!==merge.r1||col!==merge.c1))continue;const key=r+":"+col;const merged={...brokerData.defaultStyle,...(brokerData.columnStyles[col]||{}),...(brokerData.cells[key]||{})};const css=brokerStyle(merged);const colspan=merge?merge.c2-merge.c1+1:1;const rowspan=merge?merge.r2-merge.r1+1:1;cells.push(`<td colspan="${colspan}" rowspan="${rowspan}" data-broker-cell="${key}" style="${css};height:${height}px"><textarea readonly class="report-cell-input broker-cell-input" data-broker-input="${key}" aria-label="${safeText(h[col])} row ${r+1}" style="${css}">${safeText(tradeBookDisplayCell("broker",r,col))}</textarea></td>`);}return `<tr data-broker-row="${r}" style="height:${height}px"><td class="report-row-number"><span>${r+1}</span><span class="report-row-resize" data-broker-resize-row="${r}"></span></td>${cells.join("")}</tr>`}).join("");
+  c.innerHTML=`<table class="report-table broker-sheet"><thead><tr><th class="report-row-number sheet-corner">#</th>${header}</tr></thead><tbody>${body}</tbody></table>`;
   attachBrokerEvents(); updateMergeButtonState("broker");
+  if(selectedBrokerRange) updateBrokerRangeSelection(selectedBrokerRange,false);
   requestAnimationFrame(() => renderSheetSelectionHandles("broker"));
 }
 function brokerSelectedCells(){
@@ -6929,9 +7253,63 @@ function deleteBrokerColumn(){
   try{saveBrokerData();renderBrokerSheet();}
   catch(error){brokerData=before;renderBrokerSheet();showToast("Column delete failed: "+error.message);}
 }
+function bindTradeBookCellEditing(input, kind) {
+  if (!input || input.dataset.tradeBookEditBound === "1") return;
+  input.dataset.tradeBookEditBound = "1";
+  input.readOnly = true;
+  const enterEdit = () => {
+    if (!input.readOnly) return;
+    if (kind === "report") pushReportHistory(currentReportPeriod);
+    else pushBrokerHistory();
+    const key = input.dataset[kind === "report" ? "reportInput" : "brokerInput"];
+    const [row, column] = String(key || "0:0").split(":").map(Number);
+    const rawValue = tradeBookGetRawCell(kind, row, column);
+    input.dataset.tradeBookOriginalValue = rawValue;
+    input.value = rawValue;
+    input.readOnly = false;
+    input.classList.add("tradebook-cell-editing");
+    try { input.focus({preventScroll:true}); } catch (_) { input.focus(); }
+    const length = input.value.length;
+    try { input.setSelectionRange(length, length); } catch (_) {}
+    const status = $(kind === "report" ? "reportOpenCalcStatus" : "brokerOpenCalcStatus");
+    if (status) status.textContent = "Editing cell…";
+  };
+  input.addEventListener("dblclick", event => { event.preventDefault(); enterEdit(); });
+  let lastTap = 0;
+  input.addEventListener("click", () => {
+    if (!input.readOnly) return;
+    const now = Date.now();
+    if (now - lastTap <= 420) enterEdit();
+    lastTap = now;
+  });
+  input.addEventListener("blur", () => {
+    if (!input.readOnly) {
+      input.readOnly = true;
+      input.classList.remove("tradebook-cell-editing");
+      const key = input.dataset[kind === "report" ? "reportInput" : "brokerInput"];
+      const [row, column] = String(key || "0:0").split(":").map(Number);
+      input.value = tradeBookDisplayCell(kind, row, column);
+      const status = $(kind === "report" ? "reportOpenCalcStatus" : "brokerOpenCalcStatus");
+      if (status) status.textContent = "Saved on this device";
+    }
+  });
+  input.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !input.readOnly) {
+      event.preventDefault();
+      const original = input.dataset.tradeBookOriginalValue ?? "";
+      input.value = original;
+      input.dispatchEvent(new Event("input", {bubbles:true}));
+      input.blur();
+    }
+    if (event.key === "Enter" && !event.shiftKey && !input.readOnly) {
+      event.preventDefault();
+      input.blur();
+    }
+  });
+}
+
 function attachBrokerEvents(){
-  enableMobileCellRangeSelection("[data-broker-input]", "broker");
-  document.querySelectorAll("[data-broker-input]").forEach(input=>{input.addEventListener("focus",()=>{pushBrokerHistory();selectedBrokerCell=input.dataset.brokerInput;const [r,c]=selectedBrokerCell.split(":").map(Number);selectedBrokerColumn=c;selectedBrokerRange={start:{row:r,column:c},end:{row:r,column:c}};const container=$("brokerTableContainer");container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));container?.querySelectorAll("[data-broker-select-column]").forEach(h=>h.removeAttribute("data-selected-column"));input.closest("td")?.classList.add("report-selected-cell");requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));syncBrokerToolbarToSelection();});input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.rows[r][c]=input.value;saveBrokerData();});input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(120);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});});
+  document.querySelectorAll("[data-broker-input]").forEach(input=>{bindTradeBookCellEditing(input,"broker");input.addEventListener("focus",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);updateBrokerRangeSelection({start:{row:r,column:c},end:{row:r,column:c}},false);requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));});input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.rows[r][c]=input.value;saveBrokerData();const status=$("brokerOpenCalcStatus");if(status)status.textContent="Saved on this device";syncTradeBookFormulaBar("broker");});input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(120);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});});
   document.querySelectorAll("[data-broker-cell]").forEach(cell=>cell.addEventListener("click",e=>{if(e.target.closest("textarea,input,button"))return;const [row,col]=cell.dataset.brokerCell.split(":").map(Number);if(e.shiftKey&&selectedBrokerCell){const [sr,sc]=selectedBrokerCell.split(":").map(Number);updateBrokerRangeSelection({start:{row:sr,column:sc},end:{row:row,column:col}});}else updateBrokerRangeSelection({start:{row:row,column:col},end:{row:row,column:col}});requestAnimationFrame(()=>syncBrokerToolbarToSelection());}));
   document.querySelectorAll("[data-broker-row]").forEach(rowEl=>rowEl.querySelector(".report-row-number")?.addEventListener("click",()=>{const row=Number(rowEl.dataset.brokerRow);if(!Number.isFinite(row))return;updateBrokerRangeSelection({start:{row:row,column:0},end:{row:row,column:Math.max(0,brokerData.headings.length-1)}});showToast("Row selected.");}));
   document.querySelectorAll("[data-broker-select-column]").forEach(h=>h.addEventListener("click",e=>{
@@ -6943,8 +7321,6 @@ function attachBrokerEvents(){
     updateBrokerRangeSelection({start:{row:0,column:col},end:{row:maxRow,column:col}});
     showToast("Column selected. Drag the ↔ handle at the header edge to resize.");
   }));
-  enableMobileColumnRangeSelection("[data-broker-select-column]", "broker");
-  enableMobileRowRangeSelection("[data-broker-row] .report-row-number", "broker");
     document.querySelectorAll("[data-broker-heading]").forEach(i=>i.addEventListener("change",()=>{pushBrokerHistory();const c=Number(i.dataset.brokerHeading);brokerData.headings[c]=i.value.trim()||brokerData.headings[c];saveBrokerData();}));
   document.querySelectorAll("[data-broker-resize-column]").forEach(handle=>handle.addEventListener("pointerdown",e=>brokerResizeColumn(e,Number(handle.dataset.brokerResizeColumn))));
   document.querySelectorAll("[data-broker-resize-row]").forEach(handle=>handle.addEventListener("pointerdown",e=>brokerResizeRow(e,Number(handle.dataset.brokerResizeRow))));
@@ -7649,6 +8025,7 @@ function updateHistoryButtons(){
   if(rr) rr.disabled=!rh.redo.length;
   if(bu) bu.disabled=!brokerHistory.undo.length;
   if(br) br.disabled=!brokerHistory.redo.length;
+  syncTradeBookHistoryButtons();
 }
 
 /* ==========================================
@@ -7709,7 +8086,7 @@ function getReportConfig(period = currentReportPeriod) {
   }
 
   while (config.widths.length < config.headings.length) {
-    config.widths.push(150);
+    config.widths.push(120);
   }
 
   // Ensure old report rows are extended for additional columns.
@@ -7885,8 +8262,10 @@ function installSheetSelectionViewportListeners(){
   }, {passive:true});
 }
 
-function clearSheetSelectionHandles(){
-  document.querySelectorAll(".sheet-range-handle").forEach(el=>el.remove());
+function clearSheetSelectionHandles(kind = null){
+  document.querySelectorAll(".sheet-range-handle").forEach(el=>{
+    if (!kind || el.dataset.sheetKind === kind) el.remove();
+  });
 }
 function sheetCellAtPoint(kind,x,y){
   const selector=kind==="report"?"[data-report-cell],[data-report-input]":"[data-broker-cell],[data-broker-input]";
@@ -7915,7 +8294,7 @@ function getRenderedSheetCell(kind, row, column) {
 }
 
 function renderSheetSelectionHandles(kind){
-  clearSheetSelectionHandles();
+  clearSheetSelectionHandles(kind);
 
   const range = kind === "report" ? selectedReportRange : selectedBrokerRange;
   const b = sheetRangeBounds(range);
@@ -7939,23 +8318,13 @@ function renderSheetSelectionHandles(kind){
   const fr = first.getBoundingClientRect();
   const lr = last.getBoundingClientRect();
 
-  const isSingleColumn = b.c1 === b.c2;
-  const isSingleRow = b.r1 === b.r2;
-  const positions = isSingleColumn
-    ? [
-        { name: "start", left: fr.right - cr.left + container.scrollLeft, top: fr.top - cr.top + container.scrollTop },
-        { name: "end",   left: lr.right - cr.left + container.scrollLeft, top: lr.bottom - cr.top + container.scrollTop }
-      ]
-    : isSingleRow
-      ? [
-          { name: "start", left: fr.left - cr.left + container.scrollLeft, top: fr.bottom - cr.top + container.scrollTop },
-          { name: "end",   left: lr.right - cr.left + container.scrollLeft, top: lr.bottom - cr.top + container.scrollTop }
-        ]
-      : [
-          { name: "start", left: fr.left - cr.left + container.scrollLeft, top: fr.top - cr.top + container.scrollTop },
-          { name: "end",   left: lr.right - cr.left + container.scrollLeft, top: lr.bottom - cr.top + container.scrollTop }
-        ];
+  const positions = [
+    { name: "start", left: fr.left - cr.left + container.scrollLeft, top: fr.top - cr.top + container.scrollTop },
+    { name: "end", left: lr.right - cr.left + container.scrollLeft, top: lr.bottom - cr.top + container.scrollTop }
+  ];
 
+  const bStartForSheetHandle = {row:b.r1, column:b.c1};
+  const bEndForSheetHandle = {row:b.r2, column:b.c2};
   positions.forEach(pos => {
     const h = document.createElement("span");
     h.className = "sheet-range-handle sheet-range-handle-" + pos.name;
@@ -7977,66 +8346,90 @@ function renderSheetSelectionHandles(kind){
       const fixed = pos.name === "start"
         ? {row:b.r2, column:b.c2}
         : {row:b.r1, column:b.c1};
+      let latestCell = pos.name === "start" ? bStartForSheetHandle : bEndForSheetHandle;
 
       const move = ev => {
         if (ev.pointerId !== pointerId) return;
 
         const cell = sheetCellAtPoint(kind, ev.clientX, ev.clientY);
         if (!cell) return;
+        latestCell = cell;
 
         const next = pos.name === "start"
           ? {start:cell, end:fixed}
           : {start:fixed, end:cell};
 
         if (kind === "report") {
-          updateReportRangeSelection(next);
+          updateReportRangeSelection(next, false);
         } else {
-          updateBrokerRangeSelection(next);
+          updateBrokerRangeSelection(next, false);
         }
 
         ev.preventDefault();
       };
 
-      const up = ev => {
-        if (ev.pointerId !== pointerId) return;
+      const cleanup = () => {
         document.removeEventListener("pointermove", move);
         document.removeEventListener("pointerup", up);
+        document.removeEventListener("pointercancel", cancel);
         pointerId = null;
+      };
+      const up = ev => {
+        if (ev.pointerId !== pointerId) return;
+        cleanup();
+        const finalRange = pos.name === "start"
+          ? {start:latestCell, end:fixed}
+          : {start:fixed, end:latestCell};
+        if (kind === "report") updateReportRangeSelection(finalRange, true);
+        else updateBrokerRangeSelection(finalRange, true);
+      };
+      const cancel = ev => {
+        if (ev.pointerId !== pointerId) return;
+        cleanup();
+        if (kind === "report") updateReportRangeSelection(range, true);
+        else updateBrokerRangeSelection(range, true);
       };
 
       document.addEventListener("pointermove", move, {passive:false});
       document.addEventListener("pointerup", up, {passive:false});
+      document.addEventListener("pointercancel", cancel, {passive:false});
     }, {passive:false});
   });
 }
 
-function updateReportRangeSelection(range){
+function updateReportRangeSelection(range, rebuildHandles = true){
   selectedReportRange=normalizeSheetRange(range);
   if(selectedReportRange){ const a=findMergeAnchor(getReportConfig().merges,selectedReportRange.start.row,selectedReportRange.start.column); selectedReportCell=a.row+":"+a.column; selectedReportColumn=a.column; }
   const container=$("reportTableContainer");
   container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));
+  container?.querySelectorAll("[data-selected-row]").forEach(x=>x.removeAttribute("data-selected-row"));
   const b=sheetRangeBounds(selectedReportRange);
   container?.querySelectorAll("[data-report-select-column]").forEach(header=>header.removeAttribute("data-selected-column"));
   if(b) {
     container?.querySelectorAll("[data-report-cell]").forEach(cell=>{const [r,c]=cell.dataset.reportCell.split(":").map(Number);if(r>=b.r1&&r<=b.r2&&c>=b.c1&&c<=b.c2)cell.classList.add("report-selected-range");});
+    container?.querySelectorAll("[data-report-row]").forEach(rowEl=>{const r=Number(rowEl.dataset.reportRow);if(r>=b.r1&&r<=b.r2)rowEl.querySelector(".report-row-number")?.setAttribute("data-selected-row","true");});
     container?.querySelectorAll("[data-report-select-column]").forEach(header=>{const c=Number(header.dataset.reportSelectColumn);if(c>=b.c1&&c<=b.c2)header.setAttribute("data-selected-column","true");});
   }
   syncReportToolbarToSelection(); updateMergeButtonState("report");
-  requestAnimationFrame(()=>renderSheetSelectionHandles("report"));
+  syncTradeBookFormulaBar("report"); syncTradeBookToolbarFromSelection("report");
+  if (rebuildHandles) requestAnimationFrame(()=>renderSheetSelectionHandles("report"));
 }
-function updateBrokerRangeSelection(range){
+function updateBrokerRangeSelection(range, rebuildHandles = true){
   selectedBrokerRange=normalizeSheetRange(range);
   if(selectedBrokerRange){ const a=findMergeAnchor(brokerData.merges,selectedBrokerRange.start.row,selectedBrokerRange.start.column); selectedBrokerCell=a.row+":"+a.column; selectedBrokerColumn=a.column; }
   const container=$("brokerTableContainer");
   container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));
+  container?.querySelectorAll("[data-selected-row]").forEach(x=>x.removeAttribute("data-selected-row"));
   const b=sheetRangeBounds(selectedBrokerRange);
   container?.querySelectorAll("[data-broker-select-column]").forEach(header=>header.removeAttribute("data-selected-column"));
   if(b) {
     container?.querySelectorAll("[data-broker-cell]").forEach(cell=>{const [r,c]=cell.dataset.brokerCell.split(":").map(Number);if(r>=b.r1&&r<=b.r2&&c>=b.c1&&c<=b.c2)cell.classList.add("report-selected-range");});
+    container?.querySelectorAll("[data-broker-row]").forEach(rowEl=>{const r=Number(rowEl.dataset.brokerRow);if(r>=b.r1&&r<=b.r2)rowEl.querySelector(".report-row-number")?.setAttribute("data-selected-row","true");});
     container?.querySelectorAll("[data-broker-select-column]").forEach(header=>{const c=Number(header.dataset.brokerSelectColumn);if(c>=b.c1&&c<=b.c2)header.setAttribute("data-selected-column","true");});
   }
   syncBrokerToolbarToSelection(); updateMergeButtonState("broker");
-  requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));
+  syncTradeBookFormulaBar("broker"); syncTradeBookToolbarFromSelection("broker");
+  if (rebuildHandles) requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));
 }
 function enableMobileColumnRangeSelection(selector, kind){
   const dataKey=kind==="report"?"reportSelectColumn":"brokerSelectColumn";
@@ -8230,121 +8623,41 @@ function mergeRangeIntoModel(kind){
   if(isReport)saveReportToDatabase().then(renderReportTable).catch(e=>showToast("Merge save failed: "+e.message));else{saveBrokerData();renderBrokerSheet();}
   showToast("Cells merged.");
 }
-function openTradeBookOpenCalc(context) {
-  const uid = activeStorageUid || tradeBookAuthUser?.uid || auth?.currentUser?.uid || window.__tradeBookActiveUid || "";
-  const target = String(context || "");
-  const isBroker = target === "broker";
-  const statusId = isBroker ? "brokerOpenCalcStatus" : "reportOpenCalcStatus";
-  const errorId = isBroker ? "brokerOpenCalcError" : "reportOpenCalcError";
-  const statusEl = $(statusId);
-  const errorEl = $(errorId);
-  const mount = $(isBroker ? "brokerOpenCalcMount" : "reportOpenCalcMount");
-  const actionButtons = [...(mount?.closest("section")?.querySelectorAll("[data-opencalc-action]") || [])];
-  actionButtons.forEach(button => { button.disabled = true; });
-  if (!uid || !window.TradeBookOpenCalc) {
-    if (statusEl) statusEl.textContent = "Sign in to open this spreadsheet.";
-    if (errorEl) { errorEl.textContent = "TradeBook account or OpenCalc engine is not ready."; errorEl.classList.remove("hidden"); }
-    return;
-  }
-  if (errorEl) { errorEl.textContent = ""; errorEl.classList.add("hidden"); }
-  if (statusEl) statusEl.textContent = "Opening spreadsheet…";
-  window.TradeBookOpenCalc.setUser(uid)
-    .then(() => window.TradeBookOpenCalc.open(uid, target))
-    .then(() => {
-      // Enable the controls only after this exact workbook is active. This
-      // prevents a fast tap during navigation from saving the previous sheet.
-      if (window.TradeBookOpenCalc.getActiveContext?.() === target) {
-        actionButtons.forEach(button => { button.disabled = false; });
-      }
-    })
-    .catch(error => {
-      console.error("TradeBook OpenCalc could not open:", error);
-      if (statusEl) statusEl.textContent = "Spreadsheet could not be opened.";
-      if (errorEl) { errorEl.textContent = error?.message || "Could not open the spreadsheet."; errorEl.classList.remove("hidden"); }
-    });
-}
-
 function renderReportTable() {
-  if ($("reportOpenCalcMount") && window.TradeBookOpenCalc) {
-    openTradeBookOpenCalc(`reports-${currentMode}-${currentReportPeriod}`);
-    return;
-  }
+  if (currentSection === "reportsSection") activateTradeBookSheetContext("report");
   installSheetSelectionViewportListeners();
   const container = $("reportTableContainer");
   if (!container) return;
-
-  ensureReportColumnToolbar(container);
-
   const rows = getReportRows();
   const config = getReportConfig();
   const count = config.headings.length;
-
   const headerHTML = config.headings.map((heading,column) => `
-    <th data-report-select-column="${column}"
-      style="width:${numberValue(config.widths[column]) || 150}px">
+    <th data-report-select-column="${column}" style="width:${numberValue(config.widths[column]) || 120}px">
       <div class="sheet-col-letter">${reportColumnName(column)}</div>
-      <div class="report-header-content">
-        <input class="report-heading-input"
-          data-report-heading="${column}"
-          value="${safeText(heading)}"
-          aria-label="Column heading ${column + 1}">
-      </div>
+      <div class="report-header-content"><input class="report-heading-input" data-report-heading="${column}" value="${safeText(heading)}" aria-label="Column heading ${column+1}"></div>
       <span class="report-resize-handle" data-resize-column="${column}"></span>
-    </th>
-  `).join("");
-
-  const merges=config.merges||[];
-  const bodyHTML = rows.map((row,rowIndex) => {
-    const height = numberValue(config.rowHeights[rowIndex]) || 44;
+    </th>`).join("");
+  const visibleRows = Math.max(30, rows.length + 10);
+  const bodyHTML = Array.from({length:visibleRows},(_,rowIndex) => {
+    const row = rows[rowIndex] || Array(count).fill("");
+    const height = numberValue(config.rowHeights[rowIndex]) || 40;
     const cells = [];
     for(let column=0;column<count;column++){
       const heading=config.headings[column];
-      const merge=findMergeAt(merges,rowIndex,column);
+      const merge=findMergeAt(config.merges||[],rowIndex,column);
       if(merge && (rowIndex!==merge.r1 || column!==merge.c1)) continue;
-      const key = rowIndex + ":" + column;
-      const colspan=merge?merge.c2-merge.c1+1:1;
-      const rowspan=merge?merge.r2-merge.r1+1:1;
-      const style = config.cells[key] || {};
-      const columnStyle = config.columnStyles[column] || {};
-      const merged = {...config.defaultStyle,...columnStyle,...style};
-      const css = [
-        merged.color ? "color:" + merged.color : "",
-        merged.background ? "background:" + merged.background : "",
-        merged.fontSize ? "font-size:" + merged.fontSize + "px" : "",
-        merged.fontFamily ? "font-family:" + merged.fontFamily : "",
-        merged.bold ? "font-weight:bold" : "",
-        merged.italic ? "font-style:italic" : "",
-        merged.align ? "text-align:" + merged.align : "",
-        merged.vertical ? "vertical-align:" + merged.vertical : "",
-        merged.wrap === false ? "white-space:nowrap" : "white-space:pre-wrap"
-      ].filter(Boolean).join(";");
-
-      cells.push(`<td colspan="${colspan}" rowspan="${rowspan}" style="${css};height:${height}px" data-report-cell="${rowIndex}:${column}">
-        <textarea class="report-cell-input" data-report-input="${rowIndex}:${column}"
-          aria-label="${safeText(heading)} row ${rowIndex + 1}" style="${css}">${safeText(row[column] || "")}</textarea>
-      </td>`);
+      const key=rowIndex+":"+column;
+      const merged={...config.defaultStyle,...(config.columnStyles[column]||{}),...(config.cells[key]||{})};
+      const css=[merged.color?"color:"+merged.color:"",merged.background?"background:"+merged.background:"",merged.fontSize?"font-size:"+merged.fontSize+"px":"",merged.fontFamily?"font-family:"+merged.fontFamily:"",merged.bold?"font-weight:bold":"",merged.italic?"font-style:italic":"",merged.align?"text-align:"+merged.align:"",merged.vertical?"vertical-align:"+merged.vertical:"",merged.wrap===false?"white-space:nowrap":"white-space:pre-wrap"].filter(Boolean).join(";");
+      const colspan=merge?merge.c2-merge.c1+1:1, rowspan=merge?merge.r2-merge.r1+1:1;
+      cells.push(`<td colspan="${colspan}" rowspan="${rowspan}" style="${css};height:${height}px" data-report-cell="${key}"><textarea readonly class="report-cell-input" data-report-input="${key}" aria-label="${safeText(heading)} row ${rowIndex+1}" style="${css}">${safeText(tradeBookDisplayCell("report",rowIndex,column))}</textarea></td>`);
     }
-    const cellHTML=cells.join("");
-
-    return `<tr data-report-row="${rowIndex}" style="height:${height}px">
-      <td class="report-row-number"><span>${rowIndex + 1}</span><span class="report-row-resize" data-resize-row="${rowIndex}"></span></td>
-      ${cellHTML}
-    </tr>`;
+    return `<tr data-report-row="${rowIndex}" style="height:${height}px"><td class="report-row-number"><span>${rowIndex+1}</span><span class="report-row-resize" data-resize-row="${rowIndex}"></span></td>${cells.join("")}</tr>`;
   }).join("");
-
-  container.innerHTML = `
-    <table class="report-table">
-      <thead><tr>
-        <th class="report-row-number sheet-corner">#</th>
-        ${headerHTML}
-      </tr></thead>
-      <tbody>
-        ${bodyHTML || `<tr><td colspan="${count + 1}" class="empty-cell">No report rows. Click Add Row to begin.</td></tr>`}
-      </tbody>
-    </table>
-  `;
-
+  container.innerHTML=`<table class="report-table"><thead><tr><th class="report-row-number sheet-corner">#</th>${headerHTML}</tr></thead><tbody>${bodyHTML}</tbody></table>`;
   attachReportCellEvents();
+  if(selectedReportRange) updateReportRangeSelection(selectedReportRange,false);
+  requestAnimationFrame(()=>renderSheetSelectionHandles("report"));
 }
 
 /* ==========================================
@@ -8526,22 +8839,27 @@ async function deleteReportColumn() {
 function saveReportCell(rowIndex,column,value) {
   const rows = getReportRows();
   const config = getReportConfig();
-
-  while (rows.length <= rowIndex) {
-    rows.push(Array(config.headings.length).fill(""));
-  }
-
-  while (rows[rowIndex].length < config.headings.length) {
-    rows[rowIndex].push("");
-  }
-
+  while (rows.length <= rowIndex) rows.push(Array(config.headings.length).fill(""));
+  while (rows[rowIndex].length < config.headings.length) rows[rowIndex].push("");
   rows[rowIndex][column] = value;
+  clearTimeout(tradeBookSheetCellSaveTimer);
+  tradeBookSheetCellSaveTimer = setTimeout(() => {
+    saveReportToDatabase().then(() => {
+      const status = $("reportOpenCalcStatus");
+      if (status) status.textContent = "Saved on this device";
+    }).catch(error => {
+      const status = $("reportOpenCalcStatus");
+      if (status) status.textContent = "Save failed — use Save to retry";
+      console.error("TradeBook report cell autosave failed:", error);
+    });
+  }, 450);
 }
 
 function captureReportInputs() {
+  const existingRows = getReportRows();
   document.querySelectorAll("[data-report-input]").forEach(input => {
     const [row,column] = input.dataset.reportInput.split(":").map(Number);
-    saveReportCell(row,column,input.value);
+    if (row < existingRows.length || input.value !== "") saveReportCell(row,column,input.value);
   });
 
   document.querySelectorAll("[data-report-heading]").forEach(input => {
@@ -8736,8 +9054,6 @@ async function saveAllReportData() {
 ========================================== */
 
 function attachReportCellEvents() {
-  enableMobileCellRangeSelection("[data-report-input]", "report");
-  enableMobileColumnRangeSelection("[data-report-select-column]", "report");
 
   document.querySelectorAll("[data-report-cell]").forEach(cell => {
     cell.addEventListener("click", event => {
@@ -8758,27 +9074,17 @@ function attachReportCellEvents() {
   });
 
   document.querySelectorAll("[data-report-input]").forEach(input => {
+    bindTradeBookCellEditing(input,"report");
     input.addEventListener("focus",() => {
-      pushReportHistory(currentReportPeriod);
-      selectedReportCell = input.dataset.reportInput;
-      selectedReportColumn = Number(String(selectedReportCell).split(":")[1]);
-      const [fr,fc]=selectedReportCell.split(":").map(Number);
-      selectedReportRange={start:{row:fr,column:fc},end:{row:fr,column:fc}};
-      const container=$("reportTableContainer");
-      container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(cell=>cell.classList.remove("report-selected-cell","report-selected-range"));
-      container?.querySelectorAll("[data-report-select-column]").forEach(header=>header.removeAttribute("data-selected-column"));
-      input.closest("td")?.classList.add("report-selected-cell");
+      const [fr,fc]=input.dataset.reportInput.split(":").map(Number);
+      updateReportRangeSelection({start:{row:fr,column:fc},end:{row:fr,column:fc}},false);
       requestAnimationFrame(()=>renderSheetSelectionHandles("report"));
-      // Keep every toolbar control synchronized with the formatting of the
-      // newly selected cell. The cell may use the fixed default style even
-      // when the toolbar was previously showing the formatting of another
-      // cell/column.
-      syncReportToolbarToSelection();
     });
 
     input.addEventListener("input",() => {
       const [row,column] = input.dataset.reportInput.split(":").map(Number);
       saveReportCell(row,column,input.value);
+      syncTradeBookFormulaBar("report");
     });
   });
 
@@ -8800,7 +9106,7 @@ function attachReportCellEvents() {
           while (config.headings.length <= c) {
             const newCol = config.headings.length;
             config.headings.push("New Column");
-            config.widths.push(150);
+            config.widths.push(120);
             delete config.columnStyles[newCol];
           }
           while (rows[r].length <= c) rows[r].push("");
@@ -8865,7 +9171,6 @@ function attachReportCellEvents() {
     });
   });
 
-  enableMobileRowRangeSelection("[data-report-row] .report-row-number", "report");
   attachColumnResizeEvents();
   attachRowResizeEvents();
 }
@@ -10780,6 +11085,7 @@ function setupEventListeners() {
   setupSpreadsheetColorChoosers();
   setupReportToolbar();
   setupBrokerToolbar();
+  setupTradeBookNativeSheetToolbar();
   updateHistoryButtons();
   setupPeriodOverview();
   setupPeriodCompareEvents();
