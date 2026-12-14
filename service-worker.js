@@ -100,8 +100,8 @@ try {
 
 
 /* TradeBook PWA Service Worker - Premium PWA & Mobile */
-const CACHE_NAME = "tradebook-pwa-v48-tradebook-native-sheet-v1";
-const BUILD = "20261214-tradebook-native-sheet-v1";
+const CACHE_NAME = "tradebook-pwa-v49-tradebook-native-sheet-v2";
+const BUILD = "20261214-tradebook-native-sheet-v2";
 const APP_SHELL = [
   "./",
   "./index.html",

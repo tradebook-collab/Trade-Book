@@ -7001,7 +7001,7 @@ function brokerColumnName(index){let n=index+1,r="";while(n){let rem=(n-1)%26;r=
 function brokerStyle(style){
   return [style.color?`color:${style.color}`:"",style.background?`background:${style.background}`:"",style.fontSize?`font-size:${style.fontSize}px`:"",style.fontFamily?`font-family:${style.fontFamily}`:"",style.bold?"font-weight:bold":"",style.italic?"font-style:italic":"",style.align?`text-align:${style.align}`:"",style.vertical?`vertical-align:${style.vertical}`:"",style.wrap===false?"white-space:nowrap":"white-space:pre-wrap"].filter(Boolean).join(";");
 }
-function renderBrokerSheet(){
+function renderBrokerSheetCore(){
   if (currentSection === "brokerWorkspace") activateTradeBookSheetContext("broker");
   installSheetSelectionViewportListeners();
   const c=$("brokerTableContainer"); if(!c)return;
@@ -7014,6 +7014,23 @@ function renderBrokerSheet(){
   if(selectedBrokerRange) updateBrokerRangeSelection(selectedBrokerRange,false);
   requestAnimationFrame(() => renderSheetSelectionHandles("broker"));
 }
+function renderBrokerSheet(){
+  const container = $("brokerTableContainer");
+  if (!container) return;
+  try {
+    renderBrokerSheetCore();
+    if (!container.querySelector(".broker-sheet")) throw new Error("The Broker sheet table was not created.");
+    container.dataset.tradebookSheetBuild = "native-v2";
+    const status = $("brokerOpenCalcStatus");
+    if (status && !/Saved|Saving|Failed/.test(status.textContent || "")) status.textContent = "TradeBook Native Sheet v2";
+  } catch (error) {
+    console.error("TradeBook Broker Sheet render failed:", error);
+    container.innerHTML = `<div class="sheet-render-error" role="alert"><strong>TradeBook Sheet could not be displayed.</strong><span>${safeText(error?.message || "Unknown rendering error")}</span><small>Refresh the page after confirming the latest TradeBook files are deployed.</small></div>`;
+    const status = $("brokerOpenCalcStatus");
+    if (status) status.textContent = "Sheet failed to load";
+  }
+}
+
 function brokerSelectedCells(){
   const b = sheetRangeBounds(selectedBrokerRange);
   if(b){
@@ -8623,7 +8640,7 @@ function mergeRangeIntoModel(kind){
   if(isReport)saveReportToDatabase().then(renderReportTable).catch(e=>showToast("Merge save failed: "+e.message));else{saveBrokerData();renderBrokerSheet();}
   showToast("Cells merged.");
 }
-function renderReportTable() {
+function renderReportTableCore() {
   if (currentSection === "reportsSection") activateTradeBookSheetContext("report");
   installSheetSelectionViewportListeners();
   const container = $("reportTableContainer");
@@ -8658,6 +8675,23 @@ function renderReportTable() {
   attachReportCellEvents();
   if(selectedReportRange) updateReportRangeSelection(selectedReportRange,false);
   requestAnimationFrame(()=>renderSheetSelectionHandles("report"));
+}
+
+function renderReportTable() {
+  const container = $("reportTableContainer");
+  if (!container) return;
+  try {
+    renderReportTableCore();
+    if (!container.querySelector(".report-table")) throw new Error("The Reports sheet table was not created.");
+    container.dataset.tradebookSheetBuild = "native-v2";
+    const status = $("reportOpenCalcStatus");
+    if (status && !/Saved|Saving|Failed/.test(status.textContent || "")) status.textContent = "TradeBook Native Sheet v2";
+  } catch (error) {
+    console.error("TradeBook Reports Sheet render failed:", error);
+    container.innerHTML = `<div class="sheet-render-error" role="alert"><strong>TradeBook Reports Sheet could not be displayed.</strong><span>${safeText(error?.message || "Unknown rendering error")}</span><small>Refresh the page after confirming the latest TradeBook files are deployed.</small></div>`;
+    const status = $("reportOpenCalcStatus");
+    if (status) status.textContent = "Sheet failed to load";
+  }
 }
 
 /* ==========================================
@@ -11274,6 +11308,7 @@ async function renderEverything() {
   renderStandardFormFields();
   renderCustomFormFields();
   renderReportTable();
+  renderBrokerSheet();
   updateDriveStatus();
   if (currentSection === "attachmentManagerWorkspace") renderAttachmentManager();
   if (currentSection === "tradeHistoryWorkspace") {
@@ -11292,6 +11327,8 @@ async function initializeDatabaseAndData() {
   await loadDatabaseData();
   await loadReportsFromDatabase();
   databaseReady = true;
+  renderBrokerSheet();
+  renderReportTable();
   await ensureTradeHistoryBaselines();
   await purgeExpiredDeletedTradeHistory();
   if (currentSection === "tradeHistoryWorkspace") {

@@ -43,7 +43,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261214-tradebook-native-sheet-v1">
+  <link rel="stylesheet" href="style.css?v=20261214-tradebook-native-sheet-v2">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -1119,8 +1119,8 @@
         <div class="report-tabs"><button class="report-tab active" data-report-period="daily">Daily</button><button class="report-tab" data-report-period="weekly">Weekly</button><button class="report-tab" data-report-period="monthly">Monthly</button><button class="report-tab" data-report-period="yearly">Yearly</button></div>
 
         <div id="reportOpenCalcToolbarMount" class="tb-oc-toolbar-mount" aria-label="TradeBook Reports spreadsheet toolbar"></div>
-        <div id="reportTableContainer" class="report-table-container tradebook-native-sheet" aria-label="TradeBook Reports and Analytics spreadsheet" role="region" tabindex="0"></div>
-        <div class="tradebook-sheet-footer"><span class="tradebook-sheet-tab active">Sheet1</span><span class="tradebook-sheet-footer-status" id="reportOpenCalcStatus" role="status" aria-live="polite">Saved on this device</span></div>
+        <div id="reportTableContainer" class="report-table-container tradebook-native-sheet" aria-label="TradeBook Reports and Analytics spreadsheet" role="region" tabindex="0" data-tradebook-sheet-build="native-v2"><div class="sheet-boot-placeholder">Loading TradeBook Reports Sheet…</div></div>
+        <div class="tradebook-sheet-footer"><span class="tradebook-sheet-tab active">Sheet1</span><span class="tradebook-sheet-footer-status" id="reportOpenCalcStatus" role="status" aria-live="polite">TradeBook Native Sheet v2 · Loading</span></div>
       </section>
 
       <section id="fieldManagerSection" class="page-section">
@@ -1238,8 +1238,8 @@
         </div>
         </div>
       </div>
-      <div id="brokerTableContainer" class="report-table-container broker-table-container tradebook-native-sheet" aria-label="TradeBook Broker spreadsheet" role="region" tabindex="0"></div>
-      <div class="tradebook-sheet-footer"><span class="tradebook-sheet-tab active">Sheet1</span><span class="tradebook-sheet-footer-status" id="brokerOpenCalcStatus" role="status" aria-live="polite">Saved on this device</span></div>
+      <div id="brokerTableContainer" class="report-table-container broker-table-container tradebook-native-sheet" aria-label="TradeBook Broker spreadsheet" role="region" tabindex="0" data-tradebook-sheet-build="native-v2"><div class="sheet-boot-placeholder">Loading TradeBook Broker Sheet…</div></div>
+      <div class="tradebook-sheet-footer"><span class="tradebook-sheet-tab active">Sheet1</span><span class="tradebook-sheet-footer-status" id="brokerOpenCalcStatus" role="status" aria-live="polite">TradeBook Native Sheet v2 · Loading</span></div>
     </section>
 
     <section id="graphChartSection" class="page-section graph-chart-section hidden" data-top-level-page="graph">
@@ -1550,8 +1550,8 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="opencalc-tradebook.js?v=20261214-tradebook-native-sheet-v1"></script>
-  <script src="app.js?v=20261214-tradebook-native-sheet-v1"></script>
+  <script src="opencalc-tradebook.js?v=20261214-tradebook-native-sheet-v2"></script>
+  <script src="app.js?v=20261214-tradebook-native-sheet-v2"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1719,13 +1719,13 @@
   <script>
     // Register the app-scoped service worker after the first page load. The
     // updateViaCache setting prevents a cached worker script from blocking releases.
-    window.__TRADEBOOK_PWA_BUILD__ = "20261214-tradebook-native-sheet-v1";
+    window.__TRADEBOOK_PWA_BUILD__ = "20261214-tradebook-native-sheet-v2";
     window.__TRADEBOOK_PWA_REGISTRATION__ = null;
     if ("serviceWorker" in navigator && window.isSecureContext) {
       window.addEventListener("load", async () => {
         try {
           const registration = await navigator.serviceWorker.register(
-            "./service-worker.js?v=20261214-tradebook-native-sheet-v1",
+            "./service-worker.js?v=20261214-tradebook-native-sheet-v2",
             { scope: "./", updateViaCache: "none" }
           );
           window.__TRADEBOOK_PWA_REGISTRATION__ = registration;

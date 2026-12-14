@@ -8771,3 +8771,15 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
   box-shadow: inset -2px 0 0 #21b47f;
 }
 .tradebook-native-sheet .report-cell-input { touch-action: manipulation; }
+
+
+/* Native Sheet v2 boot and failure diagnostics: never leave an unexplained blank panel. */
+.tradebook-native-sheet .sheet-boot-placeholder,
+.tradebook-native-sheet .sheet-render-error {
+  display:flex; flex-direction:column; justify-content:center; align-items:flex-start;
+  gap:8px; min-height:300px; padding:20px; color:var(--muted,#9aa7b7);
+  font-size:13px; line-height:1.5; box-sizing:border-box;
+}
+.tradebook-native-sheet .sheet-render-error strong { color:#ff7777; font-size:14px; }
+.tradebook-native-sheet .sheet-render-error span { color:var(--text,#edf3fc); overflow-wrap:anywhere; }
+.tradebook-native-sheet .sheet-render-error small { color:var(--muted,#9aa7b7); }
