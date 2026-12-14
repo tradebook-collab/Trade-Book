@@ -43,7 +43,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261214-opencalc-inline-v2">
+  <link rel="stylesheet" href="style.css?v=20261214-broker-toolbar-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -1178,9 +1178,60 @@
     <section id="brokerWorkspace" class="workspace hidden">
       <div class="section-heading"><div><h2>Broker</h2><p>Broker Transactions</p></div></div>
 
-      <div class="opencalc-hostbar">
-        <div class="opencalc-host-copy"><strong>Broker Transactions Spreadsheet</strong><span>OpenCalc sheet · workbook saved locally to this TradeBook account</span></div>
-        <div class="opencalc-host-actions"><button type="button" class="secondary-btn" data-opencalc-action="save" disabled>Save</button><button type="button" class="primary-btn" data-opencalc-action="download" disabled>Download .xlsx</button></div>
+      <div id="tbOcBrokerToolbar" class="broker-sheet-toolbar report-toolbar">
+        <div class="report-format-group">
+          <label>Text Color<button type="button" class="color-tool-btn" id="tbOcBrokerTextColorBtn"><span class="color-swatch" id="tbOcBrokerTextColorSwatch"></span><span>Choose Color</span></button><input type="color" id="tbOcBrokerTextColor" value="#edf3fc" hidden></label>
+          <label>Cell Background<button type="button" class="color-tool-btn" id="tbOcBrokerCellColorBtn"><span class="color-swatch" id="tbOcBrokerCellColorSwatch"></span><span>Choose Color</span></button><input type="color" id="tbOcBrokerCellColor" value="#111c2e" hidden></label>
+          <label>Font Size<select id="tbOcBrokerFontSize"><option value="12">12</option><option value="14" selected>14</option><option value="16">16</option><option value="18">18</option><option value="20">20</option></select></label>
+          <label>Font Family<select id="tbOcBrokerFontFamily"><option value="Arial">Arial</option><option value="Verdana">Verdana</option><option value="Georgia">Georgia</option><option value="Tahoma">Tahoma</option><option value="monospace">Monospace</option></select></label>
+        </div>
+        <div class="report-format-group">
+          <button type="button" id="tbOcBrokerBoldBtn" class="format-btn" aria-label="Bold"><b>B</b></button>
+          <button type="button" id="tbOcBrokerItalicBtn" class="format-btn" aria-label="Italic"><i>I</i></button>
+          <div class="sheet-icon-group" role="group" aria-label="Horizontal alignment">
+            <button type="button" class="sheet-icon-btn" data-tb-oc-broker-halign="left" title="Align left" aria-label="Align left"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"><path d="M10 14h42M10 26h28M10 38h42M10 50h30"/></g></svg></button>
+            <button type="button" class="sheet-icon-btn active" data-tb-oc-broker-halign="center" title="Align center" aria-label="Align center"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"><path d="M10 14h44M17 26h30M10 38h44M17 50h30"/></g></svg></button>
+            <button type="button" class="sheet-icon-btn" data-tb-oc-broker-halign="right" title="Align right" aria-label="Align right"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"><path d="M12 14h42M26 26h28M12 38h42M24 50h30"/></g></svg></button>
+          </div>
+          <div class="sheet-icon-group" role="group" aria-label="Vertical alignment">
+            <button type="button" class="sheet-icon-btn" data-tb-oc-broker-valign="top" title="Align top" aria-label="Align top"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M32 52V16M20 28l12-12 12 12"/><path d="M14 54h36"/></g></svg></button>
+            <button type="button" class="sheet-icon-btn active" data-tb-oc-broker-valign="middle" title="Align middle" aria-label="Align middle"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M32 10v18M20 22l12 12 12-12M32 54V36M20 46l12-12 12 12"/><path d="M10 34h44"/></g></svg></button>
+            <button type="button" class="sheet-icon-btn" data-tb-oc-broker-valign="bottom" title="Align bottom" aria-label="Align bottom"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M32 12v36M20 36l12 12 12-12"/><path d="M14 10h36"/></g></svg></button>
+          </div>
+          <button type="button" id="tbOcBrokerWrapBtn" class="format-btn">Wrap</button>
+          <button type="button" id="tbOcBrokerSaveBtn" class="primary-btn">Save</button>
+        </div>
+      </div>
+
+      <div id="tbOcBrokerSheetActions" class="broker-sheet-actions report-toolbar sheet-actions-grid">
+        <div class="sheet-action-icon-row">
+          <span class="history-button-group" aria-label="Undo and Redo controls">
+            <button type="button" id="tbOcBrokerUndoBtn" class="sheet-icon-btn history-icon-btn" title="Undo" aria-label="Undo"><svg class="sheet-inline-icon history-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 24h26c10 0 16 6 16 14s-6 14-16 14H24" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"/><path d="M12 24l12-12M12 24l12 12" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+            <button type="button" id="tbOcBrokerRedoBtn" class="sheet-icon-btn history-icon-btn" title="Redo" aria-label="Redo"><svg class="sheet-inline-icon history-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><path d="M52 24H26c-10 0-16 6-16 14s6 14 16 14h14" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"/><path d="M52 24L40 12M52 24L40 36" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+          </span>
+          <button type="button" id="tbOcBrokerInsertColumnBtn" class="sheet-icon-btn" title="Insert column between selected and next column" aria-label="Insert column between selected and next column"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="10" width="16" height="44" rx="2"/><rect x="38" y="10" width="16" height="44" rx="2"/><path d="M32 24v16M25 32h14"/></g></svg></button>
+          <button type="button" id="tbOcBrokerInsertRowBtn" class="sheet-icon-btn" title="Insert row between selected and next row" aria-label="Insert row between selected and next row"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><rect x="10" y="10" width="44" height="14" rx="2"/><rect x="10" y="40" width="44" height="14" rx="2"/><path d="M24 32h16M32 25v14"/></g></svg></button>
+          <button type="button" id="tbOcBrokerMergeBtn" class="sheet-icon-btn" title="Merge selected cells" aria-label="Merge selected cells"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M8 20h16M40 20h16M8 44h16M40 44h16"/><path d="M16 32h32"/><path d="M26 26l-10 6 10 6M38 26l10 6-10 6"/></g></svg></button>
+        </div>
+        <div class="sheet-action-row">
+          <button type="button" id="tbOcBrokerAddRowBtn" class="primary-btn">+ Add Row</button>
+          <button type="button" id="tbOcBrokerDeleteRowBtn" class="secondary-btn">Delete Selected Row</button>
+        </div>
+        <div class="sheet-action-row">
+          <button type="button" id="tbOcBrokerAddColumnBtn" class="primary-btn">+ Add Column</button>
+          <button type="button" id="tbOcBrokerEditColumnBtn" class="secondary-btn">Edit Selected Column</button>
+        </div>
+        <div class="sheet-action-row">
+          <button type="button" id="tbOcBrokerDeleteColumnBtn" class="danger-btn">Delete Selected Column</button>
+          <div class="export-menu-wrap">
+            <button type="button" id="tbOcBrokerExportBtn" class="secondary-btn export-menu-trigger" title="Export" aria-label="Export">Export ▾</button>
+            <div id="tbOcBrokerExportMenu" class="export-menu hidden">
+              <button type="button" data-tb-oc-broker-export="xlsx">Download .xlsx</button>
+              <button type="button" data-tb-oc-broker-export="csv">Export CSV</button>
+              <button type="button" data-tb-oc-broker-export="pdf">Export PDF</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div id="brokerOpenCalcError" class="opencalc-error hidden" role="alert" aria-live="assertive"></div>
       <div id="brokerOpenCalcMount" class="opencalc-mount" aria-label="Broker spreadsheet"></div>
@@ -1495,7 +1546,7 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="opencalc-tradebook.js?v=20261214-opencalc-inline-v2"></script>
+  <script src="opencalc-tradebook.js?v=20261214-broker-toolbar-v1"></script>
   <script src="app.js?v=20261214-opencalc-inline-v2"></script>
   <script>
     /* ==========================================================

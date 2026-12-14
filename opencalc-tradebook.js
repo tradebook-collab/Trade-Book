@@ -17,8 +17,8 @@
     context,
     context === "broker" ? "TradeBook-Broker.xlsx" : `TradeBook-${context}.xlsx`
   ]));
-  // These controls were explicitly excluded from the TradeBook sheet toolbar.
-  // Only hide a command when the pinned SDK actually exposes that command ID.
+  // Hide these native ribbon command IDs because the Broker page now uses its
+  // own TradeBook toolbar connected to the same pinned OpenCalc editor API.
   const HIDDEN_COMMANDS = [
     "insert.rows-above", "insert.rows-below",
     "insert.columns-left", "insert.columns-right",
@@ -32,7 +32,10 @@
   let importPromise = null;
   let openPromise = null;
   let sheetElement = null;
+  let editorApi = null;
   let listenerAttached = false;
+  let brokerToolbarBound = false;
+  let brokerToolbarBusy = false;
   let suppressAutosave = false;
   let saveTimer = null;
   let latestSavePromise = Promise.resolve();
@@ -41,6 +44,20 @@
   const $ = id => document.getElementById(id);
   const isReportContext = context => String(context || "").startsWith("reports-");
   const mountFor = context => $(isReportContext(context) ? "reportOpenCalcMount" : "brokerOpenCalcMount");
+  const brokerToolbar = () => $("tbOcBrokerToolbar");
+  const brokerActions = () => $("tbOcBrokerSheetActions");
+
+  function syncBrokerToolbarState() {
+    const root = brokerToolbar();
+    const actions = brokerActions();
+    if (!root || !actions) return;
+    const currentUid = String(activeUid || window.__tradeBookActiveUid || "");
+    const ready = activeContext === "broker" && !!activeSheetUid && activeSheetUid === currentUid && !!editorApi && !openPromise && !brokerToolbarBusy;
+    [...root.querySelectorAll("button,input,select"), ...actions.querySelectorAll("button,input,select")].forEach(control => {
+      control.disabled = !ready;
+    });
+    if (!ready) $("tbOcBrokerExportMenu")?.classList.add("hidden");
+  }
 
   function status(message, context = activeContext) {
     const id = isReportContext(context) ? "reportOpenCalcStatus" : "brokerOpenCalcStatus";
@@ -197,9 +214,14 @@
       sheetElement.style.cssText = "display:block;width:100%;height:100%;min-height:460px;";
     }
     if (sheetElement.parentElement !== mount) mount.appendChild(sheetElement);
-    await sheetElement.ready;
+    editorApi = await sheetElement.ready;
     await sheetElement.configure({ access: "edit" });
-    sheetElement.chrome({ header: false, localePicker: false });
+    // Replace only the Broker Sheet's top ribbon with TradeBook's existing
+    // toolbar. Reports & Analytics keeps its current OpenCalc chrome unchanged.
+    // The Broker formula bar, grid, sheet tabs, selection handles and status bar stay visible.
+    sheetElement.chrome(context === "broker"
+      ? { header: false, menubar: false, toolbar: false, formulabar: true, tabs: true, statusbar: true, localePicker: false }
+      : { header: false, menubar: true, toolbar: true, formulabar: true, tabs: true, statusbar: true, localePicker: false });
     sheetElement.theme({
       light: { accentColor: "#16865f", selectionColor: "rgba(22,134,95,.18)" },
       dark: { accentColor: "#21b47f", selectionColor: "rgba(33,180,127,.22)" }
@@ -215,6 +237,7 @@
     if (listenerAttached || !sheetElement) return;
     listenerAttached = true;
     Promise.resolve(sheetElement.on("cellsChanged", event => {
+      refreshBrokerToolbarControls();
       if (suppressAutosave || !event || event.source === "api" || !activeSheetUid || !activeContext) return;
       clearTimeout(saveTimer);
       const changedUid = activeSheetUid;
@@ -228,6 +251,8 @@
         });
       }, 900);
     })).catch(error => console.error("OpenCalc change listener could not be attached:", error));
+    Promise.resolve(sheetElement.on("selectionChanged", refreshBrokerToolbarControls))
+      .catch(error => console.error("OpenCalc selection listener could not be attached:", error));
   }
   async function persistActive(uid, context) {
     if (!sheetElement || !uid || !context || activeSheetUid !== uid || activeContext !== context) return null;
@@ -295,6 +320,8 @@
         sheet.style.visibility = "";
       }
       status(saved ? "Saved workbook loaded. Changes save automatically on this device." : "New spreadsheet ready. Changes save automatically on this device.", requestedContext);
+      syncBrokerToolbarState();
+      refreshBrokerToolbarControls();
       return sheet;
     })();
     openPromise = task;
@@ -305,6 +332,7 @@
       throw error;
     } finally {
       if (openPromise === task) openPromise = null;
+      syncBrokerToolbarState();
     }
   }
   function saveNow(uid, context) {
@@ -429,11 +457,13 @@
         }
         activeUid = nextUid;
         window.__tradeBookActiveUid = nextUid;
+        syncBrokerToolbarState();
       });
     } else {
       activeUid = nextUid;
       window.__tradeBookActiveUid = nextUid;
     }
+    syncBrokerToolbarState();
     return accountTransition;
   }
   function syncTheme(mode) {
@@ -442,6 +472,264 @@
       ? mode
       : (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
     sheetElement.setColorScheme(selected);
+  }
+
+  function requireBrokerEditor() {
+    if (activeContext !== "broker" || !activeSheetUid || !editorApi) {
+      throw new Error("Open the Broker Sheet before using its toolbar.");
+    }
+    if (activeSheetUid !== uidOrThrow()) {
+      throw new Error("The active TradeBook account changed. Reopen the Broker Sheet.");
+    }
+    return editorApi;
+  }
+
+  async function runBrokerToolbarAction(button, task, options = {}) {
+    if (brokerToolbarBusy) return;
+    brokerToolbarBusy = true;
+    if (button) button.disabled = true;
+    syncBrokerToolbarState();
+    try {
+      const editor = requireBrokerEditor();
+      const result = await task(editor);
+      if (options.persist !== false && activeSheetUid && activeContext === "broker") {
+        await persistActive(activeSheetUid, "broker");
+      }
+      refreshBrokerToolbarControls();
+      return result;
+    } catch (error) {
+      showError(error?.message || error, "broker");
+      status("Broker toolbar action could not be completed.", "broker");
+      console.error("TradeBook Broker toolbar action failed:", error);
+      return false;
+    } finally {
+      brokerToolbarBusy = false;
+      syncBrokerToolbarState();
+    }
+  }
+
+  function normalizedCellColour(value) {
+    const colour = String(value || "").replace(/^#/, "");
+    return /^[0-9a-f]{6}$/i.test(colour) ? "#" + colour : "";
+  }
+
+  function setBrokerSwatch(id, value) {
+    const swatch = $(id);
+    const colour = normalizedCellColour(value);
+    if (swatch && colour) swatch.style.background = colour;
+  }
+
+  function refreshBrokerToolbarControls() {
+    if (activeContext !== "broker" || !editorApi) return;
+    try {
+      const state = editorApi.state;
+      const wasm = editorApi.wasmApi();
+      const format = JSON.parse(wasm.session_cell_format(state.sheet, state.sel.row, state.sel.col));
+      $("tbOcBrokerBoldBtn")?.classList.toggle("active", !!format.b);
+      $("tbOcBrokerItalicBtn")?.classList.toggle("active", !!format.i);
+      $("tbOcBrokerWrapBtn")?.classList.toggle("active", !!format.w);
+      document.querySelectorAll("[data-tb-oc-broker-halign]").forEach(button => {
+        button.classList.toggle("active", button.dataset.tbOcBrokerHalign === (format.al || "center"));
+      });
+      const vertical = ({ t: "top", m: "middle", b: "bottom" })[format.va] || "middle";
+      document.querySelectorAll("[data-tb-oc-broker-valign]").forEach(button => {
+        button.classList.toggle("active", button.dataset.tbOcBrokerValign === vertical);
+      });
+      if (format.fs && $("tbOcBrokerFontSize")) {
+        const size = String(format.fs);
+        if ([...$("tbOcBrokerFontSize").options].some(option => option.value === size)) $("tbOcBrokerFontSize").value = size;
+      }
+      if (format.fn && $("tbOcBrokerFontFamily")) {
+        const family = String(format.fn);
+        if ([...$("tbOcBrokerFontFamily").options].some(option => option.value.toLowerCase() === family.toLowerCase())) {
+          $("tbOcBrokerFontFamily").value = [...$("tbOcBrokerFontFamily").options].find(option => option.value.toLowerCase() === family.toLowerCase()).value;
+        }
+      }
+      const fontColour = normalizedCellColour(format.fc);
+      if (fontColour) {
+        if ($("tbOcBrokerTextColor")) $("tbOcBrokerTextColor").value = fontColour;
+        setBrokerSwatch("tbOcBrokerTextColorSwatch", fontColour);
+      }
+      const fillColour = normalizedCellColour(format.bg);
+      if (fillColour) {
+        if ($("tbOcBrokerCellColor")) $("tbOcBrokerCellColor").value = fillColour;
+        setBrokerSwatch("tbOcBrokerCellColorSwatch", fillColour);
+      }
+    } catch (_) {
+      // Keep the toolbar usable if a selection has no explicit cell format yet.
+    }
+  }
+
+  function excelColumnName(zeroBased) {
+    let value = Math.max(0, Number(zeroBased) || 0) + 1;
+    let result = "";
+    while (value > 0) {
+      const remainder = (value - 1) % 26;
+      result = String.fromCharCode(65 + remainder) + result;
+      value = Math.floor((value - 1) / 26);
+    }
+    return result;
+  }
+
+  async function exportBrokerCsv(editor) {
+    if (typeof editor.doSaveDelimited !== "function") throw new Error("CSV export is not available in this OpenCalc build.");
+    await editor.doSaveDelimited(44, "csv");
+  }
+
+  function bindBrokerToolbar() {
+    if (brokerToolbarBound || !brokerToolbar() || !brokerActions()) return;
+    brokerToolbarBound = true;
+
+    const byId = id => $(id);
+    const bindClick = (id, action, options = {}) => {
+      const button = byId(id);
+      if (!button) return;
+      button.addEventListener("click", event => {
+        event.preventDefault();
+        runBrokerToolbarAction(button, action, options);
+      });
+    };
+
+    byId("tbOcBrokerTextColorBtn")?.addEventListener("click", event => {
+      event.preventDefault();
+      if (activeContext === "broker" && activeSheetUid && editorApi && !brokerToolbarBusy) byId("tbOcBrokerTextColor")?.click();
+    });
+    byId("tbOcBrokerCellColorBtn")?.addEventListener("click", event => {
+      event.preventDefault();
+      if (activeContext === "broker" && activeSheetUid && editorApi && !brokerToolbarBusy) byId("tbOcBrokerCellColor")?.click();
+    });
+    byId("tbOcBrokerTextColor")?.addEventListener("change", event => {
+      const colour = event.target.value;
+      setBrokerSwatch("tbOcBrokerTextColorSwatch", colour);
+      runBrokerToolbarAction(event.target, editor => editor.setFontColor(colour.replace(/^#/, "")));
+    });
+    byId("tbOcBrokerCellColor")?.addEventListener("change", event => {
+      const colour = event.target.value;
+      setBrokerSwatch("tbOcBrokerCellColorSwatch", colour);
+      runBrokerToolbarAction(event.target, editor => editor.setFill(colour.replace(/^#/, "")));
+    });
+    byId("tbOcBrokerFontSize")?.addEventListener("change", event => {
+      const size = Number(event.target.value);
+      runBrokerToolbarAction(event.target, editor => editor.setFontSize(size));
+    });
+    byId("tbOcBrokerFontFamily")?.addEventListener("change", event => {
+      const family = String(event.target.value || "Arial");
+      runBrokerToolbarAction(event.target, editor => editor.setFontName(family));
+    });
+
+    bindClick("tbOcBrokerBoldBtn", editor => editor.toggleBold());
+    bindClick("tbOcBrokerItalicBtn", editor => editor.toggleItalic());
+    bindClick("tbOcBrokerWrapBtn", editor => editor.toggleWrap());
+    bindClick("tbOcBrokerSaveBtn", async () => {
+      const record = await saveNow(activeSheetUid, "broker");
+      status("Saved on this device · " + new Date(record.updatedAt).toLocaleTimeString(), "broker");
+      return record;
+    }, { persist: false });
+    document.querySelectorAll("[data-tb-oc-broker-halign]").forEach(button => {
+      button.addEventListener("click", event => {
+        event.preventDefault();
+        const alignment = button.dataset.tbOcBrokerHalign;
+        runBrokerToolbarAction(button, editor => editor.setAlign(alignment));
+      });
+    });
+    document.querySelectorAll("[data-tb-oc-broker-valign]").forEach(button => {
+      button.addEventListener("click", event => {
+        event.preventDefault();
+        const alignment = button.dataset.tbOcBrokerValign;
+        runBrokerToolbarAction(button, editor => editor.setValign(alignment));
+      });
+    });
+
+    bindClick("tbOcBrokerUndoBtn", editor => editor.doUndo());
+    bindClick("tbOcBrokerRedoBtn", editor => editor.doRedo());
+    bindClick("tbOcBrokerInsertColumnBtn", editor => {
+      const column = Number(editor.state.sel.col || 0) + 1;
+      editor.selectColumn(column);
+      editor.insertLines();
+    });
+    bindClick("tbOcBrokerInsertRowBtn", editor => {
+      const row = Number(editor.state.sel.row || 0) + 1;
+      editor.selectRow(row);
+      editor.insertLines();
+    });
+    bindClick("tbOcBrokerMergeBtn", editor => editor.mergeVariant("center"));
+    bindClick("tbOcBrokerAddRowBtn", editor => {
+      const bounds = editor.usedBounds();
+      editor.selectRow(bounds.rows);
+      editor.insertLines();
+    });
+    bindClick("tbOcBrokerDeleteRowBtn", editor => {
+      editor.selectRow(Number(editor.state.sel.row || 0));
+      editor.deleteLines();
+    });
+    bindClick("tbOcBrokerAddColumnBtn", editor => {
+      const bounds = editor.usedBounds();
+      editor.selectColumn(bounds.cols);
+      editor.insertLines();
+    });
+    bindClick("tbOcBrokerDeleteColumnBtn", editor => {
+      editor.selectColumn(Number(editor.state.sel.col || 0));
+      editor.deleteLines();
+    });
+    bindClick("tbOcBrokerEditColumnBtn", editor => {
+      const column = Number(editor.state.sel.col || 0);
+      const wasm = editor.wasmApi();
+      const current = String(wasm.session_cell_input(editor.state.sheet, 0, column) || "");
+      const next = window.prompt(`Edit heading for column ${excelColumnName(column)} (row 1):`, current);
+      if (next === null) return false;
+      const state = editor.state;
+      const saved = {
+        sel: { ...state.sel },
+        anchor: { ...state.anchor },
+        selKind: state.selKind,
+        ranges: Array.isArray(state.ranges) ? state.ranges.map(range => ({ ...range })) : []
+      };
+      state.sel = { row: 0, col: column };
+      state.anchor = { row: 0, col: column };
+      state.selKind = "cells";
+      state.ranges = [];
+      let written = false;
+      try {
+        written = editor.commit(String(next), false, "api");
+      } finally {
+        state.sel = saved.sel;
+        state.anchor = saved.anchor;
+        state.selKind = saved.selKind;
+        state.ranges = saved.ranges;
+        editor.relayout();
+        editor.updateNameBox();
+        editor.refreshFormulaBar();
+      }
+      if (!written) throw new Error("The column heading could not be updated.");
+      return true;
+    });
+
+    const exportButton = byId("tbOcBrokerExportBtn");
+    const exportMenu = byId("tbOcBrokerExportMenu");
+    exportButton?.addEventListener("click", event => {
+      event.preventDefault();
+      if (exportButton.disabled) return;
+      exportMenu?.classList.toggle("hidden");
+    });
+    exportMenu?.querySelectorAll("[data-tb-oc-broker-export]").forEach(item => {
+      item.addEventListener("click", event => {
+        event.preventDefault();
+        const format = item.dataset.tbOcBrokerExport;
+        exportMenu.classList.add("hidden");
+        runBrokerToolbarAction(item, async editor => {
+          if (format === "xlsx") await download();
+          else if (format === "csv") await exportBrokerCsv(editor);
+          else if (format === "pdf") editor.printSheet();
+        }, { persist: false });
+      });
+    });
+    document.addEventListener("click", event => {
+      if (!event.target.closest("#tbOcBrokerSheetActions .export-menu-wrap")) exportMenu?.classList.add("hidden");
+    });
+
+    setBrokerSwatch("tbOcBrokerTextColorSwatch", byId("tbOcBrokerTextColor")?.value || "#edf3fc");
+    setBrokerSwatch("tbOcBrokerCellColorSwatch", byId("tbOcBrokerCellColor")?.value || "#111c2e");
+    syncBrokerToolbarState();
   }
 
   function bindActionButtons() {
@@ -479,6 +767,7 @@
     });
   }
   bindActionButtons();
+  bindBrokerToolbar();
   window.TradeBookOpenCalc = {
     setUser, open, saveNow, download, exportBackup, restoreBackup, mergeBackup,
     deleteAccountData, syncTheme, contexts: CONTEXTS.slice(), getActiveContext: () => activeContext

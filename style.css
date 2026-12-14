@@ -1261,22 +1261,22 @@ body.graph-top-level-active #graphChartSection.active { display:block !important
 }
 
 .report-sheet-toolbar > .report-format-group:nth-child(2) > #reportBoldBtn,
-.broker-sheet-toolbar > .report-format-group:nth-child(2) > #brokerBoldBtn{
+.broker-sheet-toolbar > .report-format-group:nth-child(2) > #tbOcBrokerBoldBtn{
   grid-column:1 !important;
   grid-row:1 !important;
 }
 .report-sheet-toolbar > .report-format-group:nth-child(2) > #reportItalicBtn,
-.broker-sheet-toolbar > .report-format-group:nth-child(2) > #brokerItalicBtn{
+.broker-sheet-toolbar > .report-format-group:nth-child(2) > #tbOcBrokerItalicBtn{
   grid-column:2 !important;
   grid-row:1 !important;
 }
 .report-sheet-toolbar > .report-format-group:nth-child(2) > #reportWrapBtn,
-.broker-sheet-toolbar > .report-format-group:nth-child(2) > #brokerWrapBtn{
+.broker-sheet-toolbar > .report-format-group:nth-child(2) > #tbOcBrokerWrapBtn{
   grid-column:3 !important;
   grid-row:1 !important;
 }
 .report-sheet-toolbar > .report-format-group:nth-child(2) > #reportSaveAllBtn,
-.broker-sheet-toolbar > .report-format-group:nth-child(2) > #brokerSaveBtn{
+.broker-sheet-toolbar > .report-format-group:nth-child(2) > #tbOcBrokerSaveBtn{
   grid-column:4 !important;
   grid-row:1 !important;
 }
@@ -8514,3 +8514,34 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
 .auth-forgot-close-row{display:flex;justify-content:flex-end;margin:-8px -8px 0}
 #forgotPasswordFlowModal{z-index:10005}
 @media(max-width:640px){.opencalc-hostbar{align-items:flex-start}.opencalc-host-actions{width:100%}.opencalc-host-actions button{flex:1}.opencalc-mount{height:68vh;min-height:460px}.opencalc-mount opencalc-sheet{min-height:460px}}
+
+/* Broker OpenCalc toolbar: match the existing TradeBook mobile toolbar.
+   The spreadsheet body below it is the original OpenCalc element, unchanged. */
+@media(max-width:760px){
+  #tbOcBrokerToolbar > .report-format-group:first-child{
+    display:grid !important;
+    grid-template-columns:minmax(0,1fr) minmax(0,1fr) !important;
+    gap:8px !important;
+  }
+  #tbOcBrokerToolbar > .report-format-group:first-child > label{
+    min-width:0 !important;
+    width:100% !important;
+    box-sizing:border-box !important;
+  }
+  #tbOcBrokerToolbar > .report-format-group:first-child > label:nth-child(1),
+  #tbOcBrokerToolbar > .report-format-group:first-child > label:nth-child(2){
+    grid-column:1 / -1 !important;
+  }
+  #tbOcBrokerToolbar > .report-format-group:first-child > label:nth-child(3){
+    grid-column:1 !important;
+  }
+  #tbOcBrokerToolbar > .report-format-group:first-child > label:nth-child(4){
+    grid-column:2 !important;
+  }
+  #tbOcBrokerToolbar .color-tool-btn{
+    flex:1 1 auto !important;
+    width:100% !important;
+    min-width:0 !important;
+    justify-content:flex-start !important;
+  }
+}
