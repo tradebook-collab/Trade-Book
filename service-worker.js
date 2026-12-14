@@ -100,15 +100,15 @@ try {
 
 
 /* TradeBook PWA Service Worker - Premium PWA & Mobile */
-const CACHE_NAME = "tradebook-pwa-v43-opencalc-integration";
-const BUILD = "20261214-opencalc-integration-v1";
+const CACHE_NAME = "tradebook-pwa-v44-opencalc-inline-v2";
+const BUILD = "20261214-opencalc-inline-v2";
 const APP_SHELL = [
   "./",
   "./index.html",
   `./style.css?v=${BUILD}`,
   `./app.js?v=${BUILD}`,
   `./opencalc-tradebook.js?v=${BUILD}`,
-  `./opencalc-blank.xlsx`,
+  "./opencalc-blank.xlsx",
   `./manifest.json?v=${BUILD}`,
   "./pdf.mjs",
   "./pdf.worker.mjs",
@@ -177,7 +177,7 @@ self.addEventListener("fetch", event => {
   if (!url.pathname.startsWith(appBase)) return;
 
   const path = url.pathname;
-  const isAppCode = /\/(app\.js|opencalc-tradebook\.js|firebase-config\.js|fcm-config\.js|style\.css|index\.html|manifest\.json|version-info\.json)$/.test(path);
+  const isAppCode = /\/(app\.js|firebase-config\.js|fcm-config\.js|style\.css|index\.html|manifest\.json|version-info\.json)$/.test(path);
 
   if (isAppCode || request.mode === "navigate") {
     event.respondWith((async () => {
@@ -209,7 +209,7 @@ self.addEventListener("fetch", event => {
 
   // Cache only same-origin static assets. API responses and arbitrary dynamic
   // GET data are deliberately left out of the offline cache.
-  const isStaticAsset = /\.(?:avif|bmp|css|gif|ico|jpe?g|js|mjs|png|svg|webp|wasm|woff2?|ttf|otf|json|xlsx)$/i.test(path);
+  const isStaticAsset = /\.(?:avif|bmp|css|gif|ico|jpe?g|js|mjs|png|svg|webp|wasm|woff2?|ttf|otf|json)$/i.test(path);
   if (!isStaticAsset) return;
 
   event.respondWith((async () => {

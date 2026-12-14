@@ -1,8 +1,7 @@
 /*
- * TradeBook OpenCalc integration bridge
- * OpenCalc assets are self-hosted under ./opencalc-sdk/ by GitHub Actions.
- * Workbook data is stored in a separate account-scoped IndexedDB database;
- * the original TradeBook databases and localStorage keys are not modified.
+ * TradeBook inline OpenCalc bridge.
+ * One editor is mounted in the existing Broker Sheet or Reports & Analytics
+ * page. No extra page/navigation item is introduced.
  */
 (() => {
   "use strict";
@@ -12,16 +11,14 @@
   const BLANK_URL = new URL("./opencalc-blank.xlsx", SCRIPT_URL).href;
   const DB_PREFIX = "TradeBookOpenCalcDB__";
   const STORE_NAME = "workbooks";
-  const FILE_NAMES = {
-    intraday: "TradeBook-Intraday.xlsx",
-    swing: "TradeBook-Swing.xlsx",
-    longterm: "TradeBook-Long-Term.xlsx",
-    "reports-intraday": "TradeBook-Intraday-Reports.xlsx",
-    "reports-swing": "TradeBook-Swing-Reports.xlsx",
-    "reports-longterm": "TradeBook-Long-Term-Reports.xlsx",
-    broker: "TradeBook-Broker.xlsx"
-  };
-  const ALLOWED_CONTEXTS = Object.keys(FILE_NAMES);
+  const PERIODS = ["daily", "weekly", "monthly", "yearly"];
+  const CONTEXTS = ["broker", ...["intraday", "swing", "longterm"].flatMap(mode => PERIODS.map(period => `reports-${mode}-${period}`))];
+  const FILE_NAMES = Object.fromEntries(CONTEXTS.map(context => [
+    context,
+    context === "broker" ? "TradeBook-Broker.xlsx" : `TradeBook-${context}.xlsx`
+  ]));
+  // These controls were explicitly excluded from the TradeBook sheet toolbar.
+  // Only hide a command when the pinned SDK actually exposes that command ID.
   const HIDDEN_COMMANDS = [
     "insert.rows-above", "insert.rows-below",
     "insert.columns-left", "insert.columns-right",
@@ -34,51 +31,50 @@
   let dbConnection = null;
   let importPromise = null;
   let openPromise = null;
-  let saveTimer = null;
   let sheetElement = null;
   let listenerAttached = false;
   let suppressAutosave = false;
+  let saveTimer = null;
   let latestSavePromise = Promise.resolve();
   let accountTransition = Promise.resolve();
 
   const $ = id => document.getElementById(id);
+  const isReportContext = context => String(context || "").startsWith("reports-");
+  const mountFor = context => $(isReportContext(context) ? "reportOpenCalcMount" : "brokerOpenCalcMount");
 
-  function status(message) {
-    const el = $("opencalcStatus");
-    if (el) el.textContent = String(message || "");
+  function status(message, context = activeContext) {
+    const id = isReportContext(context) ? "reportOpenCalcStatus" : "brokerOpenCalcStatus";
+    const node = $(id);
+    if (node) node.textContent = String(message || "");
   }
-
-  function showError(message) {
-    const el = $("opencalcError");
-    if (!el) return;
-    el.textContent = String(message || "OpenCalc could not be loaded.");
-    el.classList.remove("hidden");
+  function showError(message, context = activeContext) {
+    const id = isReportContext(context) ? "reportOpenCalcError" : "brokerOpenCalcError";
+    const node = $(id);
+    if (!node) return;
+    node.textContent = String(message || "OpenCalc could not be loaded.");
+    node.classList.remove("hidden");
   }
-
-  function clearError() {
-    const el = $("opencalcError");
-    if (!el) return;
-    el.textContent = "";
-    el.classList.add("hidden");
+  function clearError(context = activeContext) {
+    const id = isReportContext(context) ? "reportOpenCalcError" : "brokerOpenCalcError";
+    const node = $(id);
+    if (!node) return;
+    node.textContent = "";
+    node.classList.add("hidden");
   }
-
   function uidOrThrow(uid) {
     const value = String(uid || activeUid || window.__tradeBookActiveUid || "").trim();
     if (!value) throw new Error("Sign in to your TradeBook account before opening this spreadsheet.");
     return value;
   }
-
   function contextOrThrow(context) {
     const value = String(context || "").trim();
-    if (!ALLOWED_CONTEXTS.includes(value)) throw new Error("This OpenCalc workbook section is not available.");
+    if (!CONTEXTS.includes(value)) throw new Error("This TradeBook spreadsheet section is not available.");
     return value;
   }
-
   function databaseName(uid) {
     const encoded = Array.from(uid).map(char => char.codePointAt(0).toString(16)).join("-");
     return DB_PREFIX + encoded;
   }
-
   function openDatabase(uid) {
     const name = databaseName(uid);
     if (dbConnection && dbConnection.name === name) return Promise.resolve(dbConnection.db);
@@ -89,9 +85,8 @@
     return new Promise((resolve, reject) => {
       const request = indexedDB.open(name, 1);
       request.onupgradeneeded = () => {
-        const database = request.result;
-        if (!database.objectStoreNames.contains(STORE_NAME)) {
-          database.createObjectStore(STORE_NAME, { keyPath: "id" });
+        if (!request.result.objectStoreNames.contains(STORE_NAME)) {
+          request.result.createObjectStore(STORE_NAME, { keyPath: "id" });
         }
       };
       request.onsuccess = () => {
@@ -103,11 +98,10 @@
         dbConnection = { name, db: database };
         resolve(database);
       };
-      request.onerror = () => reject(request.error || new Error("Could not open OpenCalc local storage."));
-      request.onblocked = () => reject(new Error("OpenCalc local storage is busy in another tab. Close the other TradeBook tab and retry."));
+      request.onerror = () => reject(request.error || new Error("Could not open local spreadsheet storage."));
+      request.onblocked = () => reject(new Error("Spreadsheet storage is busy in another TradeBook tab. Close the other tab and retry."));
     });
   }
-
   async function readRecord(uid, context) {
     const database = await openDatabase(uid);
     return new Promise((resolve, reject) => {
@@ -117,140 +111,106 @@
       request.onerror = () => reject(request.error || new Error("Could not read the saved spreadsheet."));
     });
   }
-
   async function readAllRecords(uid) {
     const database = await openDatabase(uid);
     return new Promise((resolve, reject) => {
       const tx = database.transaction(STORE_NAME, "readonly");
       const request = tx.objectStore(STORE_NAME).getAll();
       request.onsuccess = () => resolve(Array.isArray(request.result) ? request.result : []);
-      request.onerror = () => reject(request.error || new Error("Could not read saved OpenCalc workbooks."));
+      request.onerror = () => reject(request.error || new Error("Could not read saved spreadsheets."));
     });
   }
-
-  async function writeRecord(uid, context, bytes, fileName) {
+  function toBytes(value) {
+    if (value instanceof Uint8Array) return value.slice();
+    if (value instanceof ArrayBuffer) return new Uint8Array(value.slice(0));
+    if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+    if (Array.isArray(value)) return new Uint8Array(value);
+    throw new Error("The OpenCalc workbook data is not a valid byte array.");
+  }
+  function toArrayBuffer(value) {
+    const bytes = toBytes(value);
+    return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+  }
+  async function writeRecord(uid, context, bytes) {
     const database = await openDatabase(uid);
-    const data = toArrayBuffer(bytes);
     const record = {
       id: context,
       context,
-      bytes: data,
-      fileName: fileName || FILE_NAMES[context],
+      bytes: toArrayBuffer(bytes),
+      fileName: FILE_NAMES[context],
       updatedAt: new Date().toISOString()
     };
     return new Promise((resolve, reject) => {
       const tx = database.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).put(record);
       tx.oncomplete = () => resolve(record);
-      tx.onerror = () => reject(tx.error || new Error("Could not save the spreadsheet locally."));
+      tx.onerror = () => reject(tx.error || new Error("Could not save the spreadsheet."));
       tx.onabort = () => reject(tx.error || new Error("Spreadsheet save was cancelled."));
     });
   }
-
-  function deleteAllRecords(uid) {
+  function clearAccountRecords(uid) {
     return openDatabase(uid).then(database => new Promise((resolve, reject) => {
       const tx = database.transaction(STORE_NAME, "readwrite");
       tx.objectStore(STORE_NAME).clear();
       tx.oncomplete = resolve;
-      tx.onerror = () => reject(tx.error || new Error("Could not clear saved OpenCalc spreadsheets."));
-      tx.onabort = () => reject(tx.error || new Error("OpenCalc spreadsheet clear was cancelled."));
+      tx.onerror = () => reject(tx.error || new Error("Could not clear saved spreadsheets."));
+      tx.onabort = () => reject(tx.error || new Error("Spreadsheet clearing was cancelled."));
     }));
   }
-
-  function toArrayBuffer(value) {
-    if (value instanceof ArrayBuffer) return value.slice(0);
-    if (ArrayBuffer.isView(value)) return value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength);
-    if (Array.isArray(value)) return new Uint8Array(value).buffer;
-    throw new Error("OpenCalc returned an unsupported workbook format.");
-  }
-
   function bytesToBase64(value) {
-    const view = new Uint8Array(toArrayBuffer(value));
+    const bytes = toBytes(value);
     let binary = "";
-    const chunkSize = 0x8000;
-    for (let offset = 0; offset < view.length; offset += chunkSize) {
-      binary += String.fromCharCode(...view.subarray(offset, Math.min(offset + chunkSize, view.length)));
+    for (let offset = 0; offset < bytes.length; offset += 0x8000) {
+      binary += String.fromCharCode(...bytes.subarray(offset, Math.min(offset + 0x8000, bytes.length)));
     }
     return btoa(binary);
   }
-
   function base64ToBytes(value) {
-    const binary = atob(value);
+    const binary = atob(String(value || ""));
     const bytes = new Uint8Array(binary.length);
-    for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return bytes;
   }
-
-  function csvCell(value) {
-    const text = value == null ? "" : String(value);
-    return /[",\r\n]/.test(text) ? '"' + text.replace(/"/g, '""') + '"' : text;
+  async function fetchBlankWorkbook() {
+    const response = await fetch(BLANK_URL, { cache: "no-store" });
+    if (!response.ok) throw new Error(`The blank OpenCalc workbook could not be loaded (HTTP ${response.status}).`);
+    return new Uint8Array(await response.arrayBuffer());
   }
 
-  function tableDataToCsv(data) {
-    const headings = Array.isArray(data?.headings) && data.headings.length
-      ? data.headings.map(value => String(value ?? ""))
-      : ["Column 1", "Column 2"];
-    const rows = Array.isArray(data?.rows) ? data.rows : [];
-    const lines = [headings.map(csvCell).join(",")];
-    rows.forEach(row => {
-      const values = Array.from({ length: headings.length }, (_, index) => Array.isArray(row) ? row[index] : "");
-      lines.push(values.map(csvCell).join(","));
-    });
-    return new TextEncoder().encode("\uFEFF" + lines.join("\r\n"));
-  }
-
-  function brokerDataToCsv(data) {
-    const source = {
-      headings: Array.isArray(data?.headings) && data.headings.length
-        ? data.headings
-        : ["Date", "Amount Received", "Amount Paid"],
-      rows: Array.isArray(data?.rows) ? data.rows : []
-    };
-    return tableDataToCsv(source);
-  }
-
-  function hasTableValues(data) {
-    return Boolean(Array.isArray(data?.rows) && data.rows.length);
-  }
-
-  function hasBrokerValues(data) {
-    return Boolean(
-      (Array.isArray(data?.rows) && data.rows.length) ||
-      (Array.isArray(data?.headings) && data.headings.some((value, index) =>
-        String(value || "").trim() && !["Date", "Amount Received", "Amount Paid"].includes(String(value).trim())
-      ))
-    );
-  }
-
-  async function ensureSdk() {
+  async function ensureSdk(context) {
     if (!customElements.get("opencalc-sheet")) {
       if (!importPromise) {
         importPromise = import(MODULE_URL).catch(error => {
           importPromise = null;
-          throw new Error("OpenCalc engine files were not found. Confirm that the GitHub Actions Pages deployment finished and that ./opencalc-sdk/ is present. " + (error?.message || ""));
+          throw new Error("OpenCalc engine assets are missing. Confirm that the GitHub Actions deployment completed and that ./opencalc-sdk/ exists. " + (error?.message || ""));
         });
       }
       await importPromise;
       await customElements.whenDefined("opencalc-sheet");
     }
-    sheetElement = $("tradeBookOpenCalcSheet");
-    if (!sheetElement) throw new Error("The OpenCalc sheet element is missing from index.html.");
+    const mount = mountFor(context);
+    if (!mount) throw new Error("The existing TradeBook sheet area was not found in index.html.");
+    if (!sheetElement) {
+      sheetElement = document.createElement("opencalc-sheet");
+      sheetElement.id = "tradeBookOpenCalcSheet";
+      sheetElement.setAttribute("assets-url", "./opencalc-sdk/");
+      sheetElement.style.cssText = "display:block;width:100%;height:100%;min-height:460px;";
+    }
+    if (sheetElement.parentElement !== mount) mount.appendChild(sheetElement);
     await sheetElement.ready;
-    await sheetElement.configure({ access: "edit", calculation: "automatic" });
-    // The runtime and README support per-scheme palettes; the bundled .d.ts
-    // is narrower than the implementation for this alpha SDK release.
+    await sheetElement.configure({ access: "edit" });
+    sheetElement.chrome({ header: false, localePicker: false });
     sheetElement.theme({
-      light: { accentColor: "#179b70", selectionColor: "rgba(23,155,112,.20)" },
-      dark: { accentColor: "#21b47f", selectionColor: "rgba(33,180,127,.23)" }
+      light: { accentColor: "#16865f", selectionColor: "rgba(22,134,95,.18)" },
+      dark: { accentColor: "#21b47f", selectionColor: "rgba(33,180,127,.22)" }
     });
     sheetElement.setColorScheme(document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
     const commands = await sheetElement.listCommands();
-    const hidden = HIDDEN_COMMANDS.filter(command => commands.includes(command));
+    const hidden = HIDDEN_COMMANDS.filter(command => Array.isArray(commands) && commands.includes(command));
     if (hidden.length) await sheetElement.commands({ hidden });
     attachSheetListeners();
     return sheetElement;
   }
-
   function attachSheetListeners() {
     if (listenerAttached || !sheetElement) return;
     listenerAttached = true;
@@ -259,57 +219,52 @@
       clearTimeout(saveTimer);
       const changedUid = activeSheetUid;
       const changedContext = activeContext;
-      status("Unsaved changes…");
+      status("Unsaved changes…", changedContext);
       saveTimer = setTimeout(() => {
         if (activeSheetUid !== changedUid || activeContext !== changedContext) return;
-        saveNow(changedUid, changedContext).catch(error => {
-          console.error("OpenCalc autosave failed:", error);
-          status("Autosave failed. Use Save to retry.");
+        persistActive(changedUid, changedContext).catch(error => {
+          console.error("TradeBook OpenCalc autosave failed:", error);
+          status("Autosave failed. Use Save to retry.", changedContext);
         });
-      }, 850);
+      }, 900);
     })).catch(error => console.error("OpenCalc change listener could not be attached:", error));
   }
-
-  async function fetchBlankWorkbook() {
-    const response = await fetch(BLANK_URL, { cache: "no-store" });
-    if (!response.ok) throw new Error("The blank OpenCalc workbook could not be loaded (HTTP " + response.status + ").");
-    return new Uint8Array(await response.arrayBuffer());
-  }
-
   async function persistActive(uid, context) {
     if (!sheetElement || !uid || !context || activeSheetUid !== uid || activeContext !== context) return null;
     clearTimeout(saveTimer);
     saveTimer = null;
     latestSavePromise = latestSavePromise.catch(() => {}).then(async () => {
       const bytes = await sheetElement.save();
-      const record = await writeRecord(uid, context, bytes, FILE_NAMES[context]);
+      const record = await writeRecord(uid, context, bytes);
       if (activeSheetUid === uid && activeContext === context) {
-        status("Saved on this device · " + new Date(record.updatedAt).toLocaleTimeString());
+        status("Saved on this device · " + new Date(record.updatedAt).toLocaleTimeString(), context);
       }
       return record;
     });
     return latestSavePromise;
   }
 
-  async function open(uid, context, initialData) {
+  async function open(uid, context) {
     const requestedUid = uidOrThrow(uid);
     const requestedContext = contextOrThrow(context);
     await accountTransition;
     if (openPromise) {
       try { await openPromise; } catch (_) {}
-      if (activeSheetUid === requestedUid && activeContext === requestedContext) return sheetElement;
+      if (activeSheetUid === requestedUid && activeContext === requestedContext && sheetElement) {
+        const existingMount = mountFor(requestedContext);
+        if (existingMount && sheetElement.parentElement !== existingMount) existingMount.appendChild(sheetElement);
+        return sheetElement;
+      }
     }
-    if (activeSheetUid === requestedUid && activeContext === requestedContext && sheetElement) return sheetElement;
-
+    if (activeSheetUid === requestedUid && activeContext === requestedContext && sheetElement) {
+      const mount = mountFor(requestedContext);
+      if (mount && sheetElement.parentElement !== mount) mount.appendChild(sheetElement);
+      return sheetElement;
+    }
     const task = (async () => {
-      clearError();
-      status("Loading OpenCalc engine…");
-      const saveButton = $("opencalcSaveBtn");
-      const downloadButton = $("opencalcDownloadBtn");
-      if (saveButton) saveButton.disabled = true;
-      if (downloadButton) downloadButton.disabled = true;
-
-      const sheet = await ensureSdk();
+      clearError(requestedContext);
+      status("Loading OpenCalc engine…", requestedContext);
+      const sheet = await ensureSdk(requestedContext);
       if (activeSheetUid && activeContext) {
         await persistActive(activeSheetUid, activeContext);
         activeSheetUid = "";
@@ -317,90 +272,56 @@
       } else {
         await latestSavePromise.catch(() => {});
       }
-      // Never display the previously opened workbook if the next open fails.
       sheet.style.visibility = "hidden";
-
-      if (requestedUid !== uidOrThrow()) {
-        throw new Error("Your TradeBook account changed while opening the spreadsheet. Please retry.");
-      }
-
-      let saved = await readRecord(requestedUid, requestedContext);
-      // Backwards compatibility for the earlier single-workbook OpenCalc
-      // prototype: preserve its existing workbook as this account's Intraday file.
-      if (!saved && requestedContext === "intraday") {
-        const legacy = await readRecord(requestedUid, "primary");
-        if (legacy?.bytes) {
-          saved = await writeRecord(requestedUid, requestedContext, legacy.bytes, FILE_NAMES.intraday);
-        }
-      }
-
+      if (requestedUid !== uidOrThrow()) throw new Error("Your TradeBook account changed while opening this sheet. Please retry.");
+      const saved = await readRecord(requestedUid, requestedContext);
       suppressAutosave = true;
-      let didImportBroker = false;
       try {
         if (saved?.bytes) {
           await sheet.open(toArrayBuffer(saved.bytes), saved.fileName || FILE_NAMES[requestedContext]);
-        } else if (requestedContext === "broker" && hasBrokerValues(initialData)) {
-          // Copy headings and values from the old Broker Sheet into OpenCalc.
-          // The original TradeLedgerBrokerTransactions record is never edited.
-          await sheet.open(brokerDataToCsv(initialData), "TradeBook-Existing-Broker-Data.csv");
-          didImportBroker = true;
-        } else if (requestedContext.startsWith("reports-") && hasTableValues(initialData)) {
-          // Import the current mode's existing manual and saved custom report
-          // values into a new OpenCalc workbook without mutating TradeBook data.
-          await sheet.open(tableDataToCsv(initialData), "TradeBook-Existing-Reports.csv");
-          didImportBroker = true;
         } else {
           await sheet.open(await fetchBlankWorkbook(), FILE_NAMES[requestedContext]);
         }
         activeSheetUid = requestedUid;
         activeContext = requestedContext;
         const savedBytes = await sheet.save();
-        await writeRecord(requestedUid, requestedContext, savedBytes, FILE_NAMES[requestedContext]);
+        await writeRecord(requestedUid, requestedContext, savedBytes);
       } catch (error) {
         activeSheetUid = "";
         activeContext = "";
-        if (didImportBroker) {
-          throw new Error("The existing Broker data remains safe in the original Broker Sheet, but OpenCalc could not import its CSV copy. " + (error?.message || ""));
-        }
         throw error;
       } finally {
         suppressAutosave = false;
+        sheet.style.visibility = "";
       }
-
-      sheet.style.visibility = "";
-      if (saveButton) saveButton.disabled = false;
-      if (downloadButton) downloadButton.disabled = false;
-      status(saved ? "Workbook loaded. Changes save automatically on this device." :
-        (didImportBroker ? "Existing headings and report / Broker values copied into a new OpenCalc workbook. Original TradeBook data is preserved." : "New workbook ready. Changes save automatically on this device."));
+      status(saved ? "Saved workbook loaded. Changes save automatically on this device." : "New spreadsheet ready. Changes save automatically on this device.", requestedContext);
       return sheet;
     })();
     openPromise = task;
     try { return await task; }
     catch (error) {
-      showError(error?.message || error);
-      status("Spreadsheet unavailable.");
+      showError(error?.message || error, requestedContext);
+      status("Spreadsheet could not be opened.", requestedContext);
       throw error;
     } finally {
       if (openPromise === task) openPromise = null;
     }
   }
-
   function saveNow(uid, context) {
     const targetUid = uidOrThrow(uid || activeSheetUid);
     const targetContext = contextOrThrow(context || activeContext);
     if (!sheetElement || activeSheetUid !== targetUid || activeContext !== targetContext) {
-      return Promise.reject(new Error("OpenCalc is not open for this TradeBook workbook yet."));
+      return Promise.reject(new Error("OpenCalc is not open for this TradeBook sheet yet."));
     }
     return persistActive(targetUid, targetContext);
   }
-
   async function download() {
     const uid = uidOrThrow(activeSheetUid);
     const context = contextOrThrow(activeContext);
     await saveNow(uid, context);
     const record = await readRecord(uid, context);
     if (!record?.bytes) throw new Error("There is no saved workbook to download yet.");
-    const blob = new Blob([record.bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+    const blob = new Blob([toArrayBuffer(record.bytes)], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
     const url = URL.createObjectURL(blob);
     const anchor = document.createElement("a");
     anchor.href = url;
@@ -410,68 +331,43 @@
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
-
   async function exportBackup() {
     await accountTransition;
     const uid = activeUid || window.__tradeBookActiveUid;
-    if (!uid) return null;
+    if (!uid) return { format: "opencalc-workbooks-v1", workbooks: {}, exportedAt: new Date().toISOString() };
     if (sheetElement && activeSheetUid === uid && activeContext) await saveNow(uid, activeContext);
     const records = await readAllRecords(uid);
     const workbooks = {};
     records.forEach(record => {
-      if (!record?.bytes || !ALLOWED_CONTEXTS.includes(record.context || record.id)) return;
-      const context = record.context || record.id;
-      workbooks[context] = {
-        fileName: record.fileName || FILE_NAMES[context],
-        data: bytesToBase64(record.bytes),
-        updatedAt: record.updatedAt || new Date().toISOString()
-      };
+      const context = record?.context || record?.id;
+      if (!record?.bytes || !CONTEXTS.includes(context)) return;
+      workbooks[context] = { fileName: FILE_NAMES[context], data: bytesToBase64(record.bytes), updatedAt: record.updatedAt || new Date().toISOString() };
     });
     return { format: "opencalc-workbooks-v1", workbooks, exportedAt: new Date().toISOString() };
   }
-
   function normalizeBackupPayload(payload) {
     if (payload == null) return {};
-    if (payload.format === "xlsx-base64" && typeof payload.data === "string") {
-      return {
-        intraday: {
-          fileName: FILE_NAMES.intraday,
-          data: payload.data,
-          updatedAt: payload.updatedAt || new Date().toISOString()
-        }
-      };
-    }
     if (payload.format !== "opencalc-workbooks-v1" || !payload.workbooks || typeof payload.workbooks !== "object" || Array.isArray(payload.workbooks)) {
       throw new Error("The backup contains invalid OpenCalc spreadsheet data.");
     }
-    const result = {};
+    const normalized = {};
     Object.entries(payload.workbooks).forEach(([context, record]) => {
-      if (!ALLOWED_CONTEXTS.includes(context)) throw new Error("The backup contains an unsupported OpenCalc workbook section.");
+      if (!CONTEXTS.includes(context)) throw new Error("The backup contains an unsupported TradeBook spreadsheet section.");
       if (!record || typeof record.data !== "string") throw new Error("An OpenCalc workbook in the backup is invalid.");
-      result[context] = {
-        fileName: FILE_NAMES[context],
-        bytes: base64ToBytes(record.data),
-        updatedAt: record.updatedAt || new Date().toISOString()
-      };
+      normalized[context] = { bytes: base64ToBytes(record.data), updatedAt: record.updatedAt || new Date().toISOString() };
     });
-    return result;
+    return normalized;
   }
-
   function mergeBackup(localPayload, incomingPayload) {
     const local = normalizeBackupPayload(localPayload);
     const incoming = normalizeBackupPayload(incomingPayload);
     const merged = { ...local, ...incoming };
     const workbooks = {};
     Object.entries(merged).forEach(([context, record]) => {
-      workbooks[context] = {
-        fileName: FILE_NAMES[context],
-        data: record.data || bytesToBase64(record.bytes),
-        updatedAt: record.updatedAt || new Date().toISOString()
-      };
+      workbooks[context] = { fileName: FILE_NAMES[context], data: bytesToBase64(record.bytes), updatedAt: record.updatedAt || new Date().toISOString() };
     });
     return { format: "opencalc-workbooks-v1", workbooks, exportedAt: new Date().toISOString() };
   }
-
   async function restoreBackup(payload) {
     if (payload == null) return true;
     const uid = uidOrThrow();
@@ -479,21 +375,19 @@
     saveTimer = null;
     await latestSavePromise.catch(() => {});
     const normalized = normalizeBackupPayload(payload);
-    await deleteAllRecords(uid);
-    for (const [context, record] of Object.entries(normalized)) {
-      await writeRecord(uid, context, record.bytes || base64ToBytes(record.data), FILE_NAMES[context]);
-    }
+    await clearAccountRecords(uid);
+    for (const [context, record] of Object.entries(normalized)) await writeRecord(uid, context, record.bytes);
     if (sheetElement && activeSheetUid === uid && activeContext) {
-      const restored = normalized[activeContext];
+      const activeRecord = normalized[activeContext];
       suppressAutosave = true;
       try {
-        if (restored) await sheetElement.open(restored.bytes || base64ToBytes(restored.data), FILE_NAMES[activeContext]);
+        if (activeRecord) await sheetElement.open(toArrayBuffer(activeRecord.bytes), FILE_NAMES[activeContext]);
         else await sheetElement.open(await fetchBlankWorkbook(), FILE_NAMES[activeContext]);
+        await writeRecord(uid, activeContext, await sheetElement.save());
       } finally { suppressAutosave = false; }
     }
     return true;
   }
-
   async function deleteAccountData(uid) {
     const targetUid = String(uid || "").trim();
     if (!targetUid) return false;
@@ -513,19 +407,16 @@
     await new Promise((resolve, reject) => {
       const request = indexedDB.deleteDatabase(name);
       request.onsuccess = resolve;
-      request.onerror = () => reject(request.error || new Error("Could not delete the local OpenCalc database."));
-      request.onblocked = () => reject(new Error("OpenCalc database deletion is blocked by another open TradeBook tab."));
+      request.onerror = () => reject(request.error || new Error("Could not delete local spreadsheet data."));
+      request.onblocked = () => reject(new Error("Spreadsheet deletion is blocked by another open TradeBook tab."));
     });
     if (activeUid === targetUid) activeUid = "";
     return true;
   }
-
   function setUser(uid) {
     const nextUid = String(uid || "").trim();
     const previousUid = activeSheetUid;
     const previousContext = activeContext;
-    activeUid = nextUid;
-    window.__tradeBookActiveUid = nextUid;
     if (previousUid && previousUid !== nextUid && previousContext) {
       accountTransition = accountTransition.catch(() => {}).then(async () => {
         clearTimeout(saveTimer);
@@ -536,49 +427,65 @@
           activeContext = "";
           if (sheetElement) sheetElement.style.visibility = "hidden";
         }
+        activeUid = nextUid;
+        window.__tradeBookActiveUid = nextUid;
       });
+    } else {
+      activeUid = nextUid;
+      window.__tradeBookActiveUid = nextUid;
     }
     return accountTransition;
   }
-
-  // Manual controls are in the TradeBook host toolbar; use the SDK API only.
-  function bindButtons() {
-    const save = $("opencalcSaveBtn");
-    if (save && save.dataset.tbOpenCalcBound !== "1") {
-      save.dataset.tbOpenCalcBound = "1";
-      save.addEventListener("click", async () => {
-        save.disabled = true;
-        const oldText = save.textContent;
-        save.textContent = "Saving…";
-        try { await saveNow(); status("Spreadsheet saved on this device."); }
-        catch (error) { showError(error?.message || error); }
-        finally { save.disabled = false; save.textContent = oldText || "Save"; }
-      });
-    }
-    const downloadButton = $("opencalcDownloadBtn");
-    if (downloadButton && downloadButton.dataset.tbOpenCalcBound !== "1") {
-      downloadButton.dataset.tbOpenCalcBound = "1";
-      downloadButton.addEventListener("click", async () => {
-        downloadButton.disabled = true;
-        const oldText = downloadButton.textContent;
-        downloadButton.textContent = "Preparing…";
-        try { await download(); }
-        catch (error) { showError(error?.message || error); }
-        finally { downloadButton.disabled = false; downloadButton.textContent = oldText || "Download .xlsx"; }
-      });
-    }
+  function syncTheme(mode) {
+    if (!sheetElement) return;
+    const selected = mode === "light" || mode === "dark"
+      ? mode
+      : (document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark");
+    sheetElement.setColorScheme(selected);
   }
 
-  bindButtons();
+  function bindActionButtons() {
+    document.querySelectorAll("[data-opencalc-action]").forEach(button => {
+      if (button.dataset.tbOpenCalcBound === "1") return;
+      button.dataset.tbOpenCalcBound = "1";
+      button.addEventListener("click", async event => {
+        event.preventDefault();
+        const action = button.dataset.opencalcAction;
+        const previousText = button.textContent;
+        button.disabled = true;
+        try {
+          if (action === "save") {
+            button.textContent = "Saving…";
+            const record = await saveNow();
+            status("Saved on this device · " + new Date(record.updatedAt).toLocaleTimeString());
+          } else if (action === "download") {
+            button.textContent = "Preparing…";
+            await download();
+          }
+        } catch (error) {
+          showError(error?.message || error);
+        } finally {
+          // A sheet can be changed while the host action is awaiting a save.
+          // Never re-enable an old toolbar while a different workbook is loading.
+          const section = button.closest("section");
+          const isBrokerToolbar = Boolean(section?.querySelector("#brokerOpenCalcMount"));
+          const contextMatches = isBrokerToolbar
+            ? activeContext === "broker"
+            : isReportContext(activeContext);
+          button.disabled = !activeSheetUid || !contextMatches || Boolean(openPromise);
+          button.textContent = previousText;
+        }
+      });
+    });
+  }
+  bindActionButtons();
   window.TradeBookOpenCalc = {
-    setUser,
-    open,
-    saveNow,
-    download,
-    exportBackup,
-    restoreBackup,
-    mergeBackup,
-    deleteAccountData,
-    contexts: ALLOWED_CONTEXTS.slice()
+    setUser, open, saveNow, download, exportBackup, restoreBackup, mergeBackup,
+    deleteAccountData, syncTheme, contexts: CONTEXTS.slice(), getActiveContext: () => activeContext
   };
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && activeSheetUid && activeContext) {
+      persistActive(activeSheetUid, activeContext).catch(error => console.warn("OpenCalc background save failed:", error));
+    }
+  });
 })();

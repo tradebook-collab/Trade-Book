@@ -43,7 +43,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261214-opencalc-integration-v1">
+  <link rel="stylesheet" href="style.css?v=20261214-opencalc-inline-v2">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -152,6 +152,7 @@
         <div id="authOtpError" class="auth-error" role="alert"></div>
       </div>
       <div id="authForgotView" class="auth-view hidden">
+        <div class="auth-forgot-close-row"><button id="authForgotCloseBtn" class="icon-btn" type="button" aria-label="Close Forgot Password">×</button></div>
         <div id="authForgotEmailStep">
           <h2>Forgot Password</h2>
           <p class="auth-subtitle">Enter your registered email to receive a secure 6-digit OTP.</p>
@@ -929,7 +930,6 @@
         <button class="nav-btn" data-section="periodCompareSection">Period Compare</button>
         <button class="nav-btn" data-section="periodOverviewSection">Period Overview</button>
         <button class="nav-btn" data-section="reportsSection">Reports &amp; Analytics</button>
-        <button class="nav-btn opencalc-launch-btn" type="button" data-open-calc="intraday">OpenCalc Sheet</button>
         <button class="nav-btn" data-section="fieldManagerSection">Field Manager</button>
         
       </nav>
@@ -1115,78 +1115,16 @@
       </section>
 
       <section id="reportsSection" class="page-section">
-        <div class="section-heading reports-heading"><div><h2>Reports &amp; Analytics</h2><p>Manually maintain your trading reports</p></div><button type="button" class="primary-btn opencalc-open-btn" data-open-calc-report>OpenCalc Analysis</button></div>
+        <div class="section-heading"><div><h2>Reports &amp; Analytics</h2><p>Manually maintain your trading reports</p></div></div>
         <div class="report-tabs"><button class="report-tab active" data-report-period="daily">Daily</button><button class="report-tab" data-report-period="weekly">Weekly</button><button class="report-tab" data-report-period="monthly">Monthly</button><button class="report-tab" data-report-period="yearly">Yearly</button></div>
 
-<div class="broker-sheet-toolbar report-toolbar">
-  <div class="broker-format-group">
-    <label>Text Color<button type="button" class="color-tool-btn" id="reportTextColorBtn"><span class="color-swatch" id="reportTextColorSwatch"></span><span>Choose Color</span></button><input type="color" id="reportTextColor" value="#edf3fc" hidden></label>
-    <label>Cell Background<button type="button" class="color-tool-btn" id="reportCellColorBtn"><span class="color-swatch" id="reportCellColorSwatch"></span><span>Choose Color</span></button><input type="color" id="reportCellColor" value="#111c2e" hidden></label>
-    <label>Font Size<select id="reportFontSize"><option value="12">12</option><option value="14" selected>14</option><option value="16">16</option><option value="18">18</option><option value="20">20</option></select></label>
-    <label>Font Family<select id="reportFontFamily"><option value="Arial">Arial</option><option value="Verdana">Verdana</option><option value="Georgia">Georgia</option><option value="Tahoma">Tahoma</option><option value="monospace">Monospace</option></select></label>
-  </div>
-  <div class="broker-format-group">
-    <button type="button" id="reportBoldBtn" class="format-btn"><b>B</b></button>
-    <button type="button" id="reportItalicBtn" class="format-btn"><i>I</i></button>
-    <div class="sheet-icon-group" role="group" aria-label="Horizontal alignment">
-      <button type="button" class="sheet-icon-btn" data-report-halign="left" title="Align left" aria-label="Align left"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"><path d="M10 14h42M10 26h28M10 38h42M10 50h30"/></g></svg></button>
-      <button type="button" class="sheet-icon-btn active" data-report-halign="center" title="Align center" aria-label="Align center"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"><path d="M10 14h44M17 26h30M10 38h44M17 50h30"/></g></svg></button>
-      <button type="button" class="sheet-icon-btn" data-report-halign="right" title="Align right" aria-label="Align right"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"><path d="M12 14h42M26 26h28M12 38h42M24 50h30"/></g></svg></button>
-    </div>
-    <div class="sheet-icon-group" role="group" aria-label="Vertical alignment">
-      <button type="button" class="sheet-icon-btn" data-report-valign="top" title="Align top" aria-label="Align top"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M32 52V16M20 28l12-12 12 12"/><path d="M14 54h36"/></g></svg></button>
-      <button type="button" class="sheet-icon-btn active" data-report-valign="middle" title="Align middle" aria-label="Align middle"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M32 10v18M20 22l12 12 12-12M32 54V36M20 46l12-12 12 12"/><path d="M10 34h44"/></g></svg></button>
-      <button type="button" class="sheet-icon-btn" data-report-valign="bottom" title="Align bottom" aria-label="Align bottom"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M32 12v36M20 36l12 12 12-12"/><path d="M14 10h36"/></g></svg></button>
-    </div>
-    <button type="button" id="reportWrapBtn" class="format-btn">Wrap</button>
-    
-    <button type="button" id="reportSaveAllBtn" class="primary-btn">Save</button>
-  </div>
-</div>
-
-<div id="reportColumnToolbar" class="broker-sheet-actions report-toolbar sheet-actions-grid">
-  <div class="sheet-action-icon-row">
-    <span class="history-button-group" aria-label="Undo and Redo controls">
-      <button type="button" id="reportUndoBtn" class="sheet-icon-btn history-icon-btn" title="Undo" aria-label="Undo"><svg class="sheet-inline-icon history-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 24h26c10 0 16 6 16 14s-6 14-16 14H24" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"/><path d="M12 24l12-12M12 24l12 12" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <button type="button" id="reportRedoBtn" class="sheet-icon-btn history-icon-btn" title="Redo" aria-label="Redo"><svg class="sheet-inline-icon history-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><path d="M52 24H26c-10 0-16 6-16 14s6 14 16 14h14" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"/><path d="M52 24L40 12M52 24L40 36" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    </span>
-    <button type="button" id="reportInsertColumnBtn" class="sheet-icon-btn" title="Insert column between selected and next column" aria-label="Insert column between selected and next column"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true">
-<g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
-<rect x="10" y="10" width="16" height="44" rx="2"/><rect x="38" y="10" width="16" height="44" rx="2"/>
-<path d="M32 24v16M25 32h14"/>
-</g></svg></button>
-    <button type="button" id="reportInsertRowBtn" class="sheet-icon-btn" title="Insert row between selected and next row" aria-label="Insert row between selected and next row"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true">
-<g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
-<rect x="10" y="10" width="44" height="14" rx="2"/><rect x="10" y="40" width="44" height="14" rx="2"/>
-<path d="M24 32h16M32 25v14"/>
-</g></svg></button>
-    <button type="button" id="reportMergeBtn" class="sheet-icon-btn" title="Merge selected cells" aria-label="Merge selected cells"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true">
-<g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
-<path d="M8 20h16M40 20h16M8 44h16M40 44h16"/><path d="M16 32h32"/>
-<path d="M26 26l-10 6 10 6M38 26l10 6-10 6"/>
-</g></svg></button>
-  </div>
-  <div class="sheet-action-row">
-    <button type="button" id="reportAddRowBtn" class="primary-btn">+ Add Row</button>
-    <button type="button" id="reportDeleteRowBtn" class="secondary-btn">Delete Selected Row</button>
-  </div>
-  <div class="sheet-action-row">
-    <button type="button" id="reportAddColumnBtn" class="primary-btn">+ Add Column</button>
-    <button type="button" id="reportEditColumnBtn" class="secondary-btn">Edit Selected Column</button>
-  </div>
-  <div class="sheet-action-row">
-    <button type="button" id="reportDeleteColumnBtn" class="danger-btn">Delete Selected Column</button>
-    <div class="export-menu-wrap">
-      <button type="button" id="reportExportBtn" class="secondary-btn export-menu-trigger" title="Export" aria-label="Export">Export ▾</button>
-      <div id="reportExportMenu" class="export-menu hidden">
-        <button type="button" data-export-action="report-csv">Export CSV</button>
-        <button type="button" data-export-action="report-pdf">Export PDF</button>
-      </div>
-    </div>
-  </div>
-</div>
-
-        <div id="reportTableContainer" class="report-table-container"></div>
+        <div class="opencalc-hostbar">
+          <div class="opencalc-host-copy"><strong>Reports &amp; Analytics Spreadsheet</strong><span>OpenCalc sheet · separate saved workbook for each trading mode and report period</span></div>
+          <div class="opencalc-host-actions"><button type="button" class="secondary-btn" data-opencalc-action="save" disabled>Save</button><button type="button" class="primary-btn" data-opencalc-action="download" disabled>Download .xlsx</button></div>
+        </div>
+        <div id="reportOpenCalcError" class="opencalc-error hidden" role="alert" aria-live="assertive"></div>
+        <div id="reportOpenCalcMount" class="opencalc-mount" aria-label="Reports and Analytics spreadsheet"></div>
+        <p id="reportOpenCalcStatus" class="opencalc-status" role="status" aria-live="polite">OpenCalc report sheet is ready to open.</p>
       </section>
 
       <section id="fieldManagerSection" class="page-section">
@@ -1197,7 +1135,7 @@
 
     <section id="swingWorkspace" class="workspace hidden">
       <div class="section-heading"><div><h2>Swing Trading</h2><p>Swing trade journal</p></div></div>
-      <nav class="main-nav mode-dashboard-nav"><button class="nav-btn active" type="button" data-mode-dashboard="swingDashboardSection">Dashboard</button><button class="nav-btn" type="button" data-section="tradeFormSection">Add Trade</button><button class="nav-btn" type="button" data-section="tradeJournalSection">Journal</button><button class="nav-btn" type="button" data-section="periodCompareSection">Period Compare</button><button class="nav-btn" type="button" data-section="swingTradingActivitySection">Trading Activity</button><button class="nav-btn" type="button" data-section="swingCorporateActionsSection">Corporate Actions</button><button class="nav-btn" type="button" data-section="periodOverviewSection">Period Overview</button><button class="nav-btn" type="button" data-section="reportsSection">Reports &amp; Analytics</button><button class="nav-btn opencalc-launch-btn" type="button" data-open-calc="swing">OpenCalc Sheet</button><button class="nav-btn" type="button" data-section="fieldManagerSection">Field Manager</button></nav>
+      <nav class="main-nav mode-dashboard-nav"><button class="nav-btn active" type="button" data-mode-dashboard="swingDashboardSection">Dashboard</button><button class="nav-btn" type="button" data-section="tradeFormSection">Add Trade</button><button class="nav-btn" type="button" data-section="tradeJournalSection">Journal</button><button class="nav-btn" type="button" data-section="periodCompareSection">Period Compare</button><button class="nav-btn" type="button" data-section="swingTradingActivitySection">Trading Activity</button><button class="nav-btn" type="button" data-section="swingCorporateActionsSection">Corporate Actions</button><button class="nav-btn" type="button" data-section="periodOverviewSection">Period Overview</button><button class="nav-btn" type="button" data-section="reportsSection">Reports &amp; Analytics</button><button class="nav-btn" type="button" data-section="fieldManagerSection">Field Manager</button></nav>
       <section id="swingDashboardSection" class="page-section active mode-dashboard-section">
         <div class="section-heading"><div><h2>Dashboard</h2></div></div>
         <div class="stats-grid dashboard-stats">
@@ -1217,7 +1155,7 @@
     </section>
     <section id="longtermWorkspace" class="workspace hidden">
       <div class="section-heading"><div><h2>Long Term Trading</h2><p>Long-term investment journal</p></div></div>
-      <nav class="main-nav mode-dashboard-nav"><button class="nav-btn active" type="button" data-mode-dashboard="longtermDashboardSection">Dashboard</button><button class="nav-btn" type="button" data-section="tradeFormSection">Add Trade</button><button class="nav-btn" type="button" data-section="tradeJournalSection">Journal</button><button class="nav-btn" type="button" data-section="periodCompareSection">Period Compare</button><button class="nav-btn" type="button" data-section="longtermTradingActivitySection">Trading Activity</button><button class="nav-btn" type="button" data-section="longtermCorporateActionsSection">Corporate Actions</button><button class="nav-btn" type="button" data-section="periodOverviewSection">Period Overview</button><button class="nav-btn" type="button" data-section="reportsSection">Reports &amp; Analytics</button><button class="nav-btn opencalc-launch-btn" type="button" data-open-calc="longterm">OpenCalc Sheet</button><button class="nav-btn" type="button" data-section="fieldManagerSection">Field Manager</button></nav>
+      <nav class="main-nav mode-dashboard-nav"><button class="nav-btn active" type="button" data-mode-dashboard="longtermDashboardSection">Dashboard</button><button class="nav-btn" type="button" data-section="tradeFormSection">Add Trade</button><button class="nav-btn" type="button" data-section="tradeJournalSection">Journal</button><button class="nav-btn" type="button" data-section="periodCompareSection">Period Compare</button><button class="nav-btn" type="button" data-section="longtermTradingActivitySection">Trading Activity</button><button class="nav-btn" type="button" data-section="longtermCorporateActionsSection">Corporate Actions</button><button class="nav-btn" type="button" data-section="periodOverviewSection">Period Overview</button><button class="nav-btn" type="button" data-section="reportsSection">Reports &amp; Analytics</button><button class="nav-btn" type="button" data-section="fieldManagerSection">Field Manager</button></nav>
       <section id="longtermDashboardSection" class="page-section active mode-dashboard-section">
         <div class="section-heading"><div><h2>Dashboard</h2></div></div>
         <div class="stats-grid dashboard-stats">
@@ -1238,79 +1176,15 @@
 
 
     <section id="brokerWorkspace" class="workspace hidden">
-      <div class="section-heading broker-heading"><div><h2>Broker</h2><p>OpenCalc is the new spreadsheet workspace. The existing Broker Sheet is retained below as a safe fallback.</p></div><button type="button" class="primary-btn opencalc-open-btn" data-open-calc="broker">OpenCalc Broker Sheet</button></div>
-<div class="opencalc-legacy-note">Existing Broker Sheet data is preserved. On the first OpenCalc launch, headings and cell values are copied into a new workbook; the original sheet remains unchanged.</div>
-<div class="section-heading legacy-broker-heading"><div><h3>Existing Broker Sheet (Fallback)</h3></div></div>
-<div class="broker-sheet-toolbar report-toolbar">
-  <div class="report-format-group">
-    <label>Text Color<button type="button" class="color-tool-btn" id="brokerTextColorBtn"><span class="color-swatch" id="brokerTextColorSwatch"></span><span>Choose Color</span></button><input type="color" id="brokerTextColor" value="#edf3fc" hidden></label>
-    <label>Cell Background<button type="button" class="color-tool-btn" id="brokerCellColorBtn"><span class="color-swatch" id="brokerCellColorSwatch"></span><span>Choose Color</span></button><input type="color" id="brokerCellColor" value="#111c2e" hidden></label>
-    <label>Font Size<select id="brokerFontSize"><option value="12">12</option><option value="14" selected>14</option><option value="16">16</option><option value="18">18</option><option value="20">20</option></select></label>
-    <label>Font Family<select id="brokerFontFamily"><option value="Arial">Arial</option><option value="Verdana">Verdana</option><option value="Georgia">Georgia</option><option value="Tahoma">Tahoma</option><option value="monospace">Monospace</option></select></label>
-  </div>
-  <div class="report-format-group">
-    <button type="button" id="brokerBoldBtn" class="format-btn"><b>B</b></button>
-    <button type="button" id="brokerItalicBtn" class="format-btn"><i>I</i></button>
-    <div class="sheet-icon-group" role="group" aria-label="Horizontal alignment">
-      <button type="button" class="sheet-icon-btn" data-broker-halign="left" title="Align left" aria-label="Align left"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"><path d="M10 14h42M10 26h28M10 38h42M10 50h30"/></g></svg></button>
-      <button type="button" class="sheet-icon-btn active" data-broker-halign="center" title="Align center" aria-label="Align center"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"><path d="M10 14h44M17 26h30M10 38h44M17 50h30"/></g></svg></button>
-      <button type="button" class="sheet-icon-btn" data-broker-halign="right" title="Align right" aria-label="Align right"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"><path d="M12 14h42M26 26h28M12 38h42M24 50h30"/></g></svg></button>
-    </div>
-    <div class="sheet-icon-group" role="group" aria-label="Vertical alignment">
-      <button type="button" class="sheet-icon-btn" data-broker-valign="top" title="Align top" aria-label="Align top"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M32 52V16M20 28l12-12 12 12"/><path d="M14 54h36"/></g></svg></button>
-      <button type="button" class="sheet-icon-btn active" data-broker-valign="middle" title="Align middle" aria-label="Align middle"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M32 10v18M20 22l12 12 12-12M32 54V36M20 46l12-12 12 12"/><path d="M10 34h44"/></g></svg></button>
-      <button type="button" class="sheet-icon-btn" data-broker-valign="bottom" title="Align bottom" aria-label="Align bottom"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"><path d="M32 12v36M20 36l12 12 12-12"/><path d="M14 10h36"/></g></svg></button>
-    </div>
-    <button type="button" id="brokerWrapBtn" class="format-btn">Wrap</button>
-    
-    <button type="button" id="brokerSaveBtn" class="primary-btn">Save</button>
-  </div>
-</div>
+      <div class="section-heading"><div><h2>Broker</h2><p>Broker Transactions</p></div></div>
 
-<div class="broker-sheet-actions report-toolbar sheet-actions-grid">
-  <div class="sheet-action-icon-row">
-    <span class="history-button-group" aria-label="Undo and Redo controls">
-      <button type="button" id="brokerUndoBtn" class="sheet-icon-btn history-icon-btn" title="Undo" aria-label="Undo"><svg class="sheet-inline-icon history-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><path d="M12 24h26c10 0 16 6 16 14s-6 14-16 14H24" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"/><path d="M12 24l12-12M12 24l12 12" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-      <button type="button" id="brokerRedoBtn" class="sheet-icon-btn history-icon-btn" title="Redo" aria-label="Redo"><svg class="sheet-inline-icon history-inline-icon" viewBox="0 0 64 64" aria-hidden="true"><path d="M52 24H26c-10 0-16 6-16 14s6 14 16 14h14" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round"/><path d="M52 24L40 12M52 24L40 36" fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    </span>
-    <button type="button" id="brokerInsertColumnBtn" class="sheet-icon-btn" title="Insert column between selected and next column" aria-label="Insert column between selected and next column"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true">
-<g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
-<rect x="10" y="10" width="16" height="44" rx="2"/><rect x="38" y="10" width="16" height="44" rx="2"/>
-<path d="M32 24v16M25 32h14"/>
-</g></svg></button>
-    <button type="button" id="brokerInsertRowBtn" class="sheet-icon-btn" title="Insert row between selected and next row" aria-label="Insert row between selected and next row"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true">
-<g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
-<rect x="10" y="10" width="44" height="14" rx="2"/><rect x="10" y="40" width="44" height="14" rx="2"/>
-<path d="M24 32h16M32 25v14"/>
-</g></svg></button>
-    <button type="button" id="brokerMergeBtn" class="sheet-icon-btn" title="Merge selected cells" aria-label="Merge selected cells"><svg class="sheet-inline-icon" viewBox="0 0 64 64" aria-hidden="true">
-<g fill="none" stroke="#f2edf2" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
-<path d="M8 20h16M40 20h16M8 44h16M40 44h16"/><path d="M16 32h32"/>
-<path d="M26 26l-10 6 10 6M38 26l10 6-10 6"/>
-</g></svg></button>
-  </div>
-  <div class="sheet-action-row">
-    <button type="button" id="brokerAddRowBtn" class="primary-btn">+ Add Row</button>
-    <button type="button" id="brokerDeleteRowBtn" class="secondary-btn">Delete Selected Row</button>
-  </div>
-  <div class="sheet-action-row">
-    <button type="button" id="brokerAddColumnBtn" class="primary-btn">+ Add Column</button>
-    <button type="button" id="brokerEditColumnBtn" class="secondary-btn">Edit Selected Column</button>
-  </div>
-  <div class="sheet-action-row">
-    <button type="button" id="brokerDeleteColumnBtn" class="danger-btn">Delete Selected Column</button>
-    <div class="export-menu-wrap">
-      <button type="button" id="brokerExportBtn" class="secondary-btn export-menu-trigger" title="Export" aria-label="Export">Export ▾</button>
-      <div id="brokerExportMenu" class="export-menu hidden">
-        <button type="button" data-export-action="broker-csv">Export CSV</button>
-        <button type="button" data-export-action="broker-pdf">Export PDF</button>
+      <div class="opencalc-hostbar">
+        <div class="opencalc-host-copy"><strong>Broker Transactions Spreadsheet</strong><span>OpenCalc sheet · workbook saved locally to this TradeBook account</span></div>
+        <div class="opencalc-host-actions"><button type="button" class="secondary-btn" data-opencalc-action="save" disabled>Save</button><button type="button" class="primary-btn" data-opencalc-action="download" disabled>Download .xlsx</button></div>
       </div>
-    </div>
-  </div>
-</div>
-
-      <span id="brokerMessage" class="muted-text"></span>
-      <div id="brokerTableContainer" class="report-table-container broker-table-container"></div>
+      <div id="brokerOpenCalcError" class="opencalc-error hidden" role="alert" aria-live="assertive"></div>
+      <div id="brokerOpenCalcMount" class="opencalc-mount" aria-label="Broker spreadsheet"></div>
+      <p id="brokerOpenCalcStatus" class="opencalc-status" role="status" aria-live="polite">OpenCalc Broker Sheet is ready to open.</p>
     </section>
 
     <section id="graphChartSection" class="page-section graph-chart-section hidden" data-top-level-page="graph">
@@ -1441,29 +1315,6 @@
           <div id="calendarYearMonthDetailsRows" class="calendar-details-rows"></div>
         </section>
       </div>
-    </section>
-
-    <section id="opencalcWorkspace" class="workspace hidden opencalc-workspace" aria-label="OpenCalc Spreadsheet Workspace">
-      <div class="opencalc-workspace-header">
-        <button id="opencalcBackBtn" class="secondary-btn opencalc-back-btn" type="button">← Back to TradeBook</button>
-        <div class="opencalc-heading-copy"><h2 id="opencalcTitle">OpenCalc Spreadsheet</h2><p id="opencalcSubtitle">Account-isolated workbook · Automatic local saving</p></div>
-        <div class="opencalc-actions"><button id="opencalcSaveBtn" class="secondary-btn" type="button" disabled>Save</button><button id="opencalcDownloadBtn" class="primary-btn" type="button" disabled>Download .xlsx</button></div>
-      </div>
-      <div class="opencalc-context-tabs" role="tablist" aria-label="TradeBook OpenCalc workbooks">
-        <button type="button" role="tab" data-opencalc-context="intraday" aria-selected="false">Intraday</button>
-        <button type="button" role="tab" data-opencalc-context="swing" aria-selected="false">Swing</button>
-        <button type="button" role="tab" data-opencalc-context="longterm" aria-selected="false">Long Term</button>
-        <button type="button" role="tab" data-opencalc-context="reports-intraday" aria-selected="false">Intraday Reports</button>
-        <button type="button" role="tab" data-opencalc-context="reports-swing" aria-selected="false">Swing Reports</button>
-        <button type="button" role="tab" data-opencalc-context="reports-longterm" aria-selected="false">Long-Term Reports</button>
-        <button type="button" role="tab" data-opencalc-context="broker" aria-selected="false">Broker</button>
-      </div>
-      <div id="opencalcError" class="opencalc-error hidden" role="alert" aria-live="assertive"></div>
-      <div class="opencalc-sheet-shell">
-        <opencalc-sheet id="tradeBookOpenCalcSheet" assets-url="./opencalc-sdk/"></opencalc-sheet>
-      </div>
-      <p id="opencalcStatus" class="opencalc-status" role="status" aria-live="polite">OpenCalc has not been opened yet.</p>
-      <p class="opencalc-footnote">OpenCalc workbooks are stored separately for each signed-in TradeBook account. The existing TradeBook Broker Sheet and Reports data are not replaced.</p>
     </section>
 
     <section id="backupWorkspace" class="workspace hidden">
@@ -1644,8 +1495,8 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="opencalc-tradebook.js?v=20261214-opencalc-integration-v1"></script>
-  <script src="app.js?v=20261214-opencalc-integration-v1"></script>
+  <script src="opencalc-tradebook.js?v=20261214-opencalc-inline-v2"></script>
+  <script src="app.js?v=20261214-opencalc-inline-v2"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1813,13 +1664,13 @@
   <script>
     // Register the app-scoped service worker after the first page load. The
     // updateViaCache setting prevents a cached worker script from blocking releases.
-    window.__TRADEBOOK_PWA_BUILD__ = "20261214-opencalc-integration-v1";
+    window.__TRADEBOOK_PWA_BUILD__ = "20261214-opencalc-inline-v2";
     window.__TRADEBOOK_PWA_REGISTRATION__ = null;
     if ("serviceWorker" in navigator && window.isSecureContext) {
       window.addEventListener("load", async () => {
         try {
           const registration = await navigator.serviceWorker.register(
-            "./service-worker.js?v=20261214-opencalc-integration-v1",
+            "./service-worker.js?v=20261214-opencalc-inline-v2",
             { scope: "./", updateViaCache: "none" }
           );
           window.__TRADEBOOK_PWA_REGISTRATION__ = registration;

@@ -38,6 +38,7 @@ function applyTradeBookTheme(theme, persist = true) {
   if (switchButton) switchButton.setAttribute("aria-checked", selectedTheme === "dark" ? "true" : "false");
   const themeColor = document.querySelector('meta[name="theme-color"]');
   if (themeColor) themeColor.setAttribute("content", selectedTheme === "dark" ? "#0b1220" : "#f4f7fb");
+  window.TradeBookOpenCalc?.syncTheme?.(selectedTheme);
   // Spreadsheet defaults follow the theme; user-formatted cells remain untouched.
   if (typeof SPREADSHEET_DEFAULT_STYLE !== "undefined") {
     SPREADSHEET_DEFAULT_STYLE.color = selectedTheme === "dark" ? "#edf3fc" : "#172337";
@@ -527,13 +528,13 @@ function setAccountDataContext(uid) {
   }
   legacyDataOwnerUid = owner;
   activeStorageUid = uid;
-  // OpenCalc stores each workbook in a separate account-specific IndexedDB.
-  // Keep its identity in lockstep with TradeBook's authenticated data context.
-  window.__tradeBookActiveUid = uid;
-  window.TradeBookOpenCalc?.setUser(uid);
   activeDatabaseName = owner === uid
     ? DB_NAME
     : `${DB_NAME}__${encodeUidForDatabase(uid)}`;
+  window.__tradeBookActiveUid = uid;
+  window.TradeBookOpenCalc?.setUser(uid).catch(error => {
+    console.warn("OpenCalc account context initialization failed:", error);
+  });
 }
 
 function accountStorageKey(key) {
@@ -1181,148 +1182,6 @@ function syncTopbarNavigation(isHome){
   $("openDrawerBtn")?.classList.toggle("hidden", !isHome);
   $("notificationBtn")?.classList.toggle("hidden", !isHome);
 }
-let openCalcReturnMode = "intraday";
-let openCalcReturnSection = "dashboardSection";
-let openCalcCurrentContext = "intraday";
-
-const OPENCALC_CONTEXT_LABELS = {
-  intraday: "Intraday Trading Spreadsheet",
-  swing: "Swing Trading Spreadsheet",
-  longterm: "Long-Term Trading Spreadsheet",
-  "reports-intraday": "Intraday Reports & Analytics",
-  "reports-swing": "Swing Trading Reports & Analytics",
-  "reports-longterm": "Long-Term Reports & Analytics",
-  broker: "Broker Transactions Spreadsheet"
-};
-
-function buildOpenCalcReportsSeed(mode) {
-  const selectedMode = ["intraday", "swing", "longterm"].includes(mode) ? mode : "intraday";
-  customReportEnsureData();
-  const headings = ["Record Type", "Period / Date Range", "Report Name", "Row / Metric", "Field", "Value", "Additional Details"];
-  const rows = [];
-  const add = (type, period, reportName, rowLabel, field, value, details = "") => {
-    rows.push([type, period || "", reportName || "", rowLabel || "", field || "", value == null ? "" : String(value), details || ""]);
-  };
-
-  // Copy the existing daily / weekly / monthly / yearly manual report values
-  // into the OpenCalc workbook. This is a read-only export of the old model.
-  ["daily", "weekly", "monthly", "yearly"].forEach(period => {
-    const config = reportSettings?.[period] || { headings: REPORT_HEADINGS[period] || [] };
-    const columns = Array.isArray(config.headings) ? config.headings : (REPORT_HEADINGS[period] || []);
-    const items = Array.isArray(reportData?.[period]) ? reportData[period] : [];
-    items.forEach((row, rowIndex) => {
-      columns.forEach((heading, columnIndex) => {
-        add("Manual Report", period, "", `Row ${rowIndex + 1}`, heading || `Column ${columnIndex + 1}`, Array.isArray(row) ? row[columnIndex] : "");
-      });
-    });
-  });
-
-  // Include the selected mode's saved custom-report summaries, trade rows and
-  // chart points so the corresponding Analysis workbook starts with context.
-  const savedReports = Array.isArray(reportData?.customReports?.[selectedMode]) ? reportData.customReports[selectedMode] : [];
-  savedReports.forEach(report => {
-    const name = report.reportName || "Saved Custom Report";
-    const range = report.dateRangeLabel || [report.dateFrom, report.dateTo].filter(Boolean).join(" – ");
-    add("Saved Custom Report", range, name, "Description", "Description", report.description || "", report.typeLabel || selectedMode);
-    Object.entries(report.summary || {}).forEach(([key, value]) => {
-      add("Custom Report Summary", range, name, "Summary", key, value, report.summary ? "" : "");
-    });
-    (report.tradeRows || []).forEach((trade, index) => {
-      const detail = `Trade ${index + 1}`;
-      add("Custom Report Trade", range, name, detail, "Date", trade.date || "");
-      add("Custom Report Trade", range, name, detail, "Symbol", trade.stockName || "");
-      add("Custom Report Trade", range, name, detail, "Manual Result", trade.tradeResult || "Unmarked");
-      add("Custom Report Trade", range, name, detail, "Gross P&L", trade.grossPL ?? "");
-      add("Custom Report Trade", range, name, detail, "Charges", trade.totalCharges ?? "");
-      add("Custom Report Trade", range, name, detail, "Net P&L", trade.netPL ?? "");
-    });
-    (report.chartSeries || []).forEach((point, index) => {
-      add("Custom Report Chart", range, name, `Point ${index + 1}`, point.label || "Period", point.netProfit ?? "");
-    });
-  });
-
-  return { headings, rows };
-}
-
-async function openOpenCalcWorkspace(context) {
-  const allowed = Object.keys(OPENCALC_CONTEXT_LABELS);
-  const selected = allowed.includes(String(context || "")) ? String(context) : "intraday";
-  const uid = activeStorageUid || tradeBookAuthUser?.uid || auth?.currentUser?.uid;
-  if (!uid || !databaseReady) {
-    showToast("Please sign in and let TradeBook finish loading before opening OpenCalc.");
-    return;
-  }
-  if (!window.TradeBookOpenCalc) {
-    showToast("OpenCalc integration script is unavailable. Refresh TradeBook and try again.");
-    return;
-  }
-
-  // Remember the exact TradeBook mode and section so Back returns to the
-  // same page, without disturbing its shared report/journal DOM nodes.
-  if (!$('opencalcWorkspace') || $('opencalcWorkspace').classList.contains('hidden')) {
-    openCalcReturnMode = currentMode || "intraday";
-    openCalcReturnSection = currentSection || "dashboardSection";
-  }
-  openCalcCurrentContext = selected;
-  document.querySelectorAll(".workspace").forEach(workspace => workspace.classList.add("hidden"));
-  $("graphChartSection")?.classList.add("hidden");
-  $("tradingCalendarSection")?.classList.add("hidden");
-  $("notificationsPage")?.classList.add("hidden");
-  $("opencalcWorkspace")?.classList.remove("hidden");
-  document.body.classList.remove("tradebook-home-active", "graph-top-level-active", "calendar-top-level-active");
-  currentSection = "opencalcWorkspace";
-  syncTopbarNavigation(false);
-
-  try {
-    await window.TradeBookOpenCalc.setUser(uid);
-    const initialData = selected === "broker"
-      ? brokerData
-      : selected.startsWith("reports-")
-        ? buildOpenCalcReportsSeed(selected.slice("reports-".length))
-        : null;
-    await window.TradeBookOpenCalc.open(uid, selected, initialData);
-  } catch (error) {
-    console.error("OpenCalc could not open this workbook:", error);
-    const errorEl = $("opencalcError");
-    if (errorEl) {
-      errorEl.textContent = error?.message || "OpenCalc could not open this workbook.";
-      errorEl.classList.remove("hidden");
-    }
-  }
-  document.querySelectorAll("[data-opencalc-context]").forEach(button => {
-    const active = button.dataset.opencalcContext === selected;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-selected", active ? "true" : "false");
-  });
-  const title = $("opencalcTitle");
-  if (title) title.textContent = OPENCALC_CONTEXT_LABELS[selected];
-}
-
-async function closeOpenCalcWorkspace() {
-  try { await window.TradeBookOpenCalc?.saveNow(); }
-  catch (error) { console.error("OpenCalc save on exit failed:", error); showToast("OpenCalc could not confirm its last save. Your previous saved copy is still preserved."); }
-  const mode = ["intraday", "swing", "longterm", "broker"].includes(openCalcReturnMode) ? openCalcReturnMode : "intraday";
-  const section = openCalcReturnSection;
-  if (mode === "broker") {
-    setTradingMode("broker");
-    return;
-  }
-  setTradingMode(mode);
-  if (section && section !== "opencalcWorkspace") showSection(section);
-}
-
-function setupOpenCalcWorkspace() {
-  const bindOnce = (element, key, handler) => {
-    if (!element || element.dataset[key] === "1") return;
-    element.dataset[key] = "1";
-    element.addEventListener("click", handler);
-  };
-  bindOnce($("opencalcBackBtn"), "tbOpenCalcBound", closeOpenCalcWorkspace);
-  document.querySelectorAll("[data-opencalc-context]").forEach(button => {
-    bindOnce(button, "tbOpenCalcBound", () => openOpenCalcWorkspace(button.dataset.opencalcContext));
-  });
-}
-
 function setTradingMode(mode) {
   if (mode !== "backup") window.TradeBookLoading?.begin();
   hideTradeBookHome();
@@ -1509,7 +1368,7 @@ function setTradingMode(mode) {
     }
   });
 
-  ["intradayWorkspace","swingWorkspace","longtermWorkspace","brokerWorkspace","backupWorkspace","installWorkspace","tradeHistoryWorkspace","attachmentManagerWorkspace","opencalcWorkspace"].forEach(id => $(id)?.classList.add("hidden"));
+  ["intradayWorkspace","swingWorkspace","longtermWorkspace","brokerWorkspace","backupWorkspace","installWorkspace","tradeHistoryWorkspace","attachmentManagerWorkspace"].forEach(id => $(id)?.classList.add("hidden"));
 
   if (mode === "broker") {
     $("brokerWorkspace")?.classList.remove("hidden");
@@ -6818,6 +6677,10 @@ function brokerStyle(style){
   return [style.color?`color:${style.color}`:"",style.background?`background:${style.background}`:"",style.fontSize?`font-size:${style.fontSize}px`:"",style.fontFamily?`font-family:${style.fontFamily}`:"",style.bold?"font-weight:bold":"",style.italic?"font-style:italic":"",style.align?`text-align:${style.align}`:"",style.vertical?`vertical-align:${style.vertical}`:"",style.wrap===false?"white-space:nowrap":"white-space:pre-wrap"].filter(Boolean).join(";");
 }
 function renderBrokerSheet(){
+  if ($("brokerOpenCalcMount") && window.TradeBookOpenCalc) {
+    openTradeBookOpenCalc("broker");
+    return;
+  }
   installSheetSelectionViewportListeners();
   const c=$("brokerTableContainer"); if(!c)return;
   const h=brokerData.headings; brokerData.merges=Array.isArray(brokerData.merges)?brokerData.merges:[];
@@ -8367,7 +8230,45 @@ function mergeRangeIntoModel(kind){
   if(isReport)saveReportToDatabase().then(renderReportTable).catch(e=>showToast("Merge save failed: "+e.message));else{saveBrokerData();renderBrokerSheet();}
   showToast("Cells merged.");
 }
+function openTradeBookOpenCalc(context) {
+  const uid = activeStorageUid || tradeBookAuthUser?.uid || auth?.currentUser?.uid || window.__tradeBookActiveUid || "";
+  const target = String(context || "");
+  const isBroker = target === "broker";
+  const statusId = isBroker ? "brokerOpenCalcStatus" : "reportOpenCalcStatus";
+  const errorId = isBroker ? "brokerOpenCalcError" : "reportOpenCalcError";
+  const statusEl = $(statusId);
+  const errorEl = $(errorId);
+  const mount = $(isBroker ? "brokerOpenCalcMount" : "reportOpenCalcMount");
+  const actionButtons = [...(mount?.closest("section")?.querySelectorAll("[data-opencalc-action]") || [])];
+  actionButtons.forEach(button => { button.disabled = true; });
+  if (!uid || !window.TradeBookOpenCalc) {
+    if (statusEl) statusEl.textContent = "Sign in to open this spreadsheet.";
+    if (errorEl) { errorEl.textContent = "TradeBook account or OpenCalc engine is not ready."; errorEl.classList.remove("hidden"); }
+    return;
+  }
+  if (errorEl) { errorEl.textContent = ""; errorEl.classList.add("hidden"); }
+  if (statusEl) statusEl.textContent = "Opening spreadsheet…";
+  window.TradeBookOpenCalc.setUser(uid)
+    .then(() => window.TradeBookOpenCalc.open(uid, target))
+    .then(() => {
+      // Enable the controls only after this exact workbook is active. This
+      // prevents a fast tap during navigation from saving the previous sheet.
+      if (window.TradeBookOpenCalc.getActiveContext?.() === target) {
+        actionButtons.forEach(button => { button.disabled = false; });
+      }
+    })
+    .catch(error => {
+      console.error("TradeBook OpenCalc could not open:", error);
+      if (statusEl) statusEl.textContent = "Spreadsheet could not be opened.";
+      if (errorEl) { errorEl.textContent = error?.message || "Could not open the spreadsheet."; errorEl.classList.remove("hidden"); }
+    });
+}
+
 function renderReportTable() {
+  if ($("reportOpenCalcMount") && window.TradeBookOpenCalc) {
+    openTradeBookOpenCalc(`reports-${currentMode}-${currentReportPeriod}`);
+    return;
+  }
   installSheetSelectionViewportListeners();
   const container = $("reportTableContainer");
   if (!container) return;
@@ -9586,11 +9487,11 @@ async function createDriveBackupData() {
   await saveReportToDatabase();
   const openCalcWorkbooks = window.TradeBookOpenCalc
     ? await window.TradeBookOpenCalc.exportBackup()
-    : null;
+    : { format:"opencalc-workbooks-v1", workbooks:{}, exportedAt:new Date().toISOString() };
 
   return {
     app:"TradeBook",
-    version:11,
+    version:12,
     backupDate:new Date().toISOString(),
     trades,
     fields,
@@ -9609,15 +9510,14 @@ async function createDriveBackupData() {
     brokerData,
     openCalcWorkbooks,
     metadata:{
+      openCalcWorkbooks:true,
       reportStorage:"IndexedDB + localStorage",
       fieldSettingsStorage:"All trading modes",
       tradeModes:["intraday","swing","longterm"],
       includesTradeAttachments:true,
       includesCorporateActions:true,
       includesTradingActivities:true,
-      includesTradeHistory:true,
-      includesOpenCalcWorkbooks:Boolean(openCalcWorkbooks),
-      openCalcWorkbookContexts:["intraday","swing","longterm","reports-intraday","reports-swing","reports-longterm","broker"]
+      includesTradeHistory:true
     }
   };
 }
@@ -9645,19 +9545,16 @@ function validateBackup(data) {
        Array.isArray(data.reports))) {
     throw new Error("Invalid reports data.");
   }
+  if (data.openCalcWorkbooks !== undefined) {
+    if (!data.openCalcWorkbooks || data.openCalcWorkbooks.format !== "opencalc-workbooks-v1" ||
+        !data.openCalcWorkbooks.workbooks || typeof data.openCalcWorkbooks.workbooks !== "object" ||
+        Array.isArray(data.openCalcWorkbooks.workbooks)) {
+      throw new Error("Invalid OpenCalc workbook backup data.");
+    }
+  }
   if (data.brokerData !== undefined &&
       (!data.brokerData || typeof data.brokerData !== "object" || Array.isArray(data.brokerData))) {
     throw new Error("Invalid broker transaction data.");
-  }
-  if (data.openCalcWorkbooks !== undefined && data.openCalcWorkbooks !== null) {
-    if (!data.openCalcWorkbooks || typeof data.openCalcWorkbooks !== "object" || Array.isArray(data.openCalcWorkbooks) ||
-        !["opencalc-workbooks-v1", "xlsx-base64"].includes(data.openCalcWorkbooks.format)) {
-      throw new Error("Invalid OpenCalc workbook backup data.");
-    }
-    if (data.openCalcWorkbooks.format === "opencalc-workbooks-v1" &&
-        (!data.openCalcWorkbooks.workbooks || typeof data.openCalcWorkbooks.workbooks !== "object" || Array.isArray(data.openCalcWorkbooks.workbooks))) {
-      throw new Error("OpenCalc workbook backup is missing its workbook list.");
-    }
   }
   if (data.reportSettings !== undefined &&
       (!data.reportSettings || typeof data.reportSettings !== "object" ||
@@ -9923,9 +9820,6 @@ async function applyFullBackupToDatabase(data) {
     brokerData.columnStyles = {0:os[0]||{},1:os[2]||{},2:os[1]||{}};
   }
   writeJSON(BROKER_DATA_KEY, brokerData);
-
-  // A backup from before OpenCalc has no such field; in that case leave any
-  // current OpenCalc workbooks untouched instead of clearing them.
   if (data.openCalcWorkbooks && window.TradeBookOpenCalc) {
     await window.TradeBookOpenCalc.restoreBackup(data.openCalcWorkbooks);
   }
@@ -11787,6 +11681,63 @@ function showAuthView(id){
   $(id)?.classList.remove('hidden');
   ['authLoginError','authSignupError','authOtpError','authResetMessage'].forEach(k=>{if($(k)) $(k).textContent='';});
 }
+function closeAuthForgotView(event){
+  event?.preventDefault?.();
+  event?.stopPropagation?.();
+  // Close the view first. A cleanup error must never leave the user trapped
+  // on the Forgot Password screen.
+  $('authForgotView')?.classList.add('hidden');
+  $('authLoginView')?.classList.remove('hidden');
+  clearAuthForgotTimer();
+  authForgotOtpExpiresAt=0;
+  authForgotResetToken='';
+  authForgotResetEmail='';
+  window.__tradeBookForgotResetToken='';
+  window.__tradeBookForgotResetEmail='';
+  document.querySelectorAll('[data-auth-otp-index]').forEach(input=>input.value='');
+  ['authForgotOtpStep','authForgotPasswordStep','authForgotSuccessStep'].forEach(id=>$(id)?.classList.add('hidden'));
+  $('authForgotEmailStep')?.classList.remove('hidden');
+  ['authResetEmail','authForgotNewPassword','authForgotConfirmPassword'].forEach(id=>{if($(id)) $(id).value='';});
+  ['authResetMessage','authForgotOtpMessage','authForgotPasswordMessage'].forEach(id=>{if($(id)) $(id).textContent='';});
+  const match=$('authForgotPasswordMatch'); if(match){match.textContent='';match.classList.remove('match','mismatch');}
+}
+function setupAuthGateNavigation(){
+  const bind = (id, action) => {
+    const button = $(id);
+    if (!button || button.dataset.authNavigationBound === '1') return;
+    button.dataset.authNavigationBound = '1';
+    button.addEventListener('click', event => { event.preventDefault(); action(); });
+  };
+  bind('showSignupBtn', () => showAuthView('authSignupView'));
+  bind('showLoginBtn', () => showAuthView('authLoginView'));
+  bind('authForgotBtn', () => showAuthView('authForgotView'));
+}
+function setupForgotPasswordCloseControls(){
+  const root = document.documentElement;
+  if (root.dataset.tbForgotPasswordCloseControlsBound === '1') return;
+  root.dataset.tbForgotPasswordCloseControlsBound = '1';
+  // Capture-phase delegation makes the two Forgot Password close buttons
+  // work even when Firebase setup returns early or an inner control stops bubbling.
+  document.addEventListener('click', event => {
+    const target = event.target?.closest?.('#authForgotCloseBtn, #backToLoginBtn, #closeForgotFlowBtn');
+    if (target?.id === 'authForgotCloseBtn' || target?.id === 'backToLoginBtn') {
+      closeAuthForgotView(event);
+      return;
+    }
+    if (target?.id === 'closeForgotFlowBtn' || event.target === $('forgotPasswordFlowModal')) {
+      closeForgotPasswordFlow(event);
+    }
+  }, true);
+  document.addEventListener('keydown', event => {
+    if (event.key !== 'Escape') return;
+    if (!$('forgotPasswordFlowModal')?.classList.contains('hidden')) {
+      closeForgotPasswordFlow(event);
+    } else if (!$('authForgotView')?.classList.contains('hidden')) {
+      closeAuthForgotView(event);
+    }
+  }, true);
+}
+
 function authError(id,msg){ if($(id)) $(id).textContent=msg || ''; }
 function authName(user){ return user?.displayName || (user?.email||'User').split('@')[0]; }
 function getProfilePhoto(){
@@ -12135,9 +12086,10 @@ async function runLocalTradeBookImport(){
     let data=exportImportSelectedBackup;
     if(strategy==="merge") {
       data=buildMergedLocalBackup(data);
-      if (window.TradeBookOpenCalc) {
-        const localOpenCalc = await window.TradeBookOpenCalc.exportBackup();
-        data.openCalcWorkbooks = window.TradeBookOpenCalc.mergeBackup(localOpenCalc, exportImportSelectedBackup.openCalcWorkbooks || null);
+      if(window.TradeBookOpenCalc) {
+        const localOpenCalc=await window.TradeBookOpenCalc.exportBackup();
+        const incomingOpenCalc=data.openCalcWorkbooks || {format:"opencalc-workbooks-v1",workbooks:{}};
+        data.openCalcWorkbooks=window.TradeBookOpenCalc.mergeBackup(localOpenCalc,incomingOpenCalc);
       }
     }
     validateBackup(data);
@@ -12314,10 +12266,10 @@ function lockTradeBookDataContext(){
   databaseReady=false;
   databaseReadyPromise=null;
   tradeBookActiveDataUid=null;
+  window.__tradeBookActiveUid = "";
+  window.TradeBookOpenCalc?.setUser("").catch(error => console.warn("OpenCalc account lock failed:", error));
   activeStorageUid=null;
   legacyDataOwnerUid=null;
-  window.__tradeBookActiveUid = "";
-  window.TradeBookOpenCalc?.setUser("");
   activeDatabaseName=DB_NAME;
   trades=[]; fields=[]; corporateActions=[]; tradeActivities=[]; tradeHistory=[];
   noteTemplates=[]; selectedNoteTemplateId=""; selectedNoteTemplateAnswers={}; selectedNoteTemplateSnapshot=null;
@@ -12735,33 +12687,9 @@ function setupForgotPasswordFlow(){
   $('forgotFlowVerifyOtpBtn')?.addEventListener('click',verifyForgotOtp);
   $('forgotFlowResendBtn')?.addEventListener('click',resendForgotOtp);
   $('forgotFlowChangePasswordBtn')?.addEventListener('click',changeForgotPassword);
-
-  // Bind the actual close button directly. Delegated capture handlers failed
-  // on some mobile tap paths when nested modal content stopped propagation.
-  const closeButton = $('closeForgotFlowBtn');
-  if (closeButton && closeButton.dataset.tbDirectCloseBound !== '1') {
-    closeButton.dataset.tbDirectCloseBound = '1';
-    const closeFromPointer = event => {
-      event.preventDefault();
-      event.stopPropagation();
-      closeForgotPasswordFlow();
-    };
-    closeButton.addEventListener('pointerup', closeFromPointer);
-    closeButton.addEventListener('click', closeFromPointer);
-  }
-  if (!document.documentElement.dataset.forgotFlowEscapeBound) {
-    document.addEventListener('keydown', event => {
-      if (event.key === 'Escape' && !$('forgotPasswordFlowModal')?.classList.contains('hidden')) {
-        closeForgotPasswordFlow(event);
-      }
-    });
-    document.documentElement.dataset.forgotFlowEscapeBound = 'true';
-  }
   $('forgotFlowDoneBtn')?.addEventListener('click',closeForgotPasswordFlow);
   ['forgotNewPassword','forgotConfirmPassword'].forEach(id=>$(id)?.addEventListener('input',updateForgotPasswordStrength));
   document.querySelectorAll('.forgot-otp-box').forEach((input,index)=>{
-    if (input.dataset.tbForgotOtpBound === '1') return;
-    input.dataset.tbForgotOtpBound = '1';
     input.addEventListener('input',()=>{input.value=input.value.replace(/\D/g,'').slice(0,1); if(input.value && index<5) document.querySelector(`[data-otp-index="${index+1}"]`)?.focus();});
     input.addEventListener('keydown',e=>{if(e.key==='Backspace'&&!input.value&&index>0) document.querySelector(`[data-otp-index="${index-1}"]`)?.focus();});
     input.addEventListener('paste',e=>{e.preventDefault(); const text=(e.clipboardData?.getData('text')||'').replace(/\D/g,'').slice(0,6); [...document.querySelectorAll('.forgot-otp-box')].forEach((el,i)=>el.value=text[i]||''); document.querySelector(`[data-otp-index="${Math.min(text.length,5)}"]`)?.focus();});
@@ -13869,7 +13797,6 @@ function setupTopbarAndAccountNavigation(){
 function setupTradeBookNavigation(){
   setupTradingCalendarInteractions();
   setupDataQualityInteractions();
-  setupOpenCalcWorkspace();
   // Bind navigation independently from Firebase/auth initialization. This keeps
   // the app navigable even if an optional startup service fails.
   const bind = (selector, handler) => {
@@ -13897,16 +13824,6 @@ function setupTradeBookNavigation(){
     e.preventDefault();
     const mode = e.currentTarget.dataset.mode;
     if (mode) setTradingMode(mode);
-  });
-
-  bind("[data-open-calc]", e => {
-    e.preventDefault();
-    openOpenCalcWorkspace(e.currentTarget.dataset.openCalc);
-  });
-  bind("[data-open-calc-report]", e => {
-    e.preventDefault();
-    const mode = ["intraday","swing","longterm"].includes(currentMode) ? currentMode : "intraday";
-    openOpenCalcWorkspace("reports-" + mode);
   });
 
   const menu = $("openDrawerBtn");
@@ -14038,10 +13955,6 @@ async function setupTradeBookAuth(){
       }
     });
 
-    $('showSignupBtn')?.addEventListener('click',()=>showAuthView('authSignupView'));
-    $('showLoginBtn')?.addEventListener('click',()=>showAuthView('authLoginView'));
-    $('authForgotBtn')?.addEventListener('click',()=>showAuthView('authForgotView'));
-    $('backToLoginBtn')?.addEventListener('click',()=>showAuthView('authLoginView'));
     $('authLoginOtpVerifyBtn')?.addEventListener('click',verifyAuthLoginOtp);
     $('authLoginOtpResendBtn')?.addEventListener('click',sendAuthLoginOtp);
     $('authLoginOtpBackBtn')?.addEventListener('click',cancelAuthLoginOtp);
@@ -14463,7 +14376,7 @@ async function verifyDeleteAccountOtpAndDelete(){
     // If this call fails, stop account deletion so a live Drive token is not orphaned.
     await clearDriveLinkBeforeAccountDeletion(user);
     await user.delete();
-    window.TradeBookOpenCalc?.deleteAccountData(user.uid).catch(error => console.warn("OpenCalc local account data cleanup failed after account deletion:", error));
+    await window.TradeBookOpenCalc?.deleteAccountData(user.uid).catch(error => console.warn("OpenCalc account data cleanup failed:", error));
 
     resetDeleteAccountFlow();
     $("deleteAccountModal")?.classList.add("hidden");
@@ -14484,7 +14397,7 @@ async function permanentlyDeleteTradeBookAccount(){
   if(!user) return;
   await clearDriveLinkBeforeAccountDeletion(user);
   await user.delete();
-  window.TradeBookOpenCalc?.deleteAccountData(user.uid).catch(error => console.warn("OpenCalc local account data cleanup failed after account deletion:", error));
+  await window.TradeBookOpenCalc?.deleteAccountData(user.uid).catch(error => console.warn("OpenCalc account data cleanup failed:", error));
   $('emailActionModal')?.classList.add('hidden');
   $('deleteAccountModal')?.classList.add('hidden');
   closeSettings();
@@ -14523,6 +14436,9 @@ setupPWAInstall();
 // Start authentication once. Login requires password + email OTP; first-time sign-up
 // continues to use its existing email-verification step.
 function startTradeBookInterface(){
+  // These navigation/close controls must work independently of Firebase.
+  setupAuthGateNavigation();
+  setupForgotPasswordCloseControls();
   initializeTradeBookTheme();
   // Bind the Theme page, back navigation and single ON/OFF switch independently.
   try{setupTradeBookThemeNavigation();}catch(error){console.error("Could not initialize TradeBook Theme controls:",error);}
@@ -14535,8 +14451,7 @@ function startTradeBookInterface(){
     ["Topbar and account navigation",setupTopbarAndAccountNavigation],
     ["TradeBook navigation",setupTradeBookNavigation],
     ["TradeBook authentication",setupTradeBookAuth],
-    ["Forgot Password flow",setupForgotPasswordFlow],
-    ["OpenCalc workspace",setupOpenCalcWorkspace]
+    ["Forgot Password flow",setupForgotPasswordFlow]
   ];
   startupTasks.forEach(([name,task])=>{
     try{task();}catch(error){console.error(name+" initialization failed:",error);}
