@@ -43,7 +43,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261213-sheet-selection-fix-v1">
+  <link rel="stylesheet" href="style.css?v=20261214-opencalc-workspace-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -852,6 +852,9 @@
       <button class="home-option" data-home-mode="broker">
         <span class="home-option-icon icon-broker" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="2"/><path d="M8 9h8M8 13h8M8 17h4"/></svg></span><span>Broker</span><b>›</b>
       </button>
+      <button class="home-option opencalc-home-option" data-home-mode="opencalc">
+        <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 9h18M3 15h18M9 3v18M15 3v18"/></svg></span><span>OpenCalc Spreadsheet</span><b>›</b>
+      </button>
       <button class="home-option custom-report-home-option" data-home-mode="customreports">
         <span class="home-option-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8 15V11M12 15V7M16 15V9"/></svg></span><span>Custom Report Builder</span><b>›</b>
       </button>
@@ -1311,6 +1314,24 @@
       <div id="brokerTableContainer" class="report-table-container broker-table-container"></div>
     </section>
 
+    <section id="opencalcWorkspace" class="workspace hidden opencalc-workspace">
+      <div class="section-heading opencalc-heading">
+        <div>
+          <h2>OpenCalc Spreadsheet</h2>
+          <p>Spreadsheet workspace with OpenCalc selection and cell editing.</p>
+        </div>
+        <div class="opencalc-host-actions">
+          <button type="button" id="opencalcSaveBtn" class="secondary-btn" disabled>Save</button>
+          <button type="button" id="opencalcDownloadBtn" class="primary-btn" disabled>Download .xlsx</button>
+        </div>
+      </div>
+      <div id="opencalcStatus" class="opencalc-status" role="status" aria-live="polite">Preparing spreadsheet…</div>
+      <div id="opencalcError" class="opencalc-error hidden" role="alert"></div>
+      <div class="opencalc-sheet-frame">
+        <opencalc-sheet id="tradeBookOpenCalcSheet" assets-url="./opencalc-sdk/" style="display:block;width:100%;height:100%;min-height:560px"></opencalc-sheet>
+      </div>
+    </section>
+
     <section id="graphChartSection" class="page-section graph-chart-section hidden" data-top-level-page="graph">
       <div class="section-heading graph-heading">
         <div>
@@ -1619,7 +1640,8 @@
   <div id="confirmModal" class="modal hidden"><div class="modal-card"><h3 id="confirmTitle">Confirm Action</h3><p id="confirmMessage"></p><div class="form-actions"><button id="confirmYesBtn" class="danger-btn">Confirm</button><button id="confirmNoBtn" class="secondary-btn">Cancel</button></div></div></div>
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
-  <script src="app.js?v=20261213-sheet-selection-fix-v1"></script>
+  <script src="opencalc-tradebook.js?v=20261214-opencalc-workspace-v1"></script>
+  <script src="app.js?v=20261214-opencalc-workspace-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1655,6 +1677,7 @@
           swing: 'swingWorkspace',
           longterm: 'longtermWorkspace',
           broker: 'brokerWorkspace',
+          opencalc: 'opencalcWorkspace',
           backup: 'backupWorkspace',
           install: 'installWorkspace',
           history: 'tradeHistoryWorkspace',
@@ -1664,6 +1687,7 @@
         const ws = id ? document.getElementById(id) : null;
         if (ws) show(ws);
         if (mode === 'attachments' && typeof window.renderAttachmentManager === 'function') window.renderAttachmentManager();
+        if (mode === 'opencalc' && window.TradeBookOpenCalc) Promise.resolve(window.TradeBookOpenCalc.open()).catch(error => console.error('OpenCalc could not open:', error));
 
         if (mode === 'intraday') {
           basicSection('dashboardSection');
@@ -1787,13 +1811,13 @@
   <script>
     // Register the app-scoped service worker after the first page load. The
     // updateViaCache setting prevents a cached worker script from blocking releases.
-    window.__TRADEBOOK_PWA_BUILD__ = "20261213-sheet-selection-fix-v1";
+    window.__TRADEBOOK_PWA_BUILD__ = "20261214-opencalc-workspace-v1";
     window.__TRADEBOOK_PWA_REGISTRATION__ = null;
     if ("serviceWorker" in navigator && window.isSecureContext) {
       window.addEventListener("load", async () => {
         try {
           const registration = await navigator.serviceWorker.register(
-            "./service-worker.js?v=20261213-sheet-selection-fix-v1",
+            "./service-worker.js?v=20261214-opencalc-workspace-v1",
             { scope: "./", updateViaCache: "none" }
           );
           window.__TRADEBOOK_PWA_REGISTRATION__ = registration;

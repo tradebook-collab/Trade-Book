@@ -1,0 +1,24 @@
+TradeBook + OpenCalc integration — QA record
+Base archive: Trade-Book-main.zip (provided in this conversation)
+Patch scope: only the files listed in this update archive are changed/replaced.
+
+Checks completed in this session
+- JavaScript syntax: app.js, service-worker.js, opencalc-tradebook.js.
+- HTML parsed successfully; 561 IDs were unique.
+- All 12 inline script blocks passed Node syntax checking.
+- All OpenCalc bridge DOM IDs were present in index.html.
+- All existing local HTML asset references resolved in the combined TradeBook + patch tree.
+- GitHub Actions workflow YAML parsed and references the pinned @opencalc/sheet@0.0.1 package and opencalc-assets CLI.
+- Blank XLSX file opened as a ZIP/OOXML package and passed CRC integrity testing.
+- All service-worker APP_SHELL paths exist in the combined tree.
+- Existing service-worker.js notification-click and Firebase background-message section was preserved byte-for-byte.
+- Service-worker cache version was advanced; OpenCalc bridge and blank workbook were added to precache.
+- .xlsx was added to the service worker's static-asset handler so the precached blank workbook can be served offline.
+
+Not verified in this session
+- npm installation of @opencalc/sheet@0.0.1 timed out in this runtime. The GitHub Actions workflow is configured to install the pinned package and generate opencalc-sdk/ during deployment, but that workflow has not been run from the user's repository here.
+- No live browser session was available to test the built WebAssembly editor, mobile touch selection, drag handles, save/restore, and account switching end-to-end.
+
+Important deployment condition
+- In GitHub repository Settings > Pages > Build and deployment, Source must be set to GitHub Actions for the included deployment workflow to publish the site.
+- Treat the integration as statically checked, not as end-to-end browser-certified, until the GitHub Actions deployment succeeds and desktop/mobile checks are completed.

@@ -8500,37 +8500,20 @@ html[data-theme="light"] .api-howto-security-note{border-color:#cfdaed;backgroun
 html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
 
 
-/* TradeBook Broker Sheet: stable OpenCalc-style grid sizing and selection. */
-.broker-sheet { table-layout: fixed !important; }
-.broker-sheet colgroup col:first-child { width: 42px; }
-.broker-sheet thead th[data-broker-select-column] { user-select: none; }
-.broker-sheet thead th[data-selected-column="true"] { background: rgba(59,130,246,.22) !important; }
-.broker-sheet .report-row-number { position: relative; user-select: none; }
-.broker-sheet .report-row-number[data-selected-row="true"] { background: rgba(59,130,246,.22) !important; color: var(--text) !important; }
-.broker-sheet .report-row-resize {
-  position: absolute !important;
-  left: 0 !important;
-  right: 0 !important;
-  bottom: -3px !important;
-  height: 9px !important;
-  z-index: 35 !important;
-  cursor: row-resize !important;
-  touch-action: none !important;
-}
-.broker-sheet .report-row-resize::after {
-  content: "";
-  position: absolute;
-  left: 0; right: 0; top: 3px;
-  height: 2px;
-  background: transparent;
-}
-.broker-sheet .report-row-number:hover .report-row-resize::after { background: var(--primary); }
-.broker-sheet .sheet-corner[data-broker-select-all] { cursor: cell; }
-.broker-sheet .sheet-corner[data-broker-select-all]:hover { background: var(--primary) !important; color: #fff !important; }
-.broker-sheet .broker-cell-input { box-sizing: border-box; }
-.broker-sheet td.report-selected-range { position: relative; }
-.broker-sheet .report-row-number:has(+ td.report-selected-range) { background: rgba(59,130,246,.18); }
-@media (pointer: coarse) {
-  .broker-sheet .report-row-resize { height: 16px !important; bottom: -6px !important; }
-  .broker-sheet .report-resize-handle { width: 24px !important; height: 24px !important; right: -12px !important; }
+/* OpenCalc workspace — host page only; spreadsheet internals are isolated in Shadow DOM. */
+.opencalc-home-option .home-option-icon { color: #29c78a; }
+.opencalc-workspace { min-width: 0; }
+.opencalc-heading { align-items: center; gap: 12px; flex-wrap: wrap; }
+.opencalc-host-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.opencalc-host-actions button { min-height: 38px; }
+.opencalc-status { min-height: 22px; margin: 4px 0 10px; color: var(--tb-muted, #9fb0c4); font-size: 12px; }
+.opencalc-error { margin: 0 0 10px; padding: 10px 12px; border: 1px solid rgba(240, 94, 94, .45); border-radius: 10px; color: #ffb4b4; background: rgba(140, 25, 25, .13); overflow-wrap: anywhere; }
+.opencalc-sheet-frame { width: 100%; height: min(74dvh, 900px); min-height: 560px; overflow: hidden; border: 1px solid var(--tb-border, rgba(128,150,180,.28)); border-radius: 12px; background: var(--tb-panel, #0b1422); }
+.opencalc-sheet-frame opencalc-sheet { display: block; width: 100%; height: 100%; min-height: 560px; }
+@media (max-width: 640px) {
+  .opencalc-heading { align-items: flex-start; }
+  .opencalc-heading .opencalc-host-actions { width: 100%; }
+  .opencalc-host-actions button { flex: 1 1 auto; }
+  .opencalc-sheet-frame { height: 72dvh; min-height: 460px; border-radius: 9px; }
+  .opencalc-sheet-frame opencalc-sheet { min-height: 460px; }
 }

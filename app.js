@@ -527,6 +527,7 @@ function setAccountDataContext(uid) {
   }
   legacyDataOwnerUid = owner;
   activeStorageUid = uid;
+  window.__tradeBookActiveUid = uid;
   activeDatabaseName = owner === uid
     ? DB_NAME
     : `${DB_NAME}__${encodeUidForDatabase(uid)}`;
@@ -618,10 +619,6 @@ let selectedBrokerRange = null;
 const sheetColumnDragClickState = {
   report: { header: null, timer: null },
   broker: { header: null, timer: null }
-};
-const sheetRowDragClickState = {
-  report: { rowHeader: null, timer: null },
-  broker: { rowHeader: null, timer: null }
 };
 
 let graphMode = "intraday";
@@ -1184,10 +1181,33 @@ function syncTopbarNavigation(isHome){
 function setTradingMode(mode) {
   if (mode !== "backup") window.TradeBookLoading?.begin();
   hideTradeBookHome();
-  if (!['intraday','swing','longterm','graph','calendar','broker','backup','install','notifications','history','attachments','dataquality','customreports'].includes(mode)) return;
+  if (!['intraday','swing','longterm','graph','calendar','broker','opencalc','backup','install','notifications','history','attachments','dataquality','customreports'].includes(mode)) return;
 
   if (mode === "customreports") {
     openCustomReportWorkspace();
+    return;
+  }
+
+  if (mode === "opencalc") {
+    document.querySelectorAll(".workspace").forEach(workspace => workspace.classList.add("hidden"));
+    $("graphChartSection")?.classList.add("hidden");
+    $("tradingCalendarSection")?.classList.add("hidden");
+    $("notificationsPage")?.classList.add("hidden");
+    $("opencalcWorkspace")?.classList.remove("hidden");
+    document.body.classList.remove("tradebook-home-active", "graph-top-level-active", "calendar-top-level-active");
+    currentSection = "opencalcWorkspace";
+    syncTopbarNavigation(false);
+    window.TradeBookOpenCalc?.setUser?.(activeStorageUid || auth?.currentUser?.uid || tradeBookAuthUser?.uid || "");
+    Promise.resolve(window.TradeBookOpenCalc?.open?.()).catch(error => {
+      console.error("OpenCalc workspace failed to load:", error);
+      const status = $("opencalcStatus");
+      const errorBox = $("opencalcError");
+      if (status) status.textContent = "Spreadsheet could not be opened.";
+      if (errorBox) {
+        errorBox.textContent = error?.message || "OpenCalc assets are not available yet. Check the GitHub Actions deployment and reload TradeBook.";
+        errorBox.classList.remove("hidden");
+      }
+    });
     return;
   }
 
@@ -1367,7 +1387,7 @@ function setTradingMode(mode) {
     }
   });
 
-  ["intradayWorkspace","swingWorkspace","longtermWorkspace","brokerWorkspace","backupWorkspace","installWorkspace","tradeHistoryWorkspace","attachmentManagerWorkspace"].forEach(id => $(id)?.classList.add("hidden"));
+  ["intradayWorkspace","swingWorkspace","longtermWorkspace","brokerWorkspace","opencalcWorkspace","backupWorkspace","installWorkspace","tradeHistoryWorkspace","attachmentManagerWorkspace"].forEach(id => $(id)?.classList.add("hidden"));
 
   if (mode === "broker") {
     $("brokerWorkspace")?.classList.remove("hidden");
@@ -6656,22 +6676,17 @@ function loadBrokerData(){
     brokerData.widths = brokerData.headings.map(() => 120);
     brokerData.compactWidthsApplied = true;
   }
-  brokerData.headings.forEach((_,i)=>{
-    const width=Number(brokerData.widths[i]);
-    brokerData.widths[i]=Number.isFinite(width)?Math.max(60,Math.min(1200,width)):120;
-  });
+  brokerData.headings.forEach((_,i)=>{ if(!brokerData.widths[i]) brokerData.widths[i]=120; });
   brokerData.rowHeights=brokerData.rowHeights||{};
   // Normalize legacy oversized broker rows so the editable cell itself is the
   // compact row, without blank space above/below it.
-  if (brokerData.compactRowHeightsVersion !== 3) {
+  if (brokerData.compactRowHeightsVersion !== 2) {
     Object.keys(brokerData.rowHeights).forEach(key => {
       const h = Number(brokerData.rowHeights[key]);
-      // Keep user-resized row heights. Earlier normalization incorrectly
-      // reset every row taller than 60px on the next load.
-      if (!Number.isFinite(h) || h < 28 || h > 600) brokerData.rowHeights[key] = 44;
+      if (!Number.isFinite(h) || h > 60 || h < 32) brokerData.rowHeights[key] = 44;
     });
     brokerData.compactRowHeightsApplied = true;
-    brokerData.compactRowHeightsVersion = 3;
+    brokerData.compactRowHeightsVersion = 2;
   }
   brokerData.cells=brokerData.cells||{}; brokerData.columnStyles=brokerData.columnStyles||{}; brokerData.merges=Array.isArray(brokerData.merges)?brokerData.merges:[]; brokerData.defaultStyle=cloneSpreadsheetStyle(brokerData.defaultStyle || SPREADSHEET_DEFAULT_STYLE); syncThemeSpreadsheetDefaultColors(brokerData.defaultStyle);
 }
@@ -6684,10 +6699,9 @@ function renderBrokerSheet(){
   installSheetSelectionViewportListeners();
   const c=$("brokerTableContainer"); if(!c)return;
   const h=brokerData.headings; brokerData.merges=Array.isArray(brokerData.merges)?brokerData.merges:[];
-  const header=h.map((heading,col)=>`<th data-broker-select-column="${col}" style="width:${Number(brokerData.widths[col])||150}px"><div class="sheet-col-letter">${brokerColumnName(col)}</div><div class="report-header-content"><input class="report-heading-input" data-broker-heading="${col}" value="${safeText(heading)}"></div><span class="report-resize-handle" data-broker-resize-column="${col}" title="Drag to resize column"></span></th>`).join("");
-  const colgroup=`<col style="width:42px">${h.map((_,col)=>`<col data-broker-col-width="${col}" style="width:${Math.max(60,Math.min(1200,Number(brokerData.widths[col])||120))}px">`).join("")}`;
-  const body=brokerData.rows.map((row,r)=>{const height=Math.max(28,Math.min(600,Number(brokerData.rowHeights[r])||44));const cells=[];for(let col=0;col<h.length;col++){const merge=findMergeAt(brokerData.merges,r,col);if(merge&&(r!==merge.r1||col!==merge.c1))continue;const key=r+":"+col;const merged={...brokerData.defaultStyle,...(brokerData.columnStyles[col]||{}),...(brokerData.cells[key]||{})};const css=brokerStyle(merged);const colspan=merge?merge.c2-merge.c1+1:1;const rowspan=merge?merge.r2-merge.r1+1:1;cells.push(`<td colspan="${colspan}" rowspan="${rowspan}" data-broker-cell="${key}" style="${css};height:${height}px"><textarea class="report-cell-input broker-cell-input" data-broker-input="${key}" style="${css};height:${height}px;min-height:${height}px">${safeText(row[col]||"")}</textarea></td>`);}return `<tr data-broker-row="${r}" style="height:${height}px"><td class="report-row-number"><span>${r+1}</span><span class="report-row-resize" data-broker-resize-row="${r}" title="Drag to resize row"></span></td>${cells.join("")}</tr>`}).join("");
-  c.innerHTML=`<table class="report-table broker-sheet"><colgroup>${colgroup}</colgroup><thead><tr><th class="report-row-number sheet-corner" data-broker-select-all title="Select all cells">#</th>${header}</tr></thead><tbody>${body||`<tr><td colspan="${h.length+1}" class="empty-cell">No transaction rows. Click Add Row to begin.</td></tr>`}</tbody></table>`;
+  const header=h.map((heading,col)=>`<th data-broker-select-column="${col}" style="width:${Number(brokerData.widths[col])||150}px"><div class="sheet-col-letter">${brokerColumnName(col)}</div><div class="report-header-content"><input class="report-heading-input" data-broker-heading="${col}" value="${safeText(heading)}"></div><span class="report-resize-handle" data-broker-resize-column="${col}"></span></th>`).join("");
+  const body=brokerData.rows.map((row,r)=>{const height=Number(brokerData.rowHeights[r])||44;const cells=[];for(let col=0;col<h.length;col++){const merge=findMergeAt(brokerData.merges,r,col);if(merge&&(r!==merge.r1||col!==merge.c1))continue;const key=r+":"+col;const merged={...brokerData.defaultStyle,...(brokerData.columnStyles[col]||{}),...(brokerData.cells[key]||{})};const css=brokerStyle(merged);const colspan=merge?merge.c2-merge.c1+1:1;const rowspan=merge?merge.r2-merge.r1+1:1;cells.push(`<td colspan="${colspan}" rowspan="${rowspan}" data-broker-cell="${key}" style="${css};height:${height}px"><textarea class="report-cell-input broker-cell-input" data-broker-input="${key}" style="${css}">${safeText(row[col]||"")}</textarea></td>`);}return `<tr data-broker-row="${r}" style="height:${height}px"><td class="report-row-number"><span>${r+1}</span><span class="report-row-resize" data-broker-resize-row="${r}"></span></td>${cells.join("")}</tr>`}).join("");
+  c.innerHTML=`<table class="report-table broker-sheet"><thead><tr><th class="report-row-number sheet-corner">#</th>${header}</tr></thead><tbody>${body||`<tr><td colspan="${h.length+1}" class="empty-cell">No transaction rows. Click Add Row to begin.</td></tr>`}</tbody></table>`;
   attachBrokerEvents(); updateMergeButtonState("broker");
   requestAnimationFrame(() => renderSheetSelectionHandles("broker"));
 }
@@ -6932,144 +6946,63 @@ function deleteBrokerColumn(){
 }
 function attachBrokerEvents(){
   enableMobileCellRangeSelection("[data-broker-input]", "broker");
-  document.querySelectorAll("[data-broker-input]").forEach(input=>{
-    input.addEventListener("focus",()=>{
-      // Pointer-drag selection can move focus across cells. Do not collapse the
-      // range back to one cell after the drag has established it.
-      if (brokerRangeDragActive) return;
-      if (brokerPendingShiftFocus) { brokerPendingShiftFocus=false; return; }
-      pushBrokerHistory();
-      selectedBrokerCell=input.dataset.brokerInput;
-      const [r,c]=selectedBrokerCell.split(":").map(Number);
-      selectedBrokerColumn=c;
-      selectedBrokerRange={start:{row:r,column:c},end:{row:r,column:c}};
-      const container=$("brokerTableContainer");
-      container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));
-      container?.querySelectorAll("[data-broker-select-column]").forEach(h=>h.removeAttribute("data-selected-column"));
-      input.closest("td")?.classList.add("report-selected-cell");
-      requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));
-      syncBrokerToolbarToSelection();
-    });
-    input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.rows[r][c]=input.value;saveBrokerData();});
-    input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(120);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});
-    input.addEventListener("pointerdown",e=>{
-      if(!e.shiftKey || e.button!==0 || !selectedBrokerCell) return;
-      const [ar,ac]=selectedBrokerCell.split(":").map(Number);
-      const [row,column]=input.dataset.brokerInput.split(":").map(Number);
-      brokerPendingShiftFocus=true;
-      updateBrokerRangeSelection({start:{row:ar,column:ac},end:{row,column}});
-      setTimeout(()=>{brokerPendingShiftFocus=false;},0);
-    });
-  });
+  document.querySelectorAll("[data-broker-input]").forEach(input=>{input.addEventListener("focus",()=>{pushBrokerHistory();selectedBrokerCell=input.dataset.brokerInput;const [r,c]=selectedBrokerCell.split(":").map(Number);selectedBrokerColumn=c;selectedBrokerRange={start:{row:r,column:c},end:{row:r,column:c}};const container=$("brokerTableContainer");container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));container?.querySelectorAll("[data-broker-select-column]").forEach(h=>h.removeAttribute("data-selected-column"));input.closest("td")?.classList.add("report-selected-cell");requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));syncBrokerToolbarToSelection();});input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.rows[r][c]=input.value;saveBrokerData();});input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(120);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});});
   document.querySelectorAll("[data-broker-cell]").forEach(cell=>cell.addEventListener("click",e=>{if(e.target.closest("textarea,input,button"))return;const [row,col]=cell.dataset.brokerCell.split(":").map(Number);if(e.shiftKey&&selectedBrokerCell){const [sr,sc]=selectedBrokerCell.split(":").map(Number);updateBrokerRangeSelection({start:{row:sr,column:sc},end:{row:row,column:col}});}else updateBrokerRangeSelection({start:{row:row,column:col},end:{row:row,column:col}});requestAnimationFrame(()=>syncBrokerToolbarToSelection());}));
-  document.querySelectorAll("[data-broker-row]").forEach(rowEl=>rowEl.querySelector(".report-row-number")?.addEventListener("click",e=>{
-    if(e.target.closest(".report-row-resize")) return;
-    const dragClick=sheetRowDragClickState.broker;
-    if(dragClick.rowHeader===rowEl){dragClick.rowHeader=null;if(dragClick.timer)clearTimeout(dragClick.timer);dragClick.timer=null;e.preventDefault();e.stopImmediatePropagation();return;}
-    const row=Number(rowEl.dataset.brokerRow);if(!Number.isFinite(row))return;
-    const anchor=selectedBrokerRange?.start?.row ?? row;
-    const range=e.shiftKey?{start:{row:anchor,column:0},end:{row,column:Math.max(0,brokerData.headings.length-1)}}:{start:{row,column:0},end:{row,column:Math.max(0,brokerData.headings.length-1)}};
-    updateBrokerRangeSelection(range);showToast("Row selected.");
-  }));
-  document.querySelector("[data-broker-select-all]")?.addEventListener("click",()=>{
-    const maxRow=Math.max(0,brokerData.rows.length-1), maxCol=Math.max(0,brokerData.headings.length-1);
-    updateBrokerRangeSelection({start:{row:0,column:0},end:{row:maxRow,column:maxCol}});
-    showToast("All used cells selected.");
-  });
+  document.querySelectorAll("[data-broker-row]").forEach(rowEl=>rowEl.querySelector(".report-row-number")?.addEventListener("click",()=>{const row=Number(rowEl.dataset.brokerRow);if(!Number.isFinite(row))return;updateBrokerRangeSelection({start:{row:row,column:0},end:{row:row,column:Math.max(0,brokerData.headings.length-1)}});showToast("Row selected.");}));
   document.querySelectorAll("[data-broker-select-column]").forEach(h=>h.addEventListener("click",e=>{
     const dragClick=sheetColumnDragClickState.broker;
     if(dragClick.header===h){dragClick.header=null;if(dragClick.timer)clearTimeout(dragClick.timer);dragClick.timer=null;e.preventDefault();e.stopImmediatePropagation();return;}
     if(e.target.closest("input,.report-resize-handle"))return;
     const col=Number(h.dataset.brokerSelectColumn);
     const maxRow=Math.max(0,brokerData.rows.length-1);
-    const anchor=selectedBrokerRange?.start?.column ?? col;
-    const range=e.shiftKey?{start:{row:0,column:anchor},end:{row:maxRow,column:col}}:{start:{row:0,column:col},end:{row:maxRow,column:col}};
-    updateBrokerRangeSelection(range);
+    updateBrokerRangeSelection({start:{row:0,column:col},end:{row:maxRow,column:col}});
     showToast("Column selected. Drag the ↔ handle at the header edge to resize.");
   }));
   enableMobileColumnRangeSelection("[data-broker-select-column]", "broker");
   enableMobileRowRangeSelection("[data-broker-row] .report-row-number", "broker");
-  document.querySelectorAll("[data-broker-heading]").forEach(i=>i.addEventListener("change",()=>{pushBrokerHistory();const c=Number(i.dataset.brokerHeading);brokerData.headings[c]=i.value.trim()||brokerData.headings[c];saveBrokerData();}));
+    document.querySelectorAll("[data-broker-heading]").forEach(i=>i.addEventListener("change",()=>{pushBrokerHistory();const c=Number(i.dataset.brokerHeading);brokerData.headings[c]=i.value.trim()||brokerData.headings[c];saveBrokerData();}));
   document.querySelectorAll("[data-broker-resize-column]").forEach(handle=>handle.addEventListener("pointerdown",e=>brokerResizeColumn(e,Number(handle.dataset.brokerResizeColumn))));
-  document.querySelectorAll("[data-broker-resize-row]").forEach(handle=>{
-    handle.addEventListener("pointerdown",e=>brokerResizeRow(e,Number(handle.dataset.brokerResizeRow)));
-    handle.addEventListener("click",e=>e.stopPropagation());
-  });
+  document.querySelectorAll("[data-broker-resize-row]").forEach(handle=>handle.addEventListener("pointerdown",e=>brokerResizeRow(e,Number(handle.dataset.brokerResizeRow))));
 }
-let brokerRangeDragActive=false;
-let brokerPendingShiftFocus=false;
 function brokerResizeColumn(e,col){
-  if(e.button!==undefined && e.button!==0)return;
   pushBrokerHistory();
-  e.preventDefault();e.stopPropagation();
+  e.preventDefault();
+  e.stopPropagation();
   const handle=e.currentTarget;
   try{handle.setPointerCapture?.(e.pointerId);}catch(_e){}
   const startX=e.clientX;
-  const selectedBounds=sheetRangeBounds(selectedBrokerRange);
-  const lastRow=Math.max(0,brokerData.rows.length-1);
-  const selectedBand=selectedBounds && selectedBounds.r1===0 && selectedBounds.r2===lastRow && col>=selectedBounds.c1 && col<=selectedBounds.c2;
-  const columns=selectedBand?Array.from({length:selectedBounds.c2-selectedBounds.c1+1},(_,i)=>selectedBounds.c1+i):[col];
-  // Resizing a selected column band gives every column in that band the same
-  // width, matching OpenCalc's range-resize behaviour.
-  const startWidth=Number(brokerData.widths[col])||120;
-  const table=$("brokerTableContainer")?.querySelector("table");
-  const colEls=table?.querySelector("colgroup")?.children;
-  let raf=0,currentClientX=startX;
+  const startW=Number(brokerData.widths[col])||150;
+  let raf=0;
   const applyWidth=()=>{
     raf=0;
-    const delta=currentClientX-startX;
-    columns.forEach(index=>{
-      const width=Math.max(60,Math.min(1200,startWidth+delta));
-      brokerData.widths[index]=width;
-      if(colEls?.[index+1])colEls[index+1].style.width=width+"px";
-      const th=table?.querySelector(`[data-broker-select-column="${index}"]`);
-      if(th)th.style.width=width+"px";
-    });
+    const width=Math.max(60,startW+currentClientX-startX);
+    brokerData.widths[col]=width;
+    const table=document.querySelector("#brokerTableContainer table");
+    if(table){
+      table.querySelectorAll("tr").forEach(tr=>{
+        const cell=tr.children[col+1];
+        if(cell) cell.style.width=width+"px";
+      });
+    }
+    handle.closest("th")?.style.setProperty("width",width+"px");
   };
-  const move=ev=>{if(ev.pointerId!==e.pointerId)return;currentClientX=ev.clientX;if(!raf)raf=requestAnimationFrame(applyWidth);ev.preventDefault();};
-  const up=ev=>{
-    if(ev.pointerId!==e.pointerId)return;
+  let currentClientX=startX;
+  const move=ev=>{
+    currentClientX=ev.clientX;
+    if(!raf) raf=requestAnimationFrame(applyWidth);
+  };
+  const up=()=>{
     if(raf){cancelAnimationFrame(raf);raf=0;applyWidth();}
-    document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",up);document.removeEventListener("pointercancel",up);
+    document.removeEventListener("pointermove",move);
+    document.removeEventListener("pointerup",up);
+    document.removeEventListener("pointercancel",up);
     saveBrokerData();
   };
   document.addEventListener("pointermove",move,{passive:false});
-  document.addEventListener("pointerup",up,{passive:false});
-  document.addEventListener("pointercancel",up,{passive:false});
+  document.addEventListener("pointerup",up,{once:true});
+  document.addEventListener("pointercancel",up,{once:true});
 }
-function brokerResizeRow(e,row){
-  if(e.button!==undefined && e.button!==0)return;
-  pushBrokerHistory();e.preventDefault();e.stopPropagation();
-  try{e.currentTarget.setPointerCapture?.(e.pointerId);}catch(_e){}
-  const startY=e.clientY;
-  const selectedBounds=sheetRangeBounds(selectedBrokerRange);
-  const lastCol=Math.max(0,brokerData.headings.length-1);
-  const selectedBand=selectedBounds && selectedBounds.c1===0 && selectedBounds.c2===lastCol && row>=selectedBounds.r1 && row<=selectedBounds.r2;
-  const rows=selectedBand?Array.from({length:selectedBounds.r2-selectedBounds.r1+1},(_,i)=>selectedBounds.r1+i):[row];
-  // Resizing a selected row band gives every row in that band one shared height.
-  const startHeight=Math.max(28,Number(brokerData.rowHeights[row])||44);
-  let raf=0,currentClientY=startY;
-  const applyHeight=()=>{
-    raf=0;
-    const delta=currentClientY-startY;
-    rows.forEach(index=>{
-      const height=Math.max(28,Math.min(600,startHeight+delta));
-      brokerData.rowHeights[index]=height;
-      const tr=document.querySelector(`#brokerTableContainer [data-broker-row="${index}"]`);
-      if(tr){tr.style.height=height+"px";tr.querySelectorAll("td").forEach(td=>td.style.height=height+"px");tr.querySelectorAll(".broker-cell-input").forEach(input=>{input.style.height=height+"px";input.style.minHeight=height+"px";});}
-    });
-  };
-  const move=ev=>{if(ev.pointerId!==e.pointerId)return;currentClientY=ev.clientY;if(!raf)raf=requestAnimationFrame(applyHeight);ev.preventDefault();};
-  const up=ev=>{
-    if(ev.pointerId!==e.pointerId)return;
-    if(raf){cancelAnimationFrame(raf);raf=0;applyHeight();}
-    document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",up);document.removeEventListener("pointercancel",up);
-    saveBrokerData();
-  };
-  document.addEventListener("pointermove",move,{passive:false});
-  document.addEventListener("pointerup",up,{passive:false});
-  document.addEventListener("pointercancel",up,{passive:false});
-}
+function brokerResizeRow(e,row){pushBrokerHistory();e.preventDefault();const startY=e.clientY,startH=Number(brokerData.rowHeights[row])||44;const move=ev=>{brokerData.rowHeights[row]=Math.max(24,startH+ev.clientY-startY);renderBrokerSheet();};const up=()=>{document.removeEventListener("pointermove",move);document.removeEventListener("pointerup",up);saveBrokerData();};document.addEventListener("pointermove",move);document.addEventListener("pointerup",up);}
 function setupBrokerToolbar(){
   $("brokerMergeBtn")?.addEventListener("click",()=>mergeRangeIntoModel("broker"));
   $("brokerUndoBtn")?.addEventListener("click", undoBroker);
@@ -8113,11 +8046,9 @@ function updateBrokerRangeSelection(range){
   container?.querySelectorAll(".report-selected-cell,.report-selected-range").forEach(x=>x.classList.remove("report-selected-cell","report-selected-range"));
   const b=sheetRangeBounds(selectedBrokerRange);
   container?.querySelectorAll("[data-broker-select-column]").forEach(header=>header.removeAttribute("data-selected-column"));
-  container?.querySelectorAll("[data-broker-row] .report-row-number").forEach(header=>header.removeAttribute("data-selected-row"));
   if(b) {
     container?.querySelectorAll("[data-broker-cell]").forEach(cell=>{const [r,c]=cell.dataset.brokerCell.split(":").map(Number);if(r>=b.r1&&r<=b.r2&&c>=b.c1&&c<=b.c2)cell.classList.add("report-selected-range");});
     container?.querySelectorAll("[data-broker-select-column]").forEach(header=>{const c=Number(header.dataset.brokerSelectColumn);if(c>=b.c1&&c<=b.c2)header.setAttribute("data-selected-column","true");});
-    container?.querySelectorAll("[data-broker-row]").forEach(rowEl=>{const r=Number(rowEl.dataset.brokerRow);if(r>=b.r1&&r<=b.r2)rowEl.querySelector(".report-row-number")?.setAttribute("data-selected-row","true");});
   }
   syncBrokerToolbarToSelection(); updateMergeButtonState("broker");
   requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));
@@ -8204,7 +8135,6 @@ function enableMobileCellRangeSelection(selector, kind){
         if(!cell2) return;
         if(cell2.row!==start.row || cell2.column!==start.column){
           dragging=true;
-          if(kind === "broker") brokerRangeDragActive=true;
           ev.preventDefault();
           const range={start,end:cell2};
           if(kind==='report') updateReportRangeSelection(range);
@@ -8219,7 +8149,6 @@ function enableMobileCellRangeSelection(selector, kind){
           ev.preventDefault();
           showToast('Range selected. Tap Merge to combine the selected cells.');
         }
-        if(kind === "broker") brokerRangeDragActive=false;
         start=null; dragging=false; pointerId=null;
       };
       document.addEventListener('pointermove',move,{passive:false});
@@ -8253,15 +8182,7 @@ function enableMobileRowRangeSelection(selector, kind){
         if(pointerId!==ev.pointerId) return;
         document.removeEventListener('pointermove',move);
         document.removeEventListener('pointerup',up);
-        if(dragging){
-          ev.preventDefault();showToast('Rows selected. Tap Merge to combine the selected cells.');
-          if(kind === "broker"){
-            const clickState=sheetRowDragClickState.broker;
-            clickState.rowHeader=handle.closest("[data-broker-row]");
-            if(clickState.timer)clearTimeout(clickState.timer);
-            clickState.timer=setTimeout(()=>{clickState.rowHeader=null;clickState.timer=null;},350);
-          }
-        }
+        if(dragging){ev.preventDefault();showToast('Rows selected. Tap Merge to combine the selected cells.');}
         startRow=null;dragging=false;pointerId=null;
       };
       document.addEventListener('pointermove',move,{passive:false});
@@ -9561,6 +9482,7 @@ async function createDriveBackupData() {
     reports:reportData,
     reportSettings,
     brokerData,
+    openCalcWorkbook: await window.TradeBookOpenCalc?.exportBackup?.() || null,
     metadata:{
       reportStorage:"IndexedDB + localStorage",
       fieldSettingsStorage:"All trading modes",
@@ -9568,7 +9490,8 @@ async function createDriveBackupData() {
       includesTradeAttachments:true,
       includesCorporateActions:true,
       includesTradingActivities:true,
-      includesTradeHistory:true
+      includesTradeHistory:true,
+      includesOpenCalcWorkbook:true
     }
   };
 }
@@ -9623,6 +9546,15 @@ function validateBackup(data) {
   }
   if (data.tradeHistory !== undefined && !Array.isArray(data.tradeHistory)) {
     throw new Error("Invalid trade history list.");
+  }
+  if (data.openCalcWorkbook !== undefined && data.openCalcWorkbook !== null) {
+    const workbook = data.openCalcWorkbook;
+    if (!workbook || typeof workbook !== "object" || Array.isArray(workbook) ||
+        workbook.format !== "xlsx-base64" || typeof workbook.data !== "string" ||
+        workbook.data.length < 16 || workbook.data.length % 4 !== 0 ||
+        !/^[A-Za-z0-9+/]*={0,2}$/.test(workbook.data)) {
+      throw new Error("Invalid OpenCalc spreadsheet data in backup.");
+    }
   }
 
   data.trades.forEach((trade,index) => {
@@ -9897,6 +9829,11 @@ async function applyFullBackupToDatabase(data) {
   await ensureTradeHistoryBaselines();
   await purgeExpiredDeletedTradeHistory();
   await renderEverything();
+  // Missing property means this is a legacy backup: leave the separate
+  // OpenCalc workbook untouched. Explicit null means the backup had no sheet.
+  if (Object.prototype.hasOwnProperty.call(data, "openCalcWorkbook")) {
+    await window.TradeBookOpenCalc?.restoreBackup?.(data.openCalcWorkbook);
+  }
 }
 
 async function restoreFromGoogleDrive() {
@@ -12032,7 +11969,7 @@ function mergeBrokerBackupData(current,incoming){
   return {...existing,rows,cells,rowHeights,merges};
 }
 
-function buildMergedLocalBackup(incoming){
+async function buildMergedLocalBackup(incoming){
   const current={
     trades,fields,corporateActions,tradeActivities,tradeHistory,
     reports:reportData,reportSettings,
@@ -12055,6 +11992,8 @@ function buildMergedLocalBackup(incoming){
   merged.legacyFieldSettings=mergeNestedBackupValue(current.legacyFieldSettings,incoming.legacyFieldSettings||{});
   merged.noteTemplates=mergeUniqueRecords(current.noteTemplates,incoming.noteTemplates||[]);
   merged.brokerData=mergeBrokerBackupData(current.brokerData,incoming.brokerData);
+  const currentOpenCalcWorkbook = await window.TradeBookOpenCalc?.exportBackup?.();
+  merged.openCalcWorkbook = currentOpenCalcWorkbook || incoming.openCalcWorkbook || null;
   return merged;
 }
 
@@ -12068,7 +12007,7 @@ async function runLocalTradeBookImport(){
   if(btn){btn.disabled=true;btn.textContent="Importing...";}
   try{
     let data=exportImportSelectedBackup;
-    if(strategy==="merge") data=buildMergedLocalBackup(data);
+    if(strategy==="merge") data=await buildMergedLocalBackup(data);
     validateBackup(data);
     await applyFullBackupToDatabase(data);
     const counts=exportImportCounts(exportImportSelectedBackup);
@@ -12244,6 +12183,7 @@ function lockTradeBookDataContext(){
   databaseReadyPromise=null;
   tradeBookActiveDataUid=null;
   activeStorageUid=null;
+  window.__tradeBookActiveUid = "";
   legacyDataOwnerUid=null;
   activeDatabaseName=DB_NAME;
   trades=[]; fields=[]; corporateActions=[]; tradeActivities=[]; tradeHistory=[];
@@ -14371,6 +14311,7 @@ async function verifyDeleteAccountOtpAndDelete(){
     // If this call fails, stop account deletion so a live Drive token is not orphaned.
     await clearDriveLinkBeforeAccountDeletion(user);
     await user.delete();
+    await Promise.resolve(window.TradeBookOpenCalc?.deleteAccountData?.(user.uid)).catch(error => console.warn("OpenCalc local account data cleanup failed:", error));
 
     resetDeleteAccountFlow();
     $("deleteAccountModal")?.classList.add("hidden");
@@ -14391,6 +14332,7 @@ async function permanentlyDeleteTradeBookAccount(){
   if(!user) return;
   await clearDriveLinkBeforeAccountDeletion(user);
   await user.delete();
+  await Promise.resolve(window.TradeBookOpenCalc?.deleteAccountData?.(user.uid)).catch(error => console.warn("OpenCalc local account data cleanup failed:", error));
   $('emailActionModal')?.classList.add('hidden');
   $('deleteAccountModal')?.classList.add('hidden');
   closeSettings();
