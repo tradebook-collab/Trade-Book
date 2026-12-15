@@ -6949,10 +6949,11 @@ function openTradeBookColorPalette(kind) {
 }
 
 let tradeBookKeyboardDockListenersBound = false;
-let tradeBookIdleViewportHeight = Math.max(
+let tradeBookIdleVisualViewportHeight = Math.max(
   Number(window.visualViewport?.height || 0),
   Number(window.innerHeight || 0)
 );
+let tradeBookIdleLayoutViewportHeight = Number(window.innerHeight || 0);
 
 function updateTradeBookToolboxButtonState() {
   const button = $("tbOcBrokerToolboxBtn");
@@ -6965,50 +6966,55 @@ function updateTradeBookToolboxButtonState() {
 
 function syncTradeBookKeyboardDockPosition() {
   const bundle = $("tbOcBrokerToolbarBundle");
-  const editing = document.body.classList.contains("tradebook-cell-edit-active");
+  const body = document.body;
+  const editing = body.classList.contains("tradebook-cell-edit-active");
   if (!bundle) return;
+
   const viewport = window.visualViewport;
-  const currentHeight = Number(viewport?.height || window.innerHeight || 0);
-  const layoutHeight = Number(window.innerHeight || currentHeight);
+  const visualHeight = Number(viewport?.height || window.innerHeight || 0);
+  const layoutHeight = Number(window.innerHeight || visualHeight);
 
   if (!editing) {
-    document.body.classList.remove("tradebook-keyboard-visible", "tradebook-toolbox-dismissed");
+    body.classList.remove("tradebook-keyboard-visible", "tradebook-toolbox-dismissed");
     bundle.style.removeProperty("bottom");
-    tradeBookIdleViewportHeight = Math.max(currentHeight, layoutHeight);
+    tradeBookIdleVisualViewportHeight = Math.max(visualHeight, layoutHeight);
+    tradeBookIdleLayoutViewportHeight = layoutHeight;
     updateTradeBookToolboxButtonState();
     return;
   }
 
   if (!viewport) {
-    document.body.classList.add("tradebook-keyboard-visible");
+    // Fallback for embedded browsers without VisualViewport support.
+    body.classList.add("tradebook-keyboard-visible");
     bundle.style.removeProperty("bottom");
     updateTradeBookToolboxButtonState();
     return;
   }
 
-  // Android Chrome may shrink only VisualViewport, or both VisualViewport and innerHeight.
-  // Compare against the last stable (keyboard-closed) height so both behaviours are detected.
-  const baselineHeight = Math.max(tradeBookIdleViewportHeight, currentHeight, layoutHeight);
-  const viewportShrink = Math.max(0, baselineHeight - currentHeight);
-  const layoutKeyboardOffset = Math.max(0, layoutHeight - currentHeight - Number(viewport.offsetTop || 0));
-  const keyboardVisible = viewportShrink > 95 || layoutKeyboardOffset > 110;
-  const wasKeyboardVisible = document.body.classList.contains("tradebook-keyboard-visible");
+  // Detect Android keyboards in both browser modes: some shrink only the visual
+  // viewport, while others shrink innerHeight and leave visualViewport unchanged.
+  const visualShrink = Math.max(0, tradeBookIdleVisualViewportHeight - visualHeight);
+  const layoutShrink = Math.max(0, tradeBookIdleLayoutViewportHeight - layoutHeight);
+  const keyboardVisible = visualShrink > 105 || layoutShrink > 105;
+  const wasKeyboardVisible = body.classList.contains("tradebook-keyboard-visible");
 
   if (keyboardVisible && !wasKeyboardVisible) {
-    // A newly opened keyboard should bring the compact dock back automatically.
-    document.body.classList.remove("tradebook-toolbox-dismissed");
-  }
-  if (!keyboardVisible && wasKeyboardVisible) {
-    // When Android's Back button hides the IME without blurring the cell, hide the auto dock.
-    document.body.classList.remove("tradebook-toolbox-dismissed");
+    // A newly opened keyboard automatically reveals the compact dock.
+    body.classList.remove("tradebook-toolbox-open", "tradebook-toolbox-dismissed");
+  } else if (!keyboardVisible && wasKeyboardVisible) {
+    // Android Back closes the auto dock even when the edited cell keeps focus.
+    body.classList.remove("tradebook-toolbox-open", "tradebook-toolbox-dismissed");
   }
 
-  document.body.classList.toggle("tradebook-keyboard-visible", keyboardVisible);
-  const dockOffset = layoutKeyboardOffset > 95 ? layoutKeyboardOffset : viewportShrink;
-  if (keyboardVisible && dockOffset > 95 && layoutHeight - currentHeight > 95) {
+  body.classList.toggle("tradebook-keyboard-visible", keyboardVisible);
+
+  // When only VisualViewport shrinks, the layout viewport still extends behind
+  // the keyboard; lift the fixed toolbar by the keyboard height. When innerHeight
+  // also shrinks, bottom:0 is already positioned above the keyboard.
+  if (keyboardVisible && visualShrink > layoutShrink + 80) {
+    const dockOffset = Math.max(0, visualShrink - Number(viewport.offsetTop || 0));
     bundle.style.bottom = `calc(${Math.round(dockOffset)}px + env(safe-area-inset-bottom, 0px))`;
   } else {
-    // If the browser resized the layout viewport itself, bottom:0 already sits above the IME.
     bundle.style.removeProperty("bottom");
   }
   updateTradeBookToolboxButtonState();
@@ -7159,22 +7165,28 @@ function setupTradeBookNativeSheetToolbar() {
     else if (format === "pdf") kind === "report" ? exportCurrentReportPDF() : exportBrokerPDF();
     else if (format === "xlsx") exportTradeBookSheetXlsx(kind);
   }));
-  byId("tbOcBrokerToolboxBtn")?.addEventListener("click", event => {
+  const toolboxButton = byId("tbOcBrokerToolboxBtn");
+  // Do not let the Toolbox control steal focus from the active spreadsheet cell.
+  // Otherwise the cell's blur handler closes editing before the button can toggle.
+  toolboxButton?.addEventListener("pointerdown", event => {
+    event.preventDefault();
+  });
+  toolboxButton?.addEventListener("click", event => {
     event.preventDefault();
     event.stopPropagation();
     const body = document.body;
     const keyboardVisible = body.classList.contains("tradebook-keyboard-visible");
-    const autoVisible = keyboardVisible && !body.classList.contains("tradebook-toolbox-dismissed");
-    const manualVisible = body.classList.contains("tradebook-toolbox-open");
-    const currentlyVisible = autoVisible || manualVisible || body.classList.contains("tradebook-palette-open");
+    if (body.classList.contains("tradebook-palette-open")) closeTradeBookColorPalette();
 
-    if (currentlyVisible) {
+    if (keyboardVisible && body.classList.contains("tradebook-cell-edit-active")) {
+      // While the keyboard is up, the first tap hides the auto dock and the
+      // second tap restores it without dismissing the keyboard.
+      body.classList.toggle("tradebook-toolbox-dismissed");
       body.classList.remove("tradebook-toolbox-open");
-      if (keyboardVisible) body.classList.add("tradebook-toolbox-dismissed");
-      if (body.classList.contains("tradebook-palette-open")) closeTradeBookColorPalette();
     } else {
+      // With the keyboard closed, this is a normal manual show/hide toggle.
       body.classList.remove("tradebook-toolbox-dismissed");
-      body.classList.add("tradebook-toolbox-open");
+      body.classList.toggle("tradebook-toolbox-open");
     }
     updateTradeBookToolboxButtonState();
   });
@@ -7600,7 +7612,7 @@ function bindTradeBookCellEditing(input, kind) {
       if (toolbar && active && toolbar.contains(active)) return;
       const nextEditor = active?.closest?.(".report-cell-input.tradebook-cell-editing, .broker-cell-input.tradebook-cell-editing");
       if (nextEditor) return;
-      document.body.classList.remove("tradebook-cell-edit-active", "tradebook-keyboard-visible");
+      document.body.classList.remove("tradebook-cell-edit-active", "tradebook-keyboard-visible", "tradebook-toolbox-open", "tradebook-toolbox-dismissed");
       syncTradeBookKeyboardDockPosition();
       if (!input.isConnected || input.readOnly) return;
       input.readOnly = true;

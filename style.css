@@ -8904,7 +8904,7 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
 .tradebook-sheet-fullscreen{position:fixed!important;inset:0!important;z-index:10020!important;overflow:auto!important;padding:12px!important;background:#061321!important}
 .tradebook-sheet-fullscreen .tradebook-native-sheet{max-height:calc(100vh - 230px)}
 @media(max-width:760px){
-  .tb-sheet-formula-bar{grid-template-columns:52px 20px minmax(40px,1fr) auto auto;margin:7px 0;padding:5px;gap:4px}
+  .tb-sheet-formula-bar{grid-template-columns:52px 20px minmax(40px,1fr) minmax(64px,auto) minmax(76px,auto);margin:7px 0;padding:5px;gap:4px}
   .tb-sheet-formula-bar .tradebook-sheet-name-box,.tb-sheet-formula-bar .tradebook-sheet-formula-input{min-height:39px;font-size:13px;padding:6px}
   .tb-sheet-fx{font-size:20px}
   .tb-sheet-formula-bar .tradebook-sheet-selection-info{grid-column:1/-1;justify-self:end;padding:0 5px}
