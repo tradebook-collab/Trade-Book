@@ -6949,28 +6949,69 @@ function openTradeBookColorPalette(kind) {
 }
 
 let tradeBookKeyboardDockListenersBound = false;
+let tradeBookIdleViewportHeight = Math.max(
+  Number(window.visualViewport?.height || 0),
+  Number(window.innerHeight || 0)
+);
+
+function updateTradeBookToolboxButtonState() {
+  const button = $("tbOcBrokerToolboxBtn");
+  if (!button) return;
+  const manuallyOpen = document.body.classList.contains("tradebook-toolbox-open");
+  const keyboardOpen = document.body.classList.contains("tradebook-keyboard-visible") &&
+    !document.body.classList.contains("tradebook-toolbox-dismissed");
+  button.setAttribute("aria-pressed", String(manuallyOpen || keyboardOpen));
+}
 
 function syncTradeBookKeyboardDockPosition() {
   const bundle = $("tbOcBrokerToolbarBundle");
   const editing = document.body.classList.contains("tradebook-cell-edit-active");
   if (!bundle) return;
+  const viewport = window.visualViewport;
+  const currentHeight = Number(viewport?.height || window.innerHeight || 0);
+  const layoutHeight = Number(window.innerHeight || currentHeight);
+
   if (!editing) {
-    document.body.classList.remove("tradebook-keyboard-visible");
+    document.body.classList.remove("tradebook-keyboard-visible", "tradebook-toolbox-dismissed");
     bundle.style.removeProperty("bottom");
+    tradeBookIdleViewportHeight = Math.max(currentHeight, layoutHeight);
+    updateTradeBookToolboxButtonState();
     return;
   }
-  const viewport = window.visualViewport;
+
   if (!viewport) {
-    // Older browsers without VisualViewport keep the editing toolbar available.
     document.body.classList.add("tradebook-keyboard-visible");
     bundle.style.removeProperty("bottom");
+    updateTradeBookToolboxButtonState();
     return;
   }
-  const keyboardOffset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
-  const keyboardVisible = keyboardOffset > 110;
+
+  // Android Chrome may shrink only VisualViewport, or both VisualViewport and innerHeight.
+  // Compare against the last stable (keyboard-closed) height so both behaviours are detected.
+  const baselineHeight = Math.max(tradeBookIdleViewportHeight, currentHeight, layoutHeight);
+  const viewportShrink = Math.max(0, baselineHeight - currentHeight);
+  const layoutKeyboardOffset = Math.max(0, layoutHeight - currentHeight - Number(viewport.offsetTop || 0));
+  const keyboardVisible = viewportShrink > 95 || layoutKeyboardOffset > 110;
+  const wasKeyboardVisible = document.body.classList.contains("tradebook-keyboard-visible");
+
+  if (keyboardVisible && !wasKeyboardVisible) {
+    // A newly opened keyboard should bring the compact dock back automatically.
+    document.body.classList.remove("tradebook-toolbox-dismissed");
+  }
+  if (!keyboardVisible && wasKeyboardVisible) {
+    // When Android's Back button hides the IME without blurring the cell, hide the auto dock.
+    document.body.classList.remove("tradebook-toolbox-dismissed");
+  }
+
   document.body.classList.toggle("tradebook-keyboard-visible", keyboardVisible);
-  if (keyboardVisible) bundle.style.bottom = `calc(${keyboardOffset}px + env(safe-area-inset-bottom, 0px))`;
-  else bundle.style.removeProperty("bottom");
+  const dockOffset = layoutKeyboardOffset > 95 ? layoutKeyboardOffset : viewportShrink;
+  if (keyboardVisible && dockOffset > 95 && layoutHeight - currentHeight > 95) {
+    bundle.style.bottom = `calc(${Math.round(dockOffset)}px + env(safe-area-inset-bottom, 0px))`;
+  } else {
+    // If the browser resized the layout viewport itself, bottom:0 already sits above the IME.
+    bundle.style.removeProperty("bottom");
+  }
+  updateTradeBookToolboxButtonState();
 }
 
 function bindTradeBookKeyboardDockViewport() {
@@ -6985,10 +7026,17 @@ function bindTradeBookKeyboardDockViewport() {
       positionTradeBookColorPalette(kind, button);
     }
   });
-  window.visualViewport?.addEventListener("resize", update);
-  window.visualViewport?.addEventListener("scroll", update);
-  window.addEventListener("resize", update);
+  window.visualViewport?.addEventListener("resize", update, { passive: true });
+  window.visualViewport?.addEventListener("scroll", update, { passive: true });
+  window.addEventListener("resize", update, { passive: true });
+  window.addEventListener("orientationchange", update, { passive: true });
+  document.addEventListener("focusin", event => {
+    if (event.target?.matches?.(".report-cell-input.tradebook-cell-editing, .broker-cell-input.tradebook-cell-editing")) update();
+  });
+  document.addEventListener("focusout", () => window.setTimeout(update, 80));
+  update();
 }
+
 function restoreTradeBookEditFocus(kind) {
   if (!document.body.classList.contains("tradebook-cell-edit-active")) return;
   const isReport = kind === "report";
@@ -7111,12 +7159,24 @@ function setupTradeBookNativeSheetToolbar() {
     else if (format === "pdf") kind === "report" ? exportCurrentReportPDF() : exportBrokerPDF();
     else if (format === "xlsx") exportTradeBookSheetXlsx(kind);
   }));
-  byId("tbOcBrokerExportMenu")?.querySelector("[data-tb-oc-broker-toolbox]")?.addEventListener("click", () => {
-    const isOpen = document.body.classList.toggle("tradebook-toolbox-open");
-    const toolboxItem = byId("tbOcBrokerExportMenu")?.querySelector("[data-tb-oc-broker-toolbox]");
-    toolboxItem?.setAttribute("aria-pressed", String(isOpen));
-    if (isOpen) document.body.classList.remove("tradebook-palette-open");
-    byId("tbOcBrokerExportMenu")?.classList.add("hidden");
+  byId("tbOcBrokerToolboxBtn")?.addEventListener("click", event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const body = document.body;
+    const keyboardVisible = body.classList.contains("tradebook-keyboard-visible");
+    const autoVisible = keyboardVisible && !body.classList.contains("tradebook-toolbox-dismissed");
+    const manualVisible = body.classList.contains("tradebook-toolbox-open");
+    const currentlyVisible = autoVisible || manualVisible || body.classList.contains("tradebook-palette-open");
+
+    if (currentlyVisible) {
+      body.classList.remove("tradebook-toolbox-open");
+      if (keyboardVisible) body.classList.add("tradebook-toolbox-dismissed");
+      if (body.classList.contains("tradebook-palette-open")) closeTradeBookColorPalette();
+    } else {
+      body.classList.remove("tradebook-toolbox-dismissed");
+      body.classList.add("tradebook-toolbox-open");
+    }
+    updateTradeBookToolboxButtonState();
   });
   document.addEventListener("click", event => {
     if (!event.target.closest("#tbOcBrokerSheetActions .export-menu-wrap, #tbOcBrokerControlsHost .tb-sheet-export-wrap")) byId("tbOcBrokerExportMenu")?.classList.add("hidden");
@@ -7512,7 +7572,7 @@ function bindTradeBookCellEditing(input, kind) {
     input.value = rawValue;
     input.readOnly = false;
     input.classList.add("tradebook-cell-editing");
-    document.body.classList.remove("tradebook-toolbox-open");
+    document.body.classList.remove("tradebook-toolbox-open", "tradebook-toolbox-dismissed");
     document.body.classList.add("tradebook-cell-edit-active");
     try { input.focus({preventScroll:true}); } catch (_) { input.focus(); }
     const length = input.value.length;

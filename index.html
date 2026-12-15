@@ -43,7 +43,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261215-sheet-toolbar-v4">
+  <link rel="stylesheet" href="style.css?v=20261216-toolbox-position-v1">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -1180,13 +1180,13 @@
             <input id="tbSheetNameBox" class="tradebook-sheet-name-box" type="text" value="A1" aria-label="Selected cell or range" readonly>
             <span class="tb-sheet-fx" aria-hidden="true">fx</span>
             <input id="tbSheetFormulaInput" class="tradebook-sheet-formula-input" type="text" placeholder="value or =formula" aria-label="Cell value or formula" autocomplete="off" spellcheck="false">
+            <button type="button" id="tbOcBrokerToolboxBtn" class="tb-sheet-toolbox-btn" title="Show or hide toolbox" aria-label="Toolbox" aria-controls="tbOcBrokerToolbarBundle" aria-pressed="false">Toolbox</button>
             <div class="export-menu-wrap tb-sheet-export-wrap">
               <button type="button" id="tbOcBrokerExportBtn" class="tb-sheet-export-btn export-menu-trigger" title="Export" aria-label="Export"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 5-5m-5 5-5-5M4 17v4h16v-4"/></svg><span>Export</span><span class="tb-toolbar-chevron">⌄</span></button>
               <div id="tbOcBrokerExportMenu" class="export-menu hidden">
                 <button type="button" data-tb-oc-broker-export="xlsx">Download .xlsx</button>
                 <button type="button" data-tb-oc-broker-export="csv">Export CSV</button>
                 <button type="button" data-tb-oc-broker-export="pdf">Export PDF</button>
-                <button type="button" data-tb-oc-broker-toolbox aria-pressed="false">Toolbox</button>
               </div>
             </div>
             <span id="tbSheetSelectionInfo" class="tradebook-sheet-selection-info" aria-live="polite">1R × 1C</span>
@@ -1572,7 +1572,7 @@
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
   <script src="opencalc-tradebook.js?v=20261214-tradebook-native-sheet-v2"></script>
-  <script src="app.js?v=20261215-sheet-toolbar-v4"></script>
+  <script src="app.js?v=20261216-toolbox-position-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
