@@ -43,7 +43,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261215-sheet-toolbar-v3">
+  <link rel="stylesheet" href="style.css?v=20261215-sheet-toolbar-v4">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -1202,7 +1202,7 @@
                 </button>
                 <label class="tb-toolbar-select-wrap" aria-label="Font family"><select id="tbOcBrokerFontFamily" class="tb-toolbar-select tb-font-family"><option value="Arial">Aa</option><option value="Verdana">Aa · Verdana</option><option value="Georgia">Aa · Georgia</option><option value="Tahoma">Aa · Tahoma</option><option value="monospace">Aa · Mono</option></select></label>
                 <label class="tb-toolbar-select-wrap" aria-label="Font size"><select id="tbOcBrokerFontSize" class="tb-toolbar-select tb-font-size"><option value="12">12</option><option value="14" selected>14</option><option value="16">16</option><option value="18">18</option><option value="20">20</option></select></label>
-                <button type="button" id="tbOcBrokerWrapBtn" class="tb-toolbar-control tb-wrap-btn" aria-label="Wrap text"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M3 10h13a3 3 0 0 1 0 6h-3m0 0 3-3m-3 3 3 3M3 20h18"/></svg><span>Wrap</span></button>
+                <button type="button" id="tbOcBrokerWrapBtn" class="tb-toolbar-control tb-wrap-btn" aria-label="Wrap text"><span>Wrap</span></button>
               </div>
 
               <div class="tb-toolbar-row tb-toolbar-row-format">
@@ -1238,7 +1238,6 @@
                 <button type="button" id="tbOcBrokerAddRowBtn" class="tb-toolbar-control tb-text-action"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Row</span></button>
                 <button type="button" id="tbOcBrokerDeleteRowBtn" class="tb-toolbar-control tb-text-action tb-delete-action"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5M14 11v5"/></svg><span>Del Row</span></button>
                 <button type="button" id="tbOcBrokerAddColumnBtn" class="tb-toolbar-control tb-text-action"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Col</span></button>
-                <button type="button" id="tbOcBrokerEditColumnBtn" class="tb-toolbar-control tb-text-action tb-edit-action" title="Edit selected column heading" aria-label="Edit selected column"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16-.8 4.8L8 20l11.5-11.5-4-4L4 16Z"/><path d="m13.5 6.5 4 4"/></svg><span>Edit</span></button>
                 <button type="button" id="tbOcBrokerDeleteColumnBtn" class="tb-toolbar-control tb-text-action tb-delete-action"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-9 0 1 13h10l1-13M10 11v5M14 11v5"/></svg><span>Del Col</span></button>
                 <button type="button" id="tbOcBrokerSaveBtn" class="tb-toolbar-control tb-save-action"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 3h13l4 4v14H3V3h1Z"/><path d="M7 3v6h10V3M7 21v-8h10v8"/></svg><span>Save</span></button>
               </div>
@@ -1248,7 +1247,6 @@
               <div class="tb-color-palette-heading"><span id="tbOcBrokerPaletteTitle">Text Color</span><button type="button" id="tbOcBrokerPaletteClose" aria-label="Close color palette">×</button></div>
               <div id="tbOcBrokerPaletteGrid" class="tb-color-palette-grid"></div>
               <div class="tb-color-palette-custom-row">
-                <button type="button" id="tbOcBrokerEyedropperBtn" class="tb-eyedropper-btn" aria-label="Pick color from screen" title="Pick color from screen"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 6 4 4M4 20l4.5-1 10-10a2.8 2.8 0 0 0-4-4l-10 10L4 20Z"/><path d="m12 8 4 4"/></svg></button>
                 <button type="button" id="tbOcBrokerCustomColorBtn" class="tb-custom-color-btn">Custom</button>
                 <input type="text" id="tbOcBrokerColorHex" class="tb-color-hex" value="#EDF3FC" maxlength="7" aria-label="Hex color value" spellcheck="false" autocapitalize="characters">
                 <span id="tbOcBrokerColorPreview" class="tb-color-preview" aria-label="Selected color preview"></span>
@@ -1573,7 +1571,7 @@
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
   <script src="opencalc-tradebook.js?v=20261214-tradebook-native-sheet-v2"></script>
-  <script src="app.js?v=20261215-sheet-toolbar-v3"></script>
+  <script src="app.js?v=20261215-sheet-toolbar-v4"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE

@@ -7001,19 +7001,6 @@ function setupTradeBookNativeSheetToolbar() {
   byId("tbOcBrokerCellColorBtn")?.addEventListener("click", () => openTradeBookColorPalette("background"));
   byId("tbOcBrokerPaletteClose")?.addEventListener("click", closeTradeBookColorPalette);
   byId("tbOcBrokerCustomColorBtn")?.addEventListener("click", () => colorPicker($("tbOcBrokerColorPalette")?.dataset.kind === "background" ? "tbOcBrokerCellColor" : "tbOcBrokerTextColor"));
-  byId("tbOcBrokerEyedropperBtn")?.addEventListener("click", async () => {
-    const kind = $("tbOcBrokerColorPalette")?.dataset.kind || "color";
-    if (typeof window.EyeDropper !== "function") {
-      showToast("Screen color picker is not supported in this browser. Use Custom instead.");
-      return;
-    }
-    try {
-      const picked = await new window.EyeDropper().open();
-      applyTradeBookPaletteColor(kind, picked.sRGBHex);
-    } catch (error) {
-      if (error?.name !== "AbortError") showToast("Could not pick a screen color.");
-    }
-  });
   byId("tbOcBrokerColorHex")?.addEventListener("keydown", event => {
     if (event.key === "Enter") {
       event.preventDefault();
@@ -7059,7 +7046,6 @@ function setupTradeBookNativeSheetToolbar() {
     } else wrapTask(() => deleteBrokerRow());
   });
   byId("tbOcBrokerAddColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? addReportColumn() : addBrokerColumn()));
-  byId("tbOcBrokerEditColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? editReportColumn() : editBrokerColumn()));
   byId("tbOcBrokerDeleteColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? deleteReportColumn() : deleteBrokerColumn()));
   byId("tbOcBrokerExportBtn")?.addEventListener("click", event => {
     event.stopPropagation();
