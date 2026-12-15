@@ -8870,7 +8870,7 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
 .tb-save-action:active{background:#0064d3}
 .tb-toolbar-control:disabled{opacity:.38;cursor:not-allowed}
 .tb-color-palette{
-  position:absolute;left:0;bottom:calc(100% + 9px);z-index:10040;width:min(340px,calc(100vw - 24px));box-sizing:border-box;
+  position:fixed;left:8px;top:8px;bottom:auto;right:auto;z-index:10060;width:min(340px,calc(100vw - 24px));max-height:calc(100dvh - 16px);overflow-y:auto;overscroll-behavior:contain;box-sizing:border-box;
   padding:11px 12px 12px;border:1.5px solid #edf3fc;border-radius:18px;
   background:linear-gradient(145deg,#071725,#06121e);color:#f5f8ff;
   box-shadow:0 14px 42px rgba(0,0,0,.65),0 0 0 1px rgba(40,190,200,.15)
@@ -8903,7 +8903,9 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
   .tb-sheet-export-btn{min-height:39px;padding:5px 8px;font-size:12px}
   .tb-sheet-export-btn svg{width:20px;height:20px}
   #tbOcBrokerToolbarBundle{display:none;position:fixed;left:7px;right:7px;bottom:env(safe-area-inset-bottom,0px);z-index:10030;width:auto;max-height:min(46vh,390px);overflow:visible}
-  body.tradebook-cell-edit-active #tbOcBrokerToolbarBundle{display:block}
+  body.tradebook-cell-edit-active.tradebook-keyboard-visible #tbOcBrokerToolbarBundle,
+  body.tradebook-toolbox-open #tbOcBrokerToolbarBundle,
+  body.tradebook-palette-open #tbOcBrokerToolbarBundle{display:block}
   #tbOcBrokerToolbar.tb-sheet-toolbar,#tbOcBrokerSheetActions.tb-sheet-actions{
     margin:5px 0!important;padding:8px!important;border-radius:19px!important;
     box-shadow:0 -4px 28px rgba(0,190,180,.13),0 0 24px rgba(0,0,0,.45)!important
@@ -8933,7 +8935,7 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
   .tb-edit-action{font-size:10px}
   .tb-save-action{font-size:12px}
   .tb-save-action svg{width:21px;height:21px}
-  .tb-color-palette{width:min(330px,calc(100vw - 20px));padding:9px 10px 10px;bottom:calc(100% + 7px);border-radius:15px}
+  .tb-color-palette{width:min(330px,calc(100vw - 20px));padding:9px 10px 10px;border-radius:15px}
   .tb-color-palette-heading{font-size:14px;padding-bottom:6px}
   .tb-color-palette-grid{gap:8px;padding:8px 2px}
   .tb-color-palette-custom-row{grid-template-columns:34px auto minmax(64px,1fr) 32px auto;gap:4px}
@@ -8976,7 +8978,7 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
 
   body.tradebook-cell-edit-active #tbOcBrokerToolbarBundle {
     max-height: min(176px, calc(100dvh - 12px));
-    overflow-y: auto;
+    overflow: visible;
     overscroll-behavior: contain;
     scrollbar-width: none;
   }
@@ -9046,7 +9048,6 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
   body.tradebook-cell-edit-active .tb-color-palette {
     width: min(290px, calc(100vw - 18px));
     padding: 7px 8px 8px;
-    bottom: calc(100% + 5px);
   }
   body.tradebook-cell-edit-active .tb-color-palette-grid { gap: 6px; padding: 6px 2px; }
   body.tradebook-cell-edit-active .tb-color-palette-custom-row { gap: 4px; }

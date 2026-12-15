@@ -6859,9 +6859,37 @@ function tradeBookPaletteInput(kind) {
 
 function closeTradeBookColorPalette() {
   const palette = $("tbOcBrokerColorPalette");
-  if (palette) palette.hidden = true;
+  if (palette) {
+    palette.hidden = true;
+    palette.style.removeProperty("top");
+    palette.style.removeProperty("left");
+    palette.style.removeProperty("right");
+  }
+  document.body.classList.remove("tradebook-palette-open");
   $("tbOcBrokerTextColorBtn")?.setAttribute("aria-expanded", "false");
   $("tbOcBrokerCellColorBtn")?.setAttribute("aria-expanded", "false");
+}
+
+function positionTradeBookColorPalette(kind, button) {
+  const palette = $("tbOcBrokerColorPalette");
+  if (!palette || palette.hidden || !button) return;
+  const viewport = window.visualViewport;
+  const minX = Math.max(8, viewport?.offsetLeft || 0) + 0;
+  const minY = Math.max(8, viewport?.offsetTop || 0) + 0;
+  const maxX = (viewport ? viewport.offsetLeft + viewport.width : window.innerWidth) - 8;
+  const maxY = (viewport ? viewport.offsetTop + viewport.height : window.innerHeight) - 8;
+  const anchor = button.getBoundingClientRect();
+  const box = palette.getBoundingClientRect();
+  const width = Math.min(box.width || 340, maxX - minX);
+  const leftWanted = kind === "background" ? anchor.right - width : anchor.left;
+  const left = Math.max(minX, Math.min(leftWanted, maxX - width));
+  const height = Math.min(box.height, maxY - minY);
+  let top = anchor.top - height - 8;
+  if (top < minY) top = Math.min(maxY - height, anchor.bottom + 8);
+  top = Math.max(minY, Math.min(top, maxY - height));
+  palette.style.left = `${Math.round(left)}px`;
+  palette.style.right = "auto";
+  palette.style.top = `${Math.round(top)}px`;
 }
 
 function applyTradeBookPaletteColor(kind, value, close = true) {
@@ -6914,38 +6942,53 @@ function openTradeBookColorPalette(kind) {
   if (hex) { hex.value = active; hex.dataset.appliedValue = active; }
   $("tbOcBrokerColorPreview")?.style.setProperty("background-color", active);
   palette.hidden = false;
-  button.setAttribute("aria-expanded", "true");
   palette.dataset.kind = kind;
+  document.body.classList.add("tradebook-palette-open");
+  button.setAttribute("aria-expanded", "true");
+  requestAnimationFrame(() => positionTradeBookColorPalette(kind, button));
 }
 
 let tradeBookKeyboardDockListenersBound = false;
 
 function syncTradeBookKeyboardDockPosition() {
   const bundle = $("tbOcBrokerToolbarBundle");
+  const editing = document.body.classList.contains("tradebook-cell-edit-active");
   if (!bundle) return;
-  if (!document.body.classList.contains("tradebook-cell-edit-active")) {
+  if (!editing) {
+    document.body.classList.remove("tradebook-keyboard-visible");
     bundle.style.removeProperty("bottom");
     return;
   }
   const viewport = window.visualViewport;
   if (!viewport) {
+    // Older browsers without VisualViewport keep the editing toolbar available.
+    document.body.classList.add("tradebook-keyboard-visible");
     bundle.style.removeProperty("bottom");
     return;
   }
   const keyboardOffset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
-  if (keyboardOffset > 0) bundle.style.bottom = `calc(${keyboardOffset}px + env(safe-area-inset-bottom, 0px))`;
+  const keyboardVisible = keyboardOffset > 110;
+  document.body.classList.toggle("tradebook-keyboard-visible", keyboardVisible);
+  if (keyboardVisible) bundle.style.bottom = `calc(${keyboardOffset}px + env(safe-area-inset-bottom, 0px))`;
   else bundle.style.removeProperty("bottom");
 }
 
 function bindTradeBookKeyboardDockViewport() {
   if (tradeBookKeyboardDockListenersBound) return;
   tradeBookKeyboardDockListenersBound = true;
-  const update = () => requestAnimationFrame(syncTradeBookKeyboardDockPosition);
+  const update = () => requestAnimationFrame(() => {
+    syncTradeBookKeyboardDockPosition();
+    const palette = $("tbOcBrokerColorPalette");
+    if (palette && !palette.hidden) {
+      const kind = palette.dataset.kind || "color";
+      const button = $(kind === "background" ? "tbOcBrokerCellColorBtn" : "tbOcBrokerTextColorBtn");
+      positionTradeBookColorPalette(kind, button);
+    }
+  });
   window.visualViewport?.addEventListener("resize", update);
   window.visualViewport?.addEventListener("scroll", update);
   window.addEventListener("resize", update);
 }
-
 function restoreTradeBookEditFocus(kind) {
   if (!document.body.classList.contains("tradebook-cell-edit-active")) return;
   const isReport = kind === "report";
@@ -7000,6 +7043,18 @@ function setupTradeBookNativeSheetToolbar() {
   byId("tbOcBrokerTextColorBtn")?.addEventListener("click", () => openTradeBookColorPalette("color"));
   byId("tbOcBrokerCellColorBtn")?.addEventListener("click", () => openTradeBookColorPalette("background"));
   byId("tbOcBrokerPaletteClose")?.addEventListener("click", closeTradeBookColorPalette);
+  bundle.addEventListener("click", event => {
+    const control = event.target.closest("button");
+    if (!control || control.id === "tbOcBrokerCustomColorBtn") return;
+    if (event.target.closest("input,select,textarea")) return;
+    requestAnimationFrame(() => {
+      if (!document.body.classList.contains("tradebook-cell-edit-active")) return;
+      const editor = document.querySelector(".tradebook-cell-editing");
+      if (!editor || editor.readOnly || editor === document.activeElement) return;
+      try { editor.focus({ preventScroll: true }); } catch (_) { editor.focus(); }
+      syncTradeBookKeyboardDockPosition();
+    });
+  });
   byId("tbOcBrokerCustomColorBtn")?.addEventListener("click", () => colorPicker($("tbOcBrokerColorPalette")?.dataset.kind === "background" ? "tbOcBrokerCellColor" : "tbOcBrokerTextColor"));
   byId("tbOcBrokerColorHex")?.addEventListener("keydown", event => {
     if (event.key === "Enter") {
@@ -7019,9 +7074,6 @@ function setupTradeBookNativeSheetToolbar() {
     applyTradeBookPaletteColor(kind, SPREADSHEET_DEFAULT_STYLE[property]);
   });
   byId("tbOcBrokerFullscreenBtn")?.addEventListener("click", toggleTradeBookSheetFullscreen);
-  bundle.addEventListener("pointerdown", event => {
-    if (event.target.closest("button")) event.preventDefault();
-  }, true);
   byId("tbOcBrokerTextColor")?.addEventListener("change", event => { apply("color", event.target.value); closeTradeBookColorPalette(); });
   byId("tbOcBrokerCellColor")?.addEventListener("change", event => { apply("background", event.target.value); closeTradeBookColorPalette(); });
   byId("tbOcBrokerFontSize")?.addEventListener("change", event => apply("fontSize", Number(event.target.value)));
@@ -7059,6 +7111,13 @@ function setupTradeBookNativeSheetToolbar() {
     else if (format === "pdf") kind === "report" ? exportCurrentReportPDF() : exportBrokerPDF();
     else if (format === "xlsx") exportTradeBookSheetXlsx(kind);
   }));
+  byId("tbOcBrokerExportMenu")?.querySelector("[data-tb-oc-broker-toolbox]")?.addEventListener("click", () => {
+    const isOpen = document.body.classList.toggle("tradebook-toolbox-open");
+    const toolboxItem = byId("tbOcBrokerExportMenu")?.querySelector("[data-tb-oc-broker-toolbox]");
+    toolboxItem?.setAttribute("aria-pressed", String(isOpen));
+    if (isOpen) document.body.classList.remove("tradebook-palette-open");
+    byId("tbOcBrokerExportMenu")?.classList.add("hidden");
+  });
   document.addEventListener("click", event => {
     if (!event.target.closest("#tbOcBrokerSheetActions .export-menu-wrap, #tbOcBrokerControlsHost .tb-sheet-export-wrap")) byId("tbOcBrokerExportMenu")?.classList.add("hidden");
     if (!event.target.closest("#tbOcBrokerToolbarBundle")) closeTradeBookColorPalette();
@@ -7453,6 +7512,7 @@ function bindTradeBookCellEditing(input, kind) {
     input.value = rawValue;
     input.readOnly = false;
     input.classList.add("tradebook-cell-editing");
+    document.body.classList.remove("tradebook-toolbox-open");
     document.body.classList.add("tradebook-cell-edit-active");
     try { input.focus({preventScroll:true}); } catch (_) { input.focus(); }
     const length = input.value.length;
@@ -7464,7 +7524,11 @@ function bindTradeBookCellEditing(input, kind) {
   input.addEventListener("dblclick", event => { event.preventDefault(); enterEdit(); });
   let lastTap = 0;
   input.addEventListener("click", () => {
-    if (!input.readOnly) return;
+    if (!input.readOnly) {
+      try { input.focus({ preventScroll: true }); } catch (_) { input.focus(); }
+      requestAnimationFrame(syncTradeBookKeyboardDockPosition);
+      return;
+    }
     const now = Date.now();
     if (now - lastTap <= 420) enterEdit();
     lastTap = now;
@@ -7476,7 +7540,7 @@ function bindTradeBookCellEditing(input, kind) {
       if (toolbar && active && toolbar.contains(active)) return;
       const nextEditor = active?.closest?.(".report-cell-input.tradebook-cell-editing, .broker-cell-input.tradebook-cell-editing");
       if (nextEditor) return;
-      document.body.classList.remove("tradebook-cell-edit-active");
+      document.body.classList.remove("tradebook-cell-edit-active", "tradebook-keyboard-visible");
       syncTradeBookKeyboardDockPosition();
       if (!input.isConnected || input.readOnly) return;
       input.readOnly = true;
