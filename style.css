@@ -8593,7 +8593,7 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
 }
 .tradebook-native-sheet .report-table th,
 .tradebook-native-sheet .report-table td {
-  min-width: 120px;
+  min-width: 96px;
   max-width: 420px;
   padding: 0;
   border: 1px solid var(--border, #344256);
@@ -8783,3 +8783,169 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
 .tradebook-native-sheet .sheet-render-error strong { color:#ff7777; font-size:14px; }
 .tradebook-native-sheet .sheet-render-error span { color:var(--text,#edf3fc); overflow-wrap:anywhere; }
 .tradebook-native-sheet .sheet-render-error small { color:var(--muted,#9aa7b7); }
+
+/* ==========================================================
+   TradeBook sheet editor toolbar — compact mobile editing dock
+   Shared by Intraday / Swing / Long Term Reports and Broker.
+   Existing sheet models, selection handlers and export actions
+   remain the source of truth; this section changes presentation.
+========================================================== */
+.tb-oc-controls-host{display:contents}
+.tb-sheet-formula-bar{
+  grid-template-columns:minmax(54px,76px) 24px minmax(0,1fr) auto auto;
+  align-items:center;
+  gap:8px;
+  margin:8px 0 10px;
+  padding:6px 8px;
+  border-radius:10px;
+  background:var(--panel,#071522);
+}
+.tb-sheet-formula-bar .tradebook-sheet-name-box,
+.tb-sheet-formula-bar .tradebook-sheet-formula-input{
+  min-height:42px;
+  border-radius:9px;
+  background:rgba(2,15,28,.68);
+  font-size:14px;
+}
+.tb-sheet-fx{font-size:23px;font-weight:600;font-style:italic;text-align:center;color:var(--text,#edf3fc)}
+.tb-sheet-export-wrap{position:relative;display:flex;align-items:center}
+.tb-sheet-export-btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:42px;
+  padding:7px 12px;border:1px solid #526982;border-radius:10px;background:rgba(2,15,28,.72);
+  color:var(--text,#edf3fc);font-size:14px;font-weight:700;white-space:nowrap
+}
+.tb-sheet-export-btn svg{width:23px;height:23px;fill:none;stroke:currentColor;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.tb-sheet-export-wrap .export-menu{z-index:10030;top:calc(100% + 6px);right:0;left:auto;min-width:160px}
+.tb-sheet-formula-bar .tradebook-sheet-selection-info{font-size:10px}
+#tbOcBrokerToolbarBundle{
+  position:relative;width:100%;box-sizing:border-box;isolation:isolate;
+}
+#tbOcBrokerToolbar.tb-sheet-toolbar,
+#tbOcBrokerSheetActions.tb-sheet-actions{
+  display:block!important;width:100%;box-sizing:border-box;margin:9px 0!important;padding:11px!important;
+  border:1px solid rgba(0,220,180,.34)!important;border-radius:22px!important;
+  background:linear-gradient(145deg,rgba(5,27,42,.97),rgba(2,14,27,.98))!important;
+  box-shadow:0 0 0 1px rgba(15,120,132,.16),inset 0 0 22px rgba(0,210,180,.08),0 9px 24px rgba(0,0,0,.24)!important;
+}
+.tb-toolbar-row{display:flex;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.tb-toolbar-row+.tb-toolbar-row{margin-top:8px}
+.tb-toolbar-row-primary{display:grid;grid-template-columns:minmax(0,.82fr) minmax(0,.82fr) minmax(0,1.05fr) minmax(0,.82fr) minmax(0,1.1fr)}
+.tb-toolbar-control{
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;min-width:0;min-height:48px;
+  padding:7px 10px;color:#f4f8ff;background:rgba(2,15,29,.68);border:1px solid #4c637c;
+  border-radius:13px;font:inherit;font-size:14px;font-weight:600;line-height:1;cursor:pointer;
+  -webkit-tap-highlight-color:transparent
+}
+.tb-toolbar-control:active{background:rgba(0,90,170,.45)}
+.tb-color-control{position:relative;justify-content:center;border-color:#506b83}
+.tb-color-control[aria-expanded="true"]{border-color:#00dca6;box-shadow:0 0 0 1px rgba(0,220,166,.35)}
+.tb-color-letter{font-family:Arial,sans-serif;font-size:29px;font-weight:500;line-height:1;color:#fff}
+.tb-color-letter-underline{position:absolute;left:24%;right:24%;bottom:8px;height:4px;border-radius:5px;background:#ff253b}
+.tb-fill-swatch{width:31px;height:31px;min-width:31px;border:2px solid #fff;border-radius:7px;box-shadow:0 0 0 1px rgba(0,0,0,.2)}
+.tb-toolbar-chevron{font-size:19px;line-height:1;color:#f3f7fc;margin-left:2px}
+.tb-toolbar-select-wrap{display:block;min-width:0}
+.tb-toolbar-select{width:100%;min-width:0;height:48px;min-height:48px;padding:6px 24px 6px 10px;border:1px solid #4c637c;border-radius:13px;background-color:rgba(2,15,29,.68);color:#f4f8ff;font-size:14px;font-weight:600}
+.tb-toolbar-select option{background:#102033;color:#f4f8ff}
+.tb-font-family{font-size:19px;text-align:center}
+.tb-font-size{font-size:18px;text-align:center}
+.tb-wrap-btn svg,.tb-text-action svg,.tb-save-action svg{width:26px;height:26px;flex:0 0 auto;fill:none;stroke:currentColor;stroke-width:2.1;stroke-linecap:round;stroke-linejoin:round}
+.tb-toolbar-row-format{justify-content:stretch}
+.tb-toolbar-row-format>.tb-toolbar-control{flex:0 0 58px;font-size:27px}
+.tb-toolbar-row-format .tb-italic-btn{font-family:Georgia,serif;font-style:italic}
+.tb-toolbar-separator{width:2px;height:34px;flex:0 0 2px;background:rgba(210,225,240,.7);border-radius:2px;margin:0 3px}
+.tb-align-group{display:flex;flex:1 1 0;min-width:0;gap:0;padding:0;overflow:hidden;border:1px solid #506781;border-radius:13px;background:rgba(2,15,29,.68)}
+.tb-align-group .sheet-icon-btn{display:flex;align-items:center;justify-content:center;flex:1 1 0;min-width:0;min-height:48px;padding:5px 2px;border:0;border-radius:10px;background:transparent;color:#f4f8ff}
+.tb-align-group .sheet-icon-btn.active{background:#0759d7;border:1px solid #00baff;box-shadow:inset 0 0 0 1px rgba(0,180,255,.35)}
+.tb-align-group .sheet-inline-icon{width:34px;height:34px;color:currentColor}
+.tb-toolbar-row-utility{justify-content:space-between}
+.tb-icon-action{flex:1 1 0;min-width:0;min-height:48px;padding:6px}
+.tb-icon-action svg{width:36px;height:36px;fill:none;stroke:currentColor;stroke-width:6;stroke-linecap:round;stroke-linejoin:round}
+.tb-toolbar-row-actions{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:7px}
+.tb-text-action{min-height:48px;padding:5px 6px;gap:5px;font-size:13px;white-space:nowrap}
+.tb-text-action svg{width:23px;height:23px}
+.tb-delete-action{border-color:rgba(255,54,83,.64);color:#ff4055}
+.tb-edit-action{font-size:12px}
+.tb-save-action{background:#087cf0;border-color:#087cf0;color:#fff;font-size:16px}
+.tb-save-action svg{width:27px;height:27px}
+.tb-save-action:active{background:#0064d3}
+.tb-toolbar-control:disabled{opacity:.38;cursor:not-allowed}
+.tb-color-palette{
+  position:absolute;left:0;bottom:calc(100% + 9px);z-index:10040;width:min(340px,calc(100vw - 24px));box-sizing:border-box;
+  padding:11px 12px 12px;border:1.5px solid #edf3fc;border-radius:18px;
+  background:linear-gradient(145deg,#071725,#06121e);color:#f5f8ff;
+  box-shadow:0 14px 42px rgba(0,0,0,.65),0 0 0 1px rgba(40,190,200,.15)
+}
+.tb-color-palette[data-kind="background"]{left:auto;right:0}
+.tb-color-palette[hidden]{display:none!important}
+.tb-color-palette-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 3px 8px;border-bottom:1px solid #536a80;font-size:16px;font-weight:700}
+.tb-color-palette-heading button{width:32px;height:32px;padding:0;border:0;background:transparent;color:#fff;font-size:28px;line-height:1}
+.tb-color-palette-grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:9px;padding:10px 2px 9px}
+.tb-color-preset{width:100%;aspect-ratio:1/1;border:1px solid rgba(150,170,190,.45);border-radius:50%;box-shadow:inset 0 0 0 1px rgba(0,0,0,.08);cursor:pointer}
+.tb-color-preset.active{outline:2px solid #fff;outline-offset:2px}
+.tb-color-preset:active{transform:scale(.94)}
+.tb-color-palette-custom-row{display:grid;grid-template-columns:42px auto minmax(72px,1fr) 40px auto;align-items:center;gap:6px;padding-top:3px}
+.tb-eyedropper-btn,.tb-custom-color-btn,.tb-palette-reset-btn{min-height:38px;border:1px solid #526981;border-radius:9px;background:rgba(1,12,23,.72);color:#f4f8ff}
+.tb-eyedropper-btn{display:grid;place-items:center}
+.tb-eyedropper-btn svg,.tb-palette-reset-btn svg{width:25px;height:25px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.tb-custom-color-btn{padding:0 8px;font-size:12px}
+.tb-color-hex{width:100%;min-width:0;min-height:38px;padding:5px 6px;border:1px solid #526981;border-radius:8px;background:#061321;color:#f4f8ff;font-size:12px;text-align:center;text-transform:uppercase}
+.tb-color-preview{width:36px;height:36px;border:1px solid #d6e1ec;border-radius:7px;background:#fff}
+.tb-palette-reset-btn{display:flex;align-items:center;justify-content:center;gap:4px;padding:0 7px;font-size:12px;white-space:nowrap}
+.tb-palette-reset-btn svg{width:18px;height:18px}
+.tb-oc-color-input{position:absolute!important;width:1px!important;height:1px!important;opacity:0!important;pointer-events:none!important;clip-path:inset(50%)!important}
+.tradebook-sheet-fullscreen{position:fixed!important;inset:0!important;z-index:10020!important;overflow:auto!important;padding:12px!important;background:#061321!important}
+.tradebook-sheet-fullscreen .tradebook-native-sheet{max-height:calc(100vh - 230px)}
+@media(max-width:760px){
+  .tb-sheet-formula-bar{grid-template-columns:56px 21px minmax(0,1fr) auto;margin:7px 0;padding:5px;gap:5px}
+  .tb-sheet-formula-bar .tradebook-sheet-name-box,.tb-sheet-formula-bar .tradebook-sheet-formula-input{min-height:39px;font-size:13px;padding:6px}
+  .tb-sheet-fx{font-size:20px}
+  .tb-sheet-formula-bar .tradebook-sheet-selection-info{grid-column:1/-1;justify-self:end;padding:0 5px}
+  .tb-sheet-export-btn{min-height:39px;padding:5px 8px;font-size:12px}
+  .tb-sheet-export-btn svg{width:20px;height:20px}
+  #tbOcBrokerToolbarBundle{display:none;position:fixed;left:7px;right:7px;bottom:env(safe-area-inset-bottom,0px);z-index:10030;width:auto;max-height:min(46vh,390px);overflow:visible}
+  body.tradebook-cell-edit-active #tbOcBrokerToolbarBundle{display:block}
+  #tbOcBrokerToolbar.tb-sheet-toolbar,#tbOcBrokerSheetActions.tb-sheet-actions{
+    margin:5px 0!important;padding:8px!important;border-radius:19px!important;
+    box-shadow:0 -4px 28px rgba(0,190,180,.13),0 0 24px rgba(0,0,0,.45)!important
+  }
+  .tb-toolbar-row{gap:5px}
+  .tb-toolbar-row+.tb-toolbar-row{margin-top:6px}
+  .tb-toolbar-row-primary{grid-template-columns:minmax(0,.82fr) minmax(0,.82fr) minmax(0,1.12fr) minmax(0,.75fr) minmax(0,1.15fr)}
+  .tb-toolbar-control{min-height:42px;padding:5px 5px;border-radius:11px;font-size:12px;gap:4px}
+  .tb-color-letter{font-size:25px}
+  .tb-color-letter-underline{bottom:6px;height:3px}
+  .tb-fill-swatch{width:26px;height:26px;min-width:26px}
+  .tb-toolbar-select{height:42px;min-height:42px;padding:4px 18px 4px 5px;font-size:12px;border-radius:11px}
+  .tb-font-family{font-size:15px}
+  .tb-font-size{font-size:15px}
+  .tb-wrap-btn svg{width:21px;height:21px}
+  .tb-wrap-btn span{font-size:11px}
+  .tb-toolbar-row-format>.tb-toolbar-control{flex:0 0 43px;min-height:42px;font-size:24px}
+  .tb-toolbar-separator{height:28px;margin:0 1px}
+  .tb-align-group .sheet-icon-btn{min-height:42px;padding:3px 1px}
+  .tb-align-group .sheet-inline-icon{width:26px;height:26px}
+  .tb-toolbar-row-utility{gap:5px}
+  .tb-icon-action{min-height:42px;padding:4px}
+  .tb-icon-action svg{width:29px;height:29px;stroke-width:6}
+  .tb-toolbar-row-actions{grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+  .tb-text-action{min-height:42px;padding:4px 2px;font-size:10px;gap:3px}
+  .tb-text-action svg{width:19px;height:19px}
+  .tb-edit-action{font-size:10px}
+  .tb-save-action{font-size:12px}
+  .tb-save-action svg{width:21px;height:21px}
+  .tb-color-palette{width:min(330px,calc(100vw - 20px));padding:9px 10px 10px;bottom:calc(100% + 7px);border-radius:15px}
+  .tb-color-palette-heading{font-size:14px;padding-bottom:6px}
+  .tb-color-palette-grid{gap:8px;padding:8px 2px}
+  .tb-color-palette-custom-row{grid-template-columns:34px auto minmax(64px,1fr) 32px auto;gap:4px}
+  .tb-eyedropper-btn,.tb-custom-color-btn,.tb-palette-reset-btn{min-height:34px}
+  .tb-eyedropper-btn svg{width:21px;height:21px}
+  .tb-custom-color-btn,.tb-palette-reset-btn{font-size:10px;padding:0 5px}
+  .tb-color-hex{min-height:34px;font-size:10px;padding:4px}
+  .tb-color-preview{width:29px;height:29px}
+}
+@media(max-width:370px){
+  .tb-toolbar-row-primary{grid-template-columns:minmax(0,.8fr) minmax(0,.8fr) minmax(0,1fr) minmax(0,.7fr) minmax(0,1.05fr)}
+  .tb-toolbar-control{padding-left:3px;padding-right:3px}
+  .tb-text-action span{font-size:9px}
+  .tb-toolbar-row-actions{gap:3px}
+}

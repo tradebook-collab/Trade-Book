@@ -6632,10 +6632,10 @@ let tradeBookSheetCellSaveTimer = null;
 
 function activateTradeBookSheetContext(kind) {
   const context = kind === "report" ? "report" : "broker";
-  const bundle = $("tbOcBrokerToolbarBundle");
+  const host = $("tbOcBrokerControlsHost");
   const mount = $(context === "report" ? "reportOpenCalcToolbarMount" : "brokerOpenCalcToolbarMount");
-  if (!bundle || !mount) return;
-  if (bundle.parentElement !== mount) mount.appendChild(bundle);
+  if (!host || !mount) return;
+  if (host.parentElement !== mount) mount.appendChild(host);
   tradeBookSheetContext = context;
   const root = $("tbOcBrokerToolbar");
   if (root) root.dataset.sheetContext = context;
@@ -6805,6 +6805,7 @@ function syncTradeBookToolbarFromSelection(kind = tradeBookSheetContext) {
   const textSwatch = $("tbOcBrokerTextColorSwatch"), fillSwatch = $("tbOcBrokerCellColorSwatch");
   if (textSwatch) textSwatch.style.background = style.color || "#edf3fc";
   if (fillSwatch) fillSwatch.style.background = style.background || "#111c2e";
+  $("tbOcBrokerTextColorBtn")?.style.setProperty("--tb-active-text-color", style.color || "#edf3fc");
   $("tbOcBrokerBoldBtn")?.classList.toggle("active", !!style.bold);
   $("tbOcBrokerItalicBtn")?.classList.toggle("active", !!style.italic);
   $("tbOcBrokerWrapBtn")?.classList.toggle("active", style.wrap !== false);
@@ -6841,10 +6842,152 @@ function syncTradeBookHistoryButtons() {
   if (redo) redo.disabled = !(stack.redo && stack.redo.length);
 }
 
+const TRADEBOOK_TEXT_COLOR_PRESETS = [
+  ["#FFFFFF", "#BDBDBD", "#757575", "#424242", "#000000"],
+  ["#F44336", "#FF9800", "#FFEB3B", "#8BC34A", "#4CAF50"],
+  ["#2196F3", "#00BCD4", "#651FFF", "#9C27B0", "#E91E63"]
+];
+const TRADEBOOK_CELL_COLOR_PRESETS = [
+  ["#FFFFFF", "#FFF3E0", "#FFF9C4", "#E8F5E9", "#B9F6CA"],
+  ["#E1F5FE", "#BBDEFB", "#E1BEE7", "#F8BBD0", "#FFCDD2"],
+  ["#FFC107", "#FF9800", "#00C853", "#03A9F4", "#2962FF"]
+];
+
+function tradeBookPaletteInput(kind) {
+  return $(kind === "background" ? "tbOcBrokerCellColor" : "tbOcBrokerTextColor");
+}
+
+function closeTradeBookColorPalette() {
+  const palette = $("tbOcBrokerColorPalette");
+  if (palette) palette.hidden = true;
+  $("tbOcBrokerTextColorBtn")?.setAttribute("aria-expanded", "false");
+  $("tbOcBrokerCellColorBtn")?.setAttribute("aria-expanded", "false");
+}
+
+function applyTradeBookPaletteColor(kind, value, close = true) {
+  const color = String(value || "").trim().toUpperCase();
+  if (!/^#[0-9A-F]{6}$/.test(color)) {
+    showToast("Enter a valid 6-digit hex color.");
+    return false;
+  }
+  const input = tradeBookPaletteInput(kind);
+  if (!input) return false;
+  input.value = color.toLowerCase();
+  const property = kind === "background" ? "background" : "color";
+  const swatch = $(kind === "background" ? "tbOcBrokerCellColorSwatch" : "tbOcBrokerTextColorSwatch");
+  if (swatch) swatch.style.background = color;
+  if ($("tbOcBrokerColorHex")) {
+    $("tbOcBrokerColorHex").value = color;
+    $("tbOcBrokerColorHex").dataset.appliedValue = color;
+  }
+  $("tbOcBrokerColorPreview")?.style.setProperty("background-color", color);
+  if (tradeBookSheetContext === "report") applyReportFormatting(property, color.toLowerCase());
+  else applyBrokerFormatting(property, color.toLowerCase());
+  if (close) closeTradeBookColorPalette();
+  return true;
+}
+
+function openTradeBookColorPalette(kind) {
+  const palette = $("tbOcBrokerColorPalette");
+  const grid = $("tbOcBrokerPaletteGrid");
+  const button = $(kind === "background" ? "tbOcBrokerCellColorBtn" : "tbOcBrokerTextColorBtn");
+  if (!palette || !grid || !button) return;
+  const alreadyOpen = !palette.hidden && palette.dataset.kind === kind;
+  closeTradeBookColorPalette();
+  if (alreadyOpen) return;
+  palette.dataset.kind = kind;
+  $("tbOcBrokerPaletteTitle").textContent = kind === "background" ? "Cell Background" : "Text Color";
+  const active = String(tradeBookPaletteInput(kind)?.value || (kind === "background" ? SPREADSHEET_DEFAULT_STYLE.background : SPREADSHEET_DEFAULT_STYLE.color)).toUpperCase();
+  const presets = kind === "background" ? TRADEBOOK_CELL_COLOR_PRESETS : TRADEBOOK_TEXT_COLOR_PRESETS;
+  grid.replaceChildren();
+  presets.flat().forEach(color => {
+    const swatch = document.createElement("button");
+    swatch.type = "button";
+    swatch.className = "tb-color-preset" + (color === active ? " active" : "");
+    swatch.style.backgroundColor = color;
+    swatch.title = color;
+    swatch.setAttribute("aria-label", color);
+    swatch.addEventListener("click", () => applyTradeBookPaletteColor(kind, color));
+    grid.appendChild(swatch);
+  });
+  const hex = $("tbOcBrokerColorHex");
+  if (hex) { hex.value = active; hex.dataset.appliedValue = active; }
+  $("tbOcBrokerColorPreview")?.style.setProperty("background-color", active);
+  palette.hidden = false;
+  button.setAttribute("aria-expanded", "true");
+  palette.dataset.kind = kind;
+}
+
+let tradeBookKeyboardDockListenersBound = false;
+
+function syncTradeBookKeyboardDockPosition() {
+  const bundle = $("tbOcBrokerToolbarBundle");
+  if (!bundle) return;
+  if (!document.body.classList.contains("tradebook-cell-edit-active")) {
+    bundle.style.removeProperty("bottom");
+    return;
+  }
+  const viewport = window.visualViewport;
+  if (!viewport) {
+    bundle.style.removeProperty("bottom");
+    return;
+  }
+  const keyboardOffset = Math.max(0, Math.round(window.innerHeight - viewport.height - viewport.offsetTop));
+  if (keyboardOffset > 0) bundle.style.bottom = `calc(${keyboardOffset}px + env(safe-area-inset-bottom, 0px))`;
+  else bundle.style.removeProperty("bottom");
+}
+
+function bindTradeBookKeyboardDockViewport() {
+  if (tradeBookKeyboardDockListenersBound) return;
+  tradeBookKeyboardDockListenersBound = true;
+  const update = () => requestAnimationFrame(syncTradeBookKeyboardDockPosition);
+  window.visualViewport?.addEventListener("resize", update);
+  window.visualViewport?.addEventListener("scroll", update);
+  window.addEventListener("resize", update);
+}
+
+function restoreTradeBookEditFocus(kind) {
+  if (!document.body.classList.contains("tradebook-cell-edit-active")) return;
+  const isReport = kind === "report";
+  const selected = isReport ? selectedReportCell : selectedBrokerCell;
+  if (!selected) return;
+  const container = $(isReport ? "reportTableContainer" : "brokerTableContainer");
+  const selector = isReport ? `[data-report-input="${selected}"]` : `[data-broker-input="${selected}"]`;
+  const input = container?.querySelector(selector);
+  if (!input) return;
+  const [row, column] = selected.split(":").map(Number);
+  const rawValue = tradeBookGetRawCell(kind, row, column);
+  input.dataset.tradeBookOriginalValue = rawValue;
+  input.value = rawValue;
+  input.readOnly = false;
+  input.classList.add("tradebook-cell-editing");
+  requestAnimationFrame(() => {
+    if (!input.isConnected || !document.body.classList.contains("tradebook-cell-edit-active")) return;
+    try { input.focus({ preventScroll: true }); } catch (_) { input.focus(); }
+    try { input.setSelectionRange(input.value.length, input.value.length); } catch (_) {}
+    syncTradeBookKeyboardDockPosition();
+  });
+}
+
+function toggleTradeBookSheetFullscreen() {
+  const target = $(tradeBookSheetContext === "report" ? "reportsSection" : "brokerWorkspace");
+  if (!target) return;
+  if (document.fullscreenElement === target) {
+    document.exitFullscreen?.().catch?.(() => {});
+    return;
+  }
+  if (target.requestFullscreen) {
+    target.requestFullscreen().catch(() => target.classList.toggle("tradebook-sheet-fullscreen"));
+  } else {
+    target.classList.toggle("tradebook-sheet-fullscreen");
+  }
+}
+
 function setupTradeBookNativeSheetToolbar() {
   const bundle = $("tbOcBrokerToolbarBundle");
   if (!bundle || bundle.dataset.nativeWired === "1") return;
   bundle.dataset.nativeWired = "1";
+  bindTradeBookKeyboardDockViewport();
   const byId = id => $(id);
   const wrapTask = task => Promise.resolve().then(task).catch(error => showToast(error?.message || "Spreadsheet action failed."));
   const apply = (property, value) => tradeBookSheetContext === "report" ? applyReportFormatting(property, value) : applyBrokerFormatting(property, value);
@@ -6854,10 +6997,46 @@ function setupTradeBookNativeSheetToolbar() {
     if (!input) return;
     try { if (typeof input.showPicker === "function") input.showPicker(); else input.click(); } catch (_) { input.click(); }
   };
-  byId("tbOcBrokerTextColorBtn")?.addEventListener("click", () => colorPicker("tbOcBrokerTextColor"));
-  byId("tbOcBrokerCellColorBtn")?.addEventListener("click", () => colorPicker("tbOcBrokerCellColor"));
-  byId("tbOcBrokerTextColor")?.addEventListener("change", event => apply("color", event.target.value));
-  byId("tbOcBrokerCellColor")?.addEventListener("change", event => apply("background", event.target.value));
+  byId("tbOcBrokerTextColorBtn")?.addEventListener("click", () => openTradeBookColorPalette("color"));
+  byId("tbOcBrokerCellColorBtn")?.addEventListener("click", () => openTradeBookColorPalette("background"));
+  byId("tbOcBrokerPaletteClose")?.addEventListener("click", closeTradeBookColorPalette);
+  byId("tbOcBrokerCustomColorBtn")?.addEventListener("click", () => colorPicker($("tbOcBrokerColorPalette")?.dataset.kind === "background" ? "tbOcBrokerCellColor" : "tbOcBrokerTextColor"));
+  byId("tbOcBrokerEyedropperBtn")?.addEventListener("click", async () => {
+    const kind = $("tbOcBrokerColorPalette")?.dataset.kind || "color";
+    if (typeof window.EyeDropper !== "function") {
+      showToast("Screen color picker is not supported in this browser. Use Custom instead.");
+      return;
+    }
+    try {
+      const picked = await new window.EyeDropper().open();
+      applyTradeBookPaletteColor(kind, picked.sRGBHex);
+    } catch (error) {
+      if (error?.name !== "AbortError") showToast("Could not pick a screen color.");
+    }
+  });
+  byId("tbOcBrokerColorHex")?.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      applyTradeBookPaletteColor($("tbOcBrokerColorPalette")?.dataset.kind || "color", event.target.value);
+    }
+  });
+  byId("tbOcBrokerColorHex")?.addEventListener("change", event => {
+    const kind = $("tbOcBrokerColorPalette")?.dataset.kind || "color";
+    const color = String(event.target.value || "").trim().toUpperCase();
+    if (color === event.target.dataset.appliedValue) return;
+    if (/^#[0-9A-F]{6}$/.test(color)) applyTradeBookPaletteColor(kind, color);
+  });
+  byId("tbOcBrokerPaletteReset")?.addEventListener("click", () => {
+    const kind = $("tbOcBrokerColorPalette")?.dataset.kind || "color";
+    const property = kind === "background" ? "background" : "color";
+    applyTradeBookPaletteColor(kind, SPREADSHEET_DEFAULT_STYLE[property]);
+  });
+  byId("tbOcBrokerFullscreenBtn")?.addEventListener("click", toggleTradeBookSheetFullscreen);
+  bundle.addEventListener("pointerdown", event => {
+    if (event.target.closest("button")) event.preventDefault();
+  }, true);
+  byId("tbOcBrokerTextColor")?.addEventListener("change", event => { apply("color", event.target.value); closeTradeBookColorPalette(); });
+  byId("tbOcBrokerCellColor")?.addEventListener("change", event => { apply("background", event.target.value); closeTradeBookColorPalette(); });
   byId("tbOcBrokerFontSize")?.addEventListener("change", event => apply("fontSize", Number(event.target.value)));
   byId("tbOcBrokerFontFamily")?.addEventListener("change", event => apply("fontFamily", event.target.value));
   byId("tbOcBrokerBoldBtn")?.addEventListener("click", () => toggle("bold"));
@@ -6895,7 +7074,8 @@ function setupTradeBookNativeSheetToolbar() {
     else if (format === "xlsx") exportTradeBookSheetXlsx(kind);
   }));
   document.addEventListener("click", event => {
-    if (!event.target.closest("#tbOcBrokerSheetActions .export-menu-wrap")) byId("tbOcBrokerExportMenu")?.classList.add("hidden");
+    if (!event.target.closest("#tbOcBrokerSheetActions .export-menu-wrap, #tbOcBrokerControlsHost .tb-sheet-export-wrap")) byId("tbOcBrokerExportMenu")?.classList.add("hidden");
+    if (!event.target.closest("#tbOcBrokerToolbarBundle")) closeTradeBookColorPalette();
   });
   const formula = byId("tbSheetFormulaInput");
   formula?.addEventListener("keydown", event => {
@@ -6952,7 +7132,7 @@ function exportTradeBookSheetXlsx(kind) {
 ========================================== */
 
 function defaultBrokerData(){
-  return {headings:["Date","Amount Received","Amount Paid"],rows:[],widths:[120,120,120],rowHeights:{},cells:{},columnStyles:{},merges:[],defaultStyle:cloneSpreadsheetStyle()};
+  return {headings:["Date","Amount Received","Amount Paid"],rows:[],widths:[108,108,108],rowHeights:{},cells:{},columnStyles:{},merges:[],defaultStyle:cloneSpreadsheetStyle()};
 }
 function loadBrokerData(){
   const saved=readJSON(BROKER_DATA_KEY,null);
@@ -6977,12 +7157,14 @@ function loadBrokerData(){
   }
   if(brokerData.headings.length===0) brokerData.headings=["Date","Amount Received","Amount Paid"];
   brokerData.widths=Array.isArray(brokerData.widths)?brokerData.widths:[];
-  // Compact-sheet migration: normalize the existing Broker columns once.
-  if (!brokerData.compactWidthsApplied) {
-    brokerData.widths = brokerData.headings.map(() => 120);
-    brokerData.compactWidthsApplied = true;
+  brokerData.headings.forEach((_,i)=>{ if(!brokerData.widths[i]) brokerData.widths[i]=108; });
+  if (brokerData.compactWidthsVersion !== 2) {
+    brokerData.widths = brokerData.headings.map((_,i) => {
+      const width = Number(brokerData.widths[i]) || 120;
+      return width === 120 ? 108 : width;
+    });
+    brokerData.compactWidthsVersion = 2;
   }
-  brokerData.headings.forEach((_,i)=>{ if(!brokerData.widths[i]) brokerData.widths[i]=120; });
   brokerData.rowHeights=brokerData.rowHeights||{};
   // Normalize legacy oversized broker rows so the editable cell itself is the
   // compact row, without blank space above/below it.
@@ -7012,7 +7194,7 @@ function renderBrokerSheetCore(){
   c.innerHTML=`<table class="report-table broker-sheet"><thead><tr><th class="report-row-number sheet-corner">#</th>${header}</tr></thead><tbody>${body}</tbody></table>`;
   attachBrokerEvents(); updateMergeButtonState("broker");
   if(selectedBrokerRange) updateBrokerRangeSelection(selectedBrokerRange,false);
-  requestAnimationFrame(() => renderSheetSelectionHandles("broker"));
+  requestAnimationFrame(() => { renderSheetSelectionHandles("broker"); restoreTradeBookEditFocus("broker"); });
 }
 function renderBrokerSheet(){
   const container = $("brokerTableContainer");
@@ -7220,7 +7402,7 @@ function addBrokerColumn(){
   const before=deepClone(brokerData);
   pushBrokerHistory();
   brokerData.headings.push(name.trim());
-  brokerData.widths.push(120);
+  brokerData.widths.push(108);
   brokerData.rows.forEach(row=>row.push(""));
   try{saveBrokerData();renderBrokerSheet();}
   catch(error){brokerData=before;renderBrokerSheet();showToast("Column add failed: "+error.message);}
@@ -7285,9 +7467,11 @@ function bindTradeBookCellEditing(input, kind) {
     input.value = rawValue;
     input.readOnly = false;
     input.classList.add("tradebook-cell-editing");
+    document.body.classList.add("tradebook-cell-edit-active");
     try { input.focus({preventScroll:true}); } catch (_) { input.focus(); }
     const length = input.value.length;
     try { input.setSelectionRange(length, length); } catch (_) {}
+    requestAnimationFrame(syncTradeBookKeyboardDockPosition);
     const status = $(kind === "report" ? "reportOpenCalcStatus" : "brokerOpenCalcStatus");
     if (status) status.textContent = "Editing cell…";
   };
@@ -7300,7 +7484,15 @@ function bindTradeBookCellEditing(input, kind) {
     lastTap = now;
   });
   input.addEventListener("blur", () => {
-    if (!input.readOnly) {
+    window.setTimeout(() => {
+      const active = document.activeElement;
+      const toolbar = $("tbOcBrokerToolbarBundle");
+      if (toolbar && active && toolbar.contains(active)) return;
+      const nextEditor = active?.closest?.(".report-cell-input.tradebook-cell-editing, .broker-cell-input.tradebook-cell-editing");
+      if (nextEditor) return;
+      document.body.classList.remove("tradebook-cell-edit-active");
+      syncTradeBookKeyboardDockPosition();
+      if (!input.isConnected || input.readOnly) return;
       input.readOnly = true;
       input.classList.remove("tradebook-cell-editing");
       const key = input.dataset[kind === "report" ? "reportInput" : "brokerInput"];
@@ -7308,7 +7500,8 @@ function bindTradeBookCellEditing(input, kind) {
       input.value = tradeBookDisplayCell(kind, row, column);
       const status = $(kind === "report" ? "reportOpenCalcStatus" : "brokerOpenCalcStatus");
       if (status) status.textContent = "Saved on this device";
-    }
+      closeTradeBookColorPalette();
+    }, 120);
   });
   input.addEventListener("keydown", event => {
     if (event.key === "Escape" && !input.readOnly) {
@@ -7326,7 +7519,7 @@ function bindTradeBookCellEditing(input, kind) {
 }
 
 function attachBrokerEvents(){
-  document.querySelectorAll("[data-broker-input]").forEach(input=>{bindTradeBookCellEditing(input,"broker");input.addEventListener("focus",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);updateBrokerRangeSelection({start:{row:r,column:c},end:{row:r,column:c}},false);requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));});input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.rows[r][c]=input.value;saveBrokerData();const status=$("brokerOpenCalcStatus");if(status)status.textContent="Saved on this device";syncTradeBookFormulaBar("broker");});input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(120);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});});
+  document.querySelectorAll("[data-broker-input]").forEach(input=>{bindTradeBookCellEditing(input,"broker");input.addEventListener("focus",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);updateBrokerRangeSelection({start:{row:r,column:c},end:{row:r,column:c}},false);requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));});input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.rows[r][c]=input.value;saveBrokerData();const status=$("brokerOpenCalcStatus");if(status)status.textContent="Saved on this device";syncTradeBookFormulaBar("broker");});input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(108);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});});
   document.querySelectorAll("[data-broker-cell]").forEach(cell=>cell.addEventListener("click",e=>{if(e.target.closest("textarea,input,button"))return;const [row,col]=cell.dataset.brokerCell.split(":").map(Number);if(e.shiftKey&&selectedBrokerCell){const [sr,sc]=selectedBrokerCell.split(":").map(Number);updateBrokerRangeSelection({start:{row:sr,column:sc},end:{row:row,column:col}});}else updateBrokerRangeSelection({start:{row:row,column:col},end:{row:row,column:col}});requestAnimationFrame(()=>syncBrokerToolbarToSelection());}));
   document.querySelectorAll("[data-broker-row]").forEach(rowEl=>rowEl.querySelector(".report-row-number")?.addEventListener("click",()=>{const row=Number(rowEl.dataset.brokerRow);if(!Number.isFinite(row))return;updateBrokerRangeSelection({start:{row:row,column:0},end:{row:row,column:Math.max(0,brokerData.headings.length-1)}});showToast("Row selected.");}));
   document.querySelectorAll("[data-broker-select-column]").forEach(h=>h.addEventListener("click",e=>{
@@ -8058,7 +8251,7 @@ function getReportConfig(period = currentReportPeriod) {
   if (!reportSettings[period]) {
     reportSettings[period] = {
       headings:[...REPORT_HEADINGS[period]],
-      widths:[120,120,120,120,120],
+      widths:[108,108,108,108,108],
       rowHeights:{},
       cells:{},
       columnStyles:{},
@@ -8073,13 +8266,6 @@ function getReportConfig(period = currentReportPeriod) {
   }
 
   if (!Array.isArray(config.widths)) config.widths = [];
-
-  // Compact-sheet migration: older report sheets used stretched columns.
-  // Apply the compact width once, then preserve any manual resizing.
-  if (!config.compactWidthsApplied) {
-    config.widths = config.widths.map(() => 120);
-    config.compactWidthsApplied = true;
-  }
 
   if (!config.rowHeights) config.rowHeights = {};
   // Keep spreadsheet rows compact. Older versions could leave an oversized
@@ -8103,7 +8289,14 @@ function getReportConfig(period = currentReportPeriod) {
   }
 
   while (config.widths.length < config.headings.length) {
-    config.widths.push(120);
+    config.widths.push(108);
+  }
+  if (config.compactWidthsVersion !== 2) {
+    config.widths = config.headings.map((_,i) => {
+      const width = Number(config.widths[i]) || 120;
+      return width === 120 ? 108 : width;
+    });
+    config.compactWidthsVersion = 2;
   }
 
   // Ensure old report rows are extended for additional columns.
@@ -8606,7 +8799,7 @@ function mergeIconSVG(unmerge=false){
 }
 
 function updateMergeButtonState(kind){
-  const btn = $(kind === "report" ? "reportMergeBtn" : "brokerMergeBtn");
+  const btn = $("tbOcBrokerMergeBtn") || $(kind === "report" ? "reportMergeBtn" : "brokerMergeBtn");
   if (!btn) return;
 
   const range = kind === "report" ? selectedReportRange : selectedBrokerRange;
@@ -8674,7 +8867,7 @@ function renderReportTableCore() {
   container.innerHTML=`<table class="report-table"><thead><tr><th class="report-row-number sheet-corner">#</th>${headerHTML}</tr></thead><tbody>${bodyHTML}</tbody></table>`;
   attachReportCellEvents();
   if(selectedReportRange) updateReportRangeSelection(selectedReportRange,false);
-  requestAnimationFrame(()=>renderSheetSelectionHandles("report"));
+  requestAnimationFrame(()=>{ renderSheetSelectionHandles("report"); restoreTradeBookEditFocus("report"); });
 }
 
 function renderReportTable() {
@@ -8759,7 +8952,7 @@ async function addReportColumn() {
   const config = getReportConfig(period);
   const rows = getReportRows(period);
   config.headings.push(name);
-  config.widths.push(120);
+  config.widths.push(108);
   rows.forEach(row => row.push(""));
 
   try {
@@ -9140,7 +9333,7 @@ function attachReportCellEvents() {
           while (config.headings.length <= c) {
             const newCol = config.headings.length;
             config.headings.push("New Column");
-            config.widths.push(120);
+            config.widths.push(108);
             delete config.columnStyles[newCol];
           }
           while (rows[r].length <= c) rows[r].push("");
