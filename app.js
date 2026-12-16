@@ -7179,17 +7179,32 @@ function setupTradeBookNativeSheetToolbar() {
   byId("tbOcBrokerMergeBtn")?.addEventListener("click", () => mergeRangeIntoModel(tradeBookSheetContext === "report" ? "report" : "broker"));
   byId("tbOcBrokerAddRowBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? addReportRow() : addBrokerRow()));
   byId("tbOcBrokerDeleteRowBtn")?.addEventListener("click", event => {
+    // Keep the confirmation call in this exact user click handler. Do not defer
+    // it with Promise.resolve(), requestAnimationFrame(), or an async wrapper;
+    // mobile browsers can suppress native confirmation prompts after deferral.
     event.preventDefault();
     event.stopPropagation();
     closeTradeBookColorPalette();
     const kind = getActiveTradeBookSheetKind();
     const rowIndex = getSelectedTradeBookRowIndex(kind);
     if (rowIndex === null) {
-      showToast("Select a cell or row first. A whole column selection cannot be deleted as a row.");
+      showToast("Select a cell or row first. A whole-column selection cannot be deleted as a row.");
       return;
     }
-    const deletion = kind === "report" ? deleteReportRow(rowIndex) : deleteBrokerRow(rowIndex);
-    Promise.resolve(deletion).catch(error => showToast("Row delete failed: " + (error?.message || error)));
+    const message = kind === "report"
+      ? `Delete ${currentReportPeriod} report row ${rowIndex + 1}? The rows below it will move up.`
+      : `Delete Broker row ${rowIndex + 1}? The rows below it will move up.`;
+    let confirmed = false;
+    try { confirmed = window.confirm(message); }
+    catch (error) { showToast("Could not open delete confirmation: " + (error?.message || error)); return; }
+    if (!confirmed) return;
+
+    const deletion = kind === "report"
+      ? deleteReportRow(rowIndex, {confirmed:true})
+      : deleteBrokerRow(rowIndex, {confirmed:true});
+    if (deletion && typeof deletion.catch === "function") {
+      deletion.catch(error => showToast("Row delete failed: " + (error?.message || error)));
+    }
   });
   byId("tbOcBrokerAddColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? addReportColumn() : addBrokerColumn()));
   byId("tbOcBrokerDeleteColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? deleteReportColumn() : deleteBrokerColumn()));
@@ -7520,22 +7535,39 @@ function addBrokerRow(){
   try{saveBrokerData();renderBrokerSheet();}
   catch(error){brokerData=before;renderBrokerSheet();showToast("Row add failed: "+error.message);}
 }
-async function deleteBrokerRow(rowIndex = null){
+function deleteBrokerRow(rowIndex = null, options = {}) {
   const r = Number.isInteger(rowIndex) ? rowIndex : getSelectedTradeBookRowIndex("broker");
   if (r === null) {
-    showToast("Select a cell or row first. A whole column selection cannot be deleted as a row.");
+    showToast("Select a cell or row first. A whole-column selection cannot be deleted as a row.");
     return false;
   }
-  if (!Number.isInteger(r) || r < 0 || r >= brokerData.rows.length) {
-    showToast("The selected Broker row is empty or does not exist in saved rows.");
+
+  const visibleRow = $("brokerTableContainer")?.querySelector(`[data-broker-row="${r}"]`);
+  if (!Number.isInteger(r) || r < 0 || !visibleRow) {
+    showToast("The selected Broker row is not visible in the sheet.");
     return false;
   }
-  const confirmed = await confirmTradeBookRowDelete(`Delete Broker row ${r + 1}? This will shift the rows below it up by one.`);
-  if (!confirmed) return false;
+
+  // The native toolbar already confirmed synchronously in its click handler.
+  // Legacy controls still get their own synchronous confirmation here.
+  if (!options.confirmed) {
+    let confirmed = false;
+    try { confirmed = window.confirm(`Delete Broker row ${r + 1}? The rows below it will move up.`); }
+    catch (error) { showToast("Could not open delete confirmation: " + (error?.message || error)); return false; }
+    if (!confirmed) return false;
+  }
 
   const before = deepClone(brokerData);
-  pushBrokerHistory();
   try {
+    pushBrokerHistory();
+
+    // The grid renders virtual blank rows. Materialize the selected row when
+    // necessary so deleting a visible empty row follows the same row-index
+    // semantics as deleting a populated row.
+    while (brokerData.rows.length <= r) {
+      brokerData.rows.push(Array(brokerData.headings.length).fill(""));
+    }
+
     deleteTradeBookRowFromModel(brokerData.rows, brokerData, r);
     saveBrokerData();
     selectedBrokerCell = null;
@@ -7544,7 +7576,7 @@ async function deleteBrokerRow(rowIndex = null){
     renderBrokerSheet();
     showToast(`Broker row ${r + 1} deleted.`);
     return true;
-  } catch(error) {
+  } catch (error) {
     brokerData = before;
     renderBrokerSheet();
     showToast("Row delete failed: " + (error?.message || error));
@@ -8611,117 +8643,86 @@ function sheetRangeBounds(range) {
   return {r1:Math.min(r.start.row,r.end.row),r2:Math.max(r.start.row,r.end.row),c1:Math.min(r.start.column,r.end.column),c2:Math.max(r.start.column,r.end.column)};
 }
 
-// The unified toolbar is moved between these mounts. Use its real DOM location
-// at click time instead of trusting a possibly stale context variable.
+// Resolve the shared toolbar's active sheet from its current DOM mount first;
+// the context dataset is retained as a fallback for older/partially mounted layouts.
 function getActiveTradeBookSheetKind() {
+  // Prefer the toolbar's actual mount point; it is moved between the two sheet
+  // workspaces. The dataset is a fallback for older/partially mounted layouts.
   const host = $("tbOcBrokerControlsHost");
   if (host?.closest("#reportOpenCalcToolbarMount")) return "report";
   if (host?.closest("#brokerOpenCalcToolbarMount")) return "broker";
+  const toolbar = $("tbOcBrokerToolbar");
+  const context = toolbar?.dataset?.sheetContext;
+  if (context === "report" || context === "broker") return context;
+  if (currentSection === "reportsSection") return "report";
+  if (currentSection === "brokerWorkspace") return "broker";
   return tradeBookSheetContext === "report" ? "report" : "broker";
 }
 
 function getSelectedTradeBookRowIndex(kind = getActiveTradeBookSheetKind()) {
   const report = kind === "report";
   const container = $(report ? "reportTableContainer" : "brokerTableContainer");
-  const range = report ? selectedReportRange : selectedBrokerRange;
-  const selectedCell = report ? selectedReportCell : selectedBrokerCell;
-  const rows = report ? getReportRows() : brokerData.rows;
-  const bounds = sheetRangeBounds(range);
-
-  // A full-column selection is not a row selection. Do not silently delete
-  // the first row when the user selected a column header.
-  if (bounds) {
-    const fullColumn = bounds.c1 === bounds.c2 && bounds.r1 === 0 &&
-      rows.length > 1 && bounds.r2 === rows.length - 1;
-    if (fullColumn) return null;
-    if (Number.isInteger(bounds.r1) && bounds.r1 >= 0) return bounds.r1;
-  }
-
-  // Prefer a currently focused/editing cell if selection state was cleared
-  // by a mobile focus transition while the toolbar was tapped.
+  if (!container) return null;
+  // The DOM attributes are kebab-case (data-report-row, data-broker-input),
+  // while dataset properties are camelCase (reportRow, brokerInput). Keep the
+  // two forms separate; interpolating dataset keys into selectors was the bug
+  // that caused both sheet types to lose the selected row.
   const inputKey = report ? "reportInput" : "brokerInput";
-  const activeEditor = container?.querySelector(`.tradebook-cell-editing[data-${inputKey}]`) ||
-    (document.activeElement?.matches?.(`[data-${inputKey}]`) ? document.activeElement : null);
-  const activeKey = activeEditor?.dataset?.[inputKey];
-  if (activeKey) {
-    const row = Number(String(activeKey).split(":")[0]);
-    if (Number.isInteger(row) && row >= 0) return row;
+  const cellKey = report ? "reportCell" : "brokerCell";
+  const rowKey = report ? "reportRow" : "brokerRow";
+  const inputAttr = report ? "data-report-input" : "data-broker-input";
+  const cellAttr = report ? "data-report-cell" : "data-broker-cell";
+  const rowAttr = report ? "data-report-row" : "data-broker-row";
+
+  // While editing, use the editor's explicit row coordinate first. This is
+  // more reliable than stale range state after mobile focus moves to toolbar.
+  const activeEditor = container.querySelector(`.tradebook-cell-editing[${inputAttr}]`) ||
+    (document.activeElement?.matches?.(`[${inputAttr}]`) ? document.activeElement : null);
+  const editorKey = activeEditor?.dataset?.[inputKey];
+  if (editorKey) {
+    const row = Number(String(editorKey).split(":")[0]);
+    if (Number.isInteger(row) && row >= 0 && container.querySelector(`[${rowAttr}="${row}"]`)) return row;
   }
 
-  if (selectedCell) {
-    const row = Number(String(selectedCell).split(":")[0]);
-    if (Number.isInteger(row) && row >= 0) return row;
+  const range = report ? selectedReportRange : selectedBrokerRange;
+  const bounds = sheetRangeBounds(range);
+  if (bounds) {
+    // Column-header selection marks every row number in the selected column.
+    // Detect that full-column range before looking for a selected row marker.
+    const modelRowCount = report ? getReportRows().length : brokerData.rows.length;
+    const isWholeColumn = bounds.c1 === bounds.c2 && bounds.r1 === 0 &&
+      modelRowCount > 1 && bounds.r2 >= modelRowCount - 1;
+    if (isWholeColumn) return null;
   }
 
-  const rowAttribute = report ? "data-report-row" : "data-broker-row";
-  const selectedRowNumber = container?.querySelector(".report-row-number[data-selected-row='true']");
-  const selectedRow = selectedRowNumber?.closest(`tr[${rowAttribute}]`);
+  // A row-number selection is unambiguous and is preferred over an older cell range.
+  const selectedRowNumber = container.querySelector(".report-row-number[data-selected-row='true']");
+  const selectedRow = selectedRowNumber?.closest(`tr[${rowAttr}]`);
   if (selectedRow) {
-    const row = Number(selectedRow.getAttribute(rowAttribute));
+    const row = Number(selectedRow.dataset[rowKey]);
     if (Number.isInteger(row) && row >= 0) return row;
+  }
+
+  if (bounds) {
+    if (Number.isInteger(bounds.r1) && bounds.r1 >= 0 &&
+        container.querySelector(`[${rowAttr}="${bounds.r1}"]`)) return bounds.r1;
+  }
+
+  // A selected cell class is a reliable fallback if the JS selection variable
+  // was lost during a touch/blur transition.
+  const selectedCell = container.querySelector(`[${cellAttr}].report-selected-range, [${cellAttr}].report-selected-cell`);
+  if (selectedCell) {
+    const key = selectedCell.dataset[cellKey];
+    const row = Number(String(key || "").split(":")[0]);
+    if (Number.isInteger(row) && row >= 0 && container.querySelector(`[${rowAttr}="${row}"]`)) return row;
+  }
+
+  const selectedCellKey = report ? selectedReportCell : selectedBrokerCell;
+  if (selectedCellKey) {
+    const row = Number(String(selectedCellKey).split(":")[0]);
+    if (Number.isInteger(row) && row >= 0 && container.querySelector(`[${rowAttr}="${row}"]`)) return row;
   }
   return null;
-}
-
-let tradeBookDeleteConfirmResolver = null;
-function confirmTradeBookRowDelete(message) {
-  const modal = $("confirmModal");
-  const title = $("confirmTitle");
-  const messageNode = $("confirmMessage");
-  const yes = $("confirmYesBtn");
-  const no = $("confirmNoBtn");
-  if (!modal || !title || !messageNode || !yes || !no) {
-    return Promise.resolve(window.confirm(message));
-  }
-
-  // Prevent stacked confirmation dialogs from resolving the wrong delete.
-  if (tradeBookDeleteConfirmResolver) tradeBookDeleteConfirmResolver(false);
-  return new Promise(resolve => {
-    const previous = {
-      title: title.textContent,
-      message: messageNode.textContent,
-      yes: yes.textContent,
-      no: no.textContent,
-      focus: document.activeElement
-    };
-    let settled = false;
-    const finish = accepted => {
-      if (settled) return;
-      settled = true;
-      yes.removeEventListener("click", onYes);
-      no.removeEventListener("click", onNo);
-      modal.removeEventListener("click", onBackdrop);
-      document.removeEventListener("keydown", onKeydown);
-      modal.classList.add("hidden");
-      title.textContent = previous.title;
-      messageNode.textContent = previous.message;
-      yes.textContent = previous.yes;
-      no.textContent = previous.no;
-      modal.removeAttribute("aria-modal");
-      tradeBookDeleteConfirmResolver = null;
-      if (!accepted && previous.focus?.isConnected) {
-        try { previous.focus.focus({preventScroll:true}); } catch (_) { previous.focus.focus?.(); }
-      }
-      resolve(!!accepted);
-    };
-    const onYes = event => { event.preventDefault(); finish(true); };
-    const onNo = event => { event.preventDefault(); finish(false); };
-    const onBackdrop = event => { if (event.target === modal) finish(false); };
-    const onKeydown = event => { if (event.key === "Escape") { event.preventDefault(); finish(false); } };
-
-    tradeBookDeleteConfirmResolver = finish;
-    title.textContent = "Delete Row";
-    messageNode.textContent = message;
-    yes.textContent = "Delete";
-    no.textContent = "Cancel";
-    modal.setAttribute("aria-modal", "true");
-    yes.addEventListener("click", onYes);
-    no.addEventListener("click", onNo);
-    modal.addEventListener("click", onBackdrop);
-    document.addEventListener("keydown", onKeydown);
-    modal.classList.remove("hidden");
-    requestAnimationFrame(() => { try { yes.focus({preventScroll:true}); } catch (_) { yes.focus(); } });
-  });
 }
 
 function remapTradeBookRowMetadataAfterDelete(config, index) {
@@ -9526,30 +9527,38 @@ async function insertReportColumnRightOfSelected() {
   }
 }
 
-async function deleteReportRow(index = null) {
+async function deleteReportRow(index = null, options = {}) {
   const period = currentReportPeriod;
   const targetIndex = Number.isInteger(index) ? index : getSelectedTradeBookRowIndex("report");
-  const rows = getReportRows(period);
-  if (targetIndex === null) {
-    showToast("Select a cell or row first. A whole column selection cannot be deleted as a row.");
-    return false;
-  }
-  if (!Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= rows.length) {
-    showToast("The selected Reports row is empty or does not exist in saved rows.");
+  const container = $("reportTableContainer");
+  const visibleRow = Number.isInteger(targetIndex)
+    ? container?.querySelector(`[data-report-row="${targetIndex}"]`)
+    : null;
+
+  if (targetIndex === null || !Number.isInteger(targetIndex) || targetIndex < 0 || !visibleRow) {
+    showToast("Select a visible report row first. A whole-column selection cannot be deleted as a row.");
     return false;
   }
 
-  const confirmed = await confirmTradeBookRowDelete(`Delete ${period} report row ${targetIndex + 1}? This will shift the rows below it up by one.`);
-  if (!confirmed) return false;
+  // The shared toolbar confirms synchronously in its original click handler.
+  // Legacy Delete Selected Row callers still receive a direct synchronous confirm.
+  if (!options.confirmed) {
+    let confirmed = false;
+    try { confirmed = window.confirm(`Delete ${period} report row ${targetIndex + 1}? The rows below it will move up.`); }
+    catch (error) { showToast("Could not open delete confirmation: " + (error?.message || error)); return false; }
+    if (!confirmed) return false;
+  }
 
-  // Finish pending cell edits before snapshotting/deleting so a delayed
-  // autosave cannot race the row removal in IndexedDB.
+  // Capture the active editor before removing its row, then cancel its delayed
+  // autosave so it cannot race and re-save stale cell values after deletion.
   captureReportInputs();
   clearTimeout(tradeBookSheetCellSaveTimer);
   tradeBookSheetCellSaveTimer = null;
-  pushReportHistory(period);
-  const rowsBefore = deepClone(getReportRows(period));
-  const configBefore = deepClone(getReportConfig(period));
+
+  const rows = getReportRows(period);
+  const config = getReportConfig(period);
+  const rowsBefore = deepClone(rows);
+  const configBefore = deepClone(config);
   const selectionBefore = {
     cell: selectedReportCell,
     column: selectedReportColumn,
@@ -9557,21 +9566,36 @@ async function deleteReportRow(index = null) {
   };
 
   try {
-    deleteTradeBookRowFromModel(getReportRows(period), getReportConfig(period), targetIndex);
-    await saveReportToDatabase();
+    pushReportHistory(period);
+    // Report sheets render a fixed set of virtual rows. Materialize a selected
+    // blank row before deleting it so it follows the same row-index operation.
+    while (rows.length <= targetIndex) rows.push(Array(config.headings.length).fill(""));
+
+    deleteTradeBookRowFromModel(rows, config, targetIndex);
     selectedReportCell = null;
     selectedReportColumn = null;
     selectedReportRange = null;
+
+    // Update the visible sheet immediately; database persistence follows.
+    saveReportsLocally();
     renderReportTable();
+    const status = $("reportOpenCalcStatus");
+    if (status) status.textContent = "Saving deleted row…";
+
+    await saveReportToDatabase();
+    if (status) status.textContent = "Saved on this device";
     showToast(`${period.charAt(0).toUpperCase() + period.slice(1)} report row ${targetIndex + 1} deleted.`);
     return true;
-  } catch(error) {
+  } catch (error) {
     reportData[period] = rowsBefore;
     reportSettings[period] = configBefore;
     selectedReportCell = selectionBefore.cell;
     selectedReportColumn = selectionBefore.column;
     selectedReportRange = selectionBefore.range;
+    saveReportsLocally();
     renderReportTable();
+    const status = $("reportOpenCalcStatus");
+    if (status) status.textContent = "Delete failed — use Save to retry";
     showToast("Row delete failed: " + (error?.message || error));
     return false;
   }
