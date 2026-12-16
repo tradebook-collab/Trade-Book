@@ -7179,11 +7179,26 @@ function setupTradeBookNativeSheetToolbar() {
   byId("tbOcBrokerMergeBtn")?.addEventListener("click", () => mergeRangeIntoModel(tradeBookSheetContext === "report" ? "report" : "broker"));
   byId("tbOcBrokerAddRowBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? addReportRow() : addBrokerRow()));
   byId("tbOcBrokerDeleteRowBtn")?.addEventListener("click", () => {
-    if (tradeBookSheetContext === "report") {
-      const b = sheetRangeBounds(selectedReportRange);
-      if (!b) return showToast("Select a row first.");
-      wrapTask(() => deleteReportRow(b.r1));
-    } else wrapTask(() => deleteBrokerRow());
+    // Keep confirm() inside the original user click. Deferring either delete
+    // routine through wrapTask()/Promise.resolve().then() can cause Android
+    // browsers to suppress the confirmation dialog, making Delete Row appear
+    // unresponsive even though the handler ran.
+    try {
+      if (tradeBookSheetContext === "report") {
+        const rowIndex = getSelectedTradeBookRowIndex("report");
+        if (rowIndex === null) return showToast("Select a row first.");
+        const deletion = deleteReportRow(rowIndex);
+        if (deletion && typeof deletion.catch === "function") {
+          deletion.catch(error => showToast("Row delete failed: " + (error?.message || error)));
+        }
+      } else {
+        const rowIndex = getSelectedTradeBookRowIndex("broker");
+        if (rowIndex === null) return showToast("Select a row first.");
+        deleteBrokerRow(rowIndex);
+      }
+    } catch (error) {
+      showToast("Row delete failed: " + (error?.message || error));
+    }
   });
   byId("tbOcBrokerAddColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? addReportColumn() : addBrokerColumn()));
   byId("tbOcBrokerDeleteColumnBtn")?.addEventListener("click", () => wrapTask(() => tradeBookSheetContext === "report" ? deleteReportColumn() : deleteBrokerColumn()));
@@ -7358,6 +7373,17 @@ function renderBrokerSheet(){
   }
 }
 
+function getSelectedTradeBookRowIndex(kind = tradeBookSheetContext) {
+  const report = kind === "report";
+  const range = report ? selectedReportRange : selectedBrokerRange;
+  const bounds = sheetRangeBounds(range);
+  if (bounds && Number.isInteger(bounds.r1) && bounds.r1 >= 0) return bounds.r1;
+  const selected = report ? selectedReportCell : selectedBrokerCell;
+  if (!selected) return null;
+  const row = Number(String(selected).split(":")[0]);
+  return Number.isInteger(row) && row >= 0 ? row : null;
+}
+
 function brokerSelectedCells(){
   const b = sheetRangeBounds(selectedBrokerRange);
   if(b){
@@ -7514,31 +7540,45 @@ function addBrokerRow(){
   try{saveBrokerData();renderBrokerSheet();}
   catch(error){brokerData=before;renderBrokerSheet();showToast("Row add failed: "+error.message);}
 }
-function deleteBrokerRow(){
-  if(!selectedBrokerCell){showToast("Select a cell in the row first.");return;}
-  const r=Number(selectedBrokerCell.split(":")[0]);
-  if(!Number.isInteger(r)||r<0||r>=brokerData.rows.length)return;
-  if(!confirm(`Delete transaction row ${r+1}?`))return;
+function deleteBrokerRow(rowIndex = null){
+  const r = Number.isInteger(rowIndex) ? rowIndex : getSelectedTradeBookRowIndex("broker");
+  if (r === null) { showToast("Select a row first."); return; }
+  if (!Number.isInteger(r) || r < 0 || r >= brokerData.rows.length) {
+    showToast("Select an existing row to delete.");
+    return;
+  }
+  // confirm() must run synchronously from the button's click handler.
+  if (!confirm(`Delete transaction row ${r+1}?`)) return;
+  const before = deepClone(brokerData);
   pushBrokerHistory();
-  const before=deepClone(brokerData);
   brokerData.rows.splice(r,1);
-  const cells={};
-  Object.entries(brokerData.cells||{}).forEach(([key,value])=>{
-    const [row,col]=key.split(":").map(Number);
-    if(row<r)cells[key]=value;
-    else if(row>r)cells[(row-1)+":"+col]=value;
+  const cells = {};
+  Object.entries(brokerData.cells || {}).forEach(([key,value]) => {
+    const [row,col] = key.split(":").map(Number);
+    if (row < r) cells[key] = value;
+    else if (row > r) cells[(row - 1) + ":" + col] = value;
   });
-  brokerData.cells=cells;
-  const heights={};
-  Object.entries(brokerData.rowHeights||{}).forEach(([key,value])=>{
-    const row=Number(key);
-    if(row<r)heights[row]=value;
-    else if(row>r)heights[row-1]=value;
+  brokerData.cells = cells;
+  const heights = {};
+  Object.entries(brokerData.rowHeights || {}).forEach(([key,value]) => {
+    const row = Number(key);
+    if (row < r) heights[row] = value;
+    else if (row > r) heights[row - 1] = value;
   });
-  brokerData.rowHeights=heights;
+  brokerData.rowHeights = heights;
   remapReportMergesForRowDelete(brokerData,r);
-  try{saveBrokerData();selectedBrokerCell=null;selectedBrokerRange=null;renderBrokerSheet();}
-  catch(error){brokerData=before;renderBrokerSheet();showToast("Row delete failed: "+error.message);}
+  try {
+    saveBrokerData();
+    selectedBrokerCell = null;
+    selectedBrokerRange = null;
+    selectedBrokerColumn = null;
+    renderBrokerSheet();
+    showToast("Row deleted.");
+  } catch (error) {
+    brokerData = before;
+    renderBrokerSheet();
+    showToast("Row delete failed: " + error.message);
+  }
 }
 function addBrokerColumn(){
   const name=prompt("Enter new column heading:");
@@ -9375,18 +9415,27 @@ async function insertReportColumnRightOfSelected() {
 }
 
 async function deleteReportRow(index) {
-  if (!Number.isInteger(index) || index < 0 || index >= getReportRows().length) return;
+  if (!Number.isInteger(index) || index < 0 || index >= getReportRows().length) {
+    showToast("Select an existing report row to delete.");
+    return;
+  }
+  // confirm() must be invoked before the first await and directly from the
+  // user's click handler. The native toolbar calls this function directly.
   if (!confirm("Delete report row " + (index + 1) + "?")) return;
   captureReportInputs();
   pushReportHistory(currentReportPeriod);
   const period = currentReportPeriod;
   const rowsBefore = deepClone(getReportRows(period));
   const configBefore = deepClone(getReportConfig(period));
+  const selectionBefore = {
+    cell: selectedReportCell,
+    column: selectedReportColumn,
+    range: deepClone(selectedReportRange)
+  };
   getReportRows(period).splice(index,1);
 
   const config = getReportConfig(period);
   const newCells = {};
-
   Object.entries(config.cells).forEach(([key,value]) => {
     const [row,column] = key.split(":").map(Number);
     if (row < index) newCells[key] = value;
@@ -9405,10 +9454,19 @@ async function deleteReportRow(index) {
 
   try {
     await saveReportToDatabase();
+    // Clear the deleted row's selection so a second click cannot accidentally
+    // delete the next row that moved into the same row number.
+    selectedReportCell = null;
+    selectedReportColumn = null;
+    selectedReportRange = null;
     renderReportTable();
+    showToast("Report row deleted.");
   } catch(error) {
     reportData[period] = rowsBefore;
     reportSettings[period] = configBefore;
+    selectedReportCell = selectionBefore.cell;
+    selectedReportColumn = selectionBefore.column;
+    selectedReportRange = selectionBefore.range;
     renderReportTable();
     showToast("Row delete failed: " + error.message);
   }
