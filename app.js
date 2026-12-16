@@ -7191,11 +7191,15 @@ function setupTradeBookNativeSheetToolbar() {
       showToast("Select a cell or row first. A whole-column selection cannot be deleted as a row.");
       return;
     }
-    const storedRowCount = kind === "report"
-      ? getReportRows(currentReportPeriod).length
-      : (Array.isArray(brokerData?.rows) ? brokerData.rows.length : 0);
-    if (rowIndex < 0 || rowIndex >= storedRowCount) {
-      showToast("The selected row is an empty sheet row; there is no saved row to delete.");
+    const visibleRowCount = kind === "report"
+      ? (Number.isInteger(getReportConfig(currentReportPeriod).sheetRowCount)
+          ? getReportConfig(currentReportPeriod).sheetRowCount
+          : Math.max(30, getReportRows(currentReportPeriod).length + 10))
+      : (Number.isInteger(brokerData?.sheetRowCount)
+          ? brokerData.sheetRowCount
+          : Math.max(30, (Array.isArray(brokerData?.rows) ? brokerData.rows.length : 0) + 10));
+    if (rowIndex < 0 || rowIndex >= visibleRowCount) {
+      showToast("Select a visible sheet row first.");
       return;
     }
     const message = kind === "report"
@@ -7362,7 +7366,9 @@ function renderBrokerSheetCore(){
   const c=$("brokerTableContainer"); if(!c)return;
   const h=brokerData.headings; brokerData.merges=Array.isArray(brokerData.merges)?brokerData.merges:[];
   const header=h.map((heading,col)=>`<th data-broker-select-column="${col}" style="width:${Number(brokerData.widths[col])||120}px"><div class="sheet-col-letter">${brokerColumnName(col)}</div><div class="report-header-content"><input class="report-heading-input" data-broker-heading="${col}" value="${safeText(heading)}" aria-label="Column heading ${col+1}"></div><span class="report-resize-handle" data-broker-resize-column="${col}"></span></th>`).join("");
-  const visibleRows=Math.max(30,brokerData.rows.length+10);
+  if (!Number.isInteger(brokerData.sheetRowCount) || brokerData.sheetRowCount < 1) brokerData.sheetRowCount = Math.max(30, brokerData.rows.length + 10);
+  brokerData.sheetRowCount = Math.max(brokerData.sheetRowCount, brokerData.rows.length);
+  const visibleRows=brokerData.sheetRowCount;
   const body=Array.from({length:visibleRows},(_,r)=>{const row=brokerData.rows[r]||Array(h.length).fill("");const height=Number(brokerData.rowHeights[r])||40;const cells=[];for(let col=0;col<h.length;col++){const merge=findMergeAt(brokerData.merges,r,col);if(merge&&(r!==merge.r1||col!==merge.c1))continue;const key=r+":"+col;const merged={...brokerData.defaultStyle,...(brokerData.columnStyles[col]||{}),...(brokerData.cells[key]||{})};const css=brokerStyle(merged);const colspan=merge?merge.c2-merge.c1+1:1;const rowspan=merge?merge.r2-merge.r1+1:1;cells.push(`<td colspan="${colspan}" rowspan="${rowspan}" data-broker-cell="${key}" style="${css};height:${height}px"><textarea readonly class="report-cell-input broker-cell-input" data-broker-input="${key}" aria-label="${safeText(h[col])} row ${r+1}" style="${css}">${safeText(tradeBookDisplayCell("broker",r,col))}</textarea></td>`);}return `<tr data-broker-row="${r}" style="height:${height}px"><td class="report-row-number"><span>${r+1}</span><span class="report-row-resize" data-broker-resize-row="${r}"></span></td>${cells.join("")}</tr>`}).join("");
   c.innerHTML=`<table class="report-table broker-sheet"><thead><tr><th class="report-row-number sheet-corner">#</th>${header}</tr></thead><tbody>${body}</tbody></table>`;
   attachBrokerEvents(); updateMergeButtonState("broker");
@@ -7539,56 +7545,40 @@ function addBrokerRow(){
   const before=deepClone(brokerData);
   pushBrokerHistory();
   brokerData.rows.push(Array(brokerData.headings.length).fill(""));
+  brokerData.sheetRowCount = Math.max(Number(brokerData.sheetRowCount) || 30, brokerData.rows.length);
   try{saveBrokerData();renderBrokerSheet();}
   catch(error){brokerData=before;renderBrokerSheet();showToast("Row add failed: "+error.message);}
 }
 function deleteBrokerRow(rowIndex = null, options = {}) {
   const r = Number.isInteger(rowIndex) ? rowIndex : getSelectedTradeBookRowIndex("broker");
-  if (r === null) {
-    showToast("Select a cell or row first. A whole-column selection cannot be deleted as a row.");
-    return false;
-  }
-  if (!Array.isArray(brokerData?.rows) || !Number.isInteger(r) || r < 0 || r >= brokerData.rows.length) {
-    showToast("The selected Broker row is empty and has no saved row to delete.");
-    return false;
-  }
-
+  if (r === null) { showToast("Select a cell or row first. A whole-column selection cannot be deleted as a row."); return false; }
+  const visibleCount = Number.isInteger(brokerData?.sheetRowCount) ? brokerData.sheetRowCount : Math.max(30, (Array.isArray(brokerData?.rows) ? brokerData.rows.length : 0) + 10);
+  if (!Number.isInteger(r) || r < 0 || r >= visibleCount) { showToast("Select a visible Broker row first."); return false; }
   const visibleRow = $("brokerTableContainer")?.querySelector(`[data-broker-row="${r}"]`);
-  if (!visibleRow) {
-    showToast("The selected Broker row is not visible in the sheet.");
-    return false;
-  }
-
-  // The shared toolbar confirms synchronously in its original button click.
-  // Keep a direct confirmation for other existing callers.
+  if (!visibleRow) { showToast("The selected Broker row is not visible in the sheet."); return false; }
   if (!options.confirmed) {
     let confirmed = false;
     try { confirmed = window.confirm(`Delete Broker row ${r + 1}? The rows below it will move up.`); }
     catch (error) { showToast("Could not open delete confirmation: " + (error?.message || error)); return false; }
     if (!confirmed) return false;
   }
-
   const before = deepClone(brokerData);
   try {
     pushBrokerHistory();
-    // This must be a true delete from the saved model. Never append virtual
-    // display rows here: the sheet renderer intentionally shows blank rows
-    // beyond brokerData.rows.length for spreadsheet-like editing.
     const previousLength = brokerData.rows.length;
-    deleteTradeBookRowFromModel(brokerData.rows, brokerData, r);
-    if (brokerData.rows.length !== previousLength - 1) {
-      throw new Error("The selected Broker row was not removed from the saved model.");
-    }
+    const previousVisibleCount = Math.max(visibleCount, previousLength);
+    if (r < brokerData.rows.length) deleteTradeBookRowFromModel(brokerData.rows, brokerData, r);
+    else remapTradeBookRowMetadataAfterDelete(brokerData, r);
+    brokerData.sheetRowCount = Math.max(1, previousVisibleCount - 1);
+    if (brokerData.rows.length > brokerData.sheetRowCount) brokerData.sheetRowCount = brokerData.rows.length;
+    if (brokerData.rows.length !== previousLength - (r < previousLength ? 1 : 0)) throw new Error("The selected Broker row was not removed correctly.");
     saveBrokerData();
-    selectedBrokerCell = null;
-    selectedBrokerRange = null;
-    selectedBrokerColumn = null;
+    selectedBrokerCell = null; selectedBrokerRange = null; selectedBrokerColumn = null;
     renderBrokerSheet();
     showToast(`Broker row ${r + 1} deleted.`);
     return true;
   } catch (error) {
-    brokerData = before;
-    renderBrokerSheet();
+    brokerData = before; renderBrokerSheet();
     showToast("Row delete failed: " + (error?.message || error));
     return false;
   }
@@ -7726,7 +7716,7 @@ function bindTradeBookCellEditing(input, kind) {
 }
 
 function attachBrokerEvents(){
-  document.querySelectorAll("[data-broker-input]").forEach(input=>{bindTradeBookCellEditing(input,"broker");input.addEventListener("focus",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);updateBrokerRangeSelection({start:{row:r,column:c},end:{row:r,column:c}},false);requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));});input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.rows[r][c]=input.value;saveBrokerData();const status=$("brokerOpenCalcStatus");if(status)status.textContent="Saved on this device";syncTradeBookFormulaBar("broker");});input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(108);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});});
+  document.querySelectorAll("[data-broker-input]").forEach(input=>{bindTradeBookCellEditing(input,"broker");input.addEventListener("focus",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);updateBrokerRangeSelection({start:{row:r,column:c},end:{row:r,column:c}},false);requestAnimationFrame(()=>renderSheetSelectionHandles("broker"));});input.addEventListener("input",()=>{const [r,c]=input.dataset.brokerInput.split(":").map(Number);while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));brokerData.sheetRowCount=Math.max(Number(brokerData.sheetRowCount)||30,r+1);brokerData.rows[r][c]=input.value;saveBrokerData();const status=$("brokerOpenCalcStatus");if(status)status.textContent="Saved on this device";syncTradeBookFormulaBar("broker");});input.addEventListener("paste",e=>{const t=e.clipboardData?.getData("text/plain")||"";if(!t.includes("\t")&&!t.includes("\n"))return;e.preventDefault();pushBrokerHistory();const [sr,sc]=input.dataset.brokerInput.split(":").map(Number);t.replace(/\r/g,"").split("\n").forEach((line,ro)=>line.split("\t").forEach((v,co)=>{const r=sr+ro,c=sc+co;while(brokerData.rows.length<=r)brokerData.rows.push(Array(brokerData.headings.length).fill(""));while(brokerData.headings.length<=c){const newCol=brokerData.headings.length;brokerData.headings.push("New Column");brokerData.widths.push(108);brokerData.columnStyles[newCol]=getBrokerInheritanceStyle();}while(brokerData.rows[r].length<=c)brokerData.rows[r].push("");brokerData.rows[r][c]=v;}));saveBrokerData();renderBrokerSheet();});});
   document.querySelectorAll("[data-broker-cell]").forEach(cell=>cell.addEventListener("click",e=>{if(e.target.closest("textarea,input,button"))return;const [row,col]=cell.dataset.brokerCell.split(":").map(Number);if(e.shiftKey&&selectedBrokerCell){const [sr,sc]=selectedBrokerCell.split(":").map(Number);updateBrokerRangeSelection({start:{row:sr,column:sc},end:{row:row,column:col}});}else updateBrokerRangeSelection({start:{row:row,column:col},end:{row:row,column:col}});requestAnimationFrame(()=>syncBrokerToolbarToSelection());}));
   document.querySelectorAll("[data-broker-row]").forEach(rowEl=>rowEl.querySelector(".report-row-number")?.addEventListener("click",()=>{const row=Number(rowEl.dataset.brokerRow);if(!Number.isFinite(row))return;updateBrokerRangeSelection({start:{row:row,column:0},end:{row:row,column:Math.max(0,brokerData.headings.length-1)}});showToast("Row selected.");}));
   document.querySelectorAll("[data-broker-select-column]").forEach(h=>h.addEventListener("click",e=>{
@@ -9164,7 +9154,9 @@ function renderReportTableCore() {
       <div class="report-header-content"><input class="report-heading-input" data-report-heading="${column}" value="${safeText(heading)}" aria-label="Column heading ${column+1}"></div>
       <span class="report-resize-handle" data-resize-column="${column}"></span>
     </th>`).join("");
-  const visibleRows = Math.max(30, rows.length + 10);
+  if (!Number.isInteger(config.sheetRowCount) || config.sheetRowCount < 1) config.sheetRowCount = Math.max(30, rows.length + 10);
+  config.sheetRowCount = Math.max(config.sheetRowCount, rows.length);
+  const visibleRows = config.sheetRowCount;
   const bodyHTML = Array.from({length:visibleRows},(_,rowIndex) => {
     const row = rows[rowIndex] || Array(count).fill("");
     const height = numberValue(config.rowHeights[rowIndex]) || 40;
@@ -9386,6 +9378,7 @@ function saveReportCell(rowIndex,column,value) {
   while (rows.length <= rowIndex) rows.push(Array(config.headings.length).fill(""));
   while (rows[rowIndex].length < config.headings.length) rows[rowIndex].push("");
   rows[rowIndex][column] = value;
+  config.sheetRowCount = Math.max(Number(config.sheetRowCount) || 30, rowIndex + 1);
   clearTimeout(tradeBookSheetCellSaveTimer);
   tradeBookSheetCellSaveTimer = setTimeout(() => {
     saveReportToDatabase().then(() => {
@@ -9541,78 +9534,50 @@ async function deleteReportRow(index = null, options = {}) {
   const period = currentReportPeriod;
   const targetIndex = Number.isInteger(index) ? index : getSelectedTradeBookRowIndex("report");
   const container = $("reportTableContainer");
-  const visibleRow = Number.isInteger(targetIndex)
-    ? container?.querySelector(`[data-report-row="${targetIndex}"]`)
-    : null;
+  const visibleRow = Number.isInteger(targetIndex) ? container?.querySelector(`[data-report-row="${targetIndex}"]`) : null;
   const initialRows = getReportRows(period);
-
-  if (targetIndex === null || !Number.isInteger(targetIndex) || targetIndex < 0 ||
-      targetIndex >= initialRows.length || !visibleRow) {
-    showToast("Select an existing saved report row. Blank rows outside the saved data cannot be deleted.");
+  const initialConfig = getReportConfig(period);
+  const visibleCount = Number.isInteger(initialConfig.sheetRowCount) ? initialConfig.sheetRowCount : Math.max(30, initialRows.length + 10);
+  if (targetIndex === null || !Number.isInteger(targetIndex) || targetIndex < 0 || targetIndex >= visibleCount || !visibleRow) {
+    showToast("Select a visible report row first.");
     return false;
   }
-
-  // The shared toolbar confirms synchronously in its original button click.
-  // Legacy callers retain their direct confirmation behavior.
   if (!options.confirmed) {
     let confirmed = false;
     try { confirmed = window.confirm(`Delete ${period} report row ${targetIndex + 1}? The rows below it will move up.`); }
     catch (error) { showToast("Could not open delete confirmation: " + (error?.message || error)); return false; }
     if (!confirmed) return false;
   }
-
-  // Capture the current cell editor, then stop its delayed autosave before
-  // mutating the report row array.
   captureReportInputs();
   clearTimeout(tradeBookSheetCellSaveTimer);
   tradeBookSheetCellSaveTimer = null;
-
   const rows = getReportRows(period);
   const config = getReportConfig(period);
-  // Recheck after capturing pending editor values. Do not pad rows to reach
-  // the selected index: that was the bug which made Delete add blank rows.
-  if (!Array.isArray(rows) || targetIndex >= rows.length) {
-    showToast("The selected report row no longer exists in saved data.");
-    return false;
-  }
-
   const rowsBefore = deepClone(rows);
   const configBefore = deepClone(config);
-  const selectionBefore = {
-    cell: selectedReportCell,
-    column: selectedReportColumn,
-    range: deepClone(selectedReportRange)
-  };
-
+  const selectionBefore = {cell:selectedReportCell,column:selectedReportColumn,range:deepClone(selectedReportRange)};
   try {
     pushReportHistory(period);
     const previousLength = rows.length;
-    deleteTradeBookRowFromModel(rows, config, targetIndex);
-    if (rows.length !== previousLength - 1) {
-      throw new Error("The selected report row was not removed from the saved model.");
-    }
-
-    selectedReportCell = null;
-    selectedReportColumn = null;
-    selectedReportRange = null;
-
+    const previousVisibleCount = Math.max(visibleCount, previousLength);
+    if (targetIndex < rows.length) deleteTradeBookRowFromModel(rows, config, targetIndex);
+    else remapTradeBookRowMetadataAfterDelete(config, targetIndex);
+    config.sheetRowCount = Math.max(1, previousVisibleCount - 1);
+    if (rows.length > config.sheetRowCount) config.sheetRowCount = rows.length;
+    if (rows.length !== previousLength - (targetIndex < previousLength ? 1 : 0)) throw new Error("The selected report row was not removed correctly.");
+    selectedReportCell = null; selectedReportColumn = null; selectedReportRange = null;
     saveReportsLocally();
     renderReportTable();
     const status = $("reportOpenCalcStatus");
     if (status) status.textContent = "Saving deleted row…";
-
     await saveReportToDatabase();
     if (status) status.textContent = "Saved on this device";
     showToast(`${period.charAt(0).toUpperCase() + period.slice(1)} report row ${targetIndex + 1} deleted.`);
     return true;
   } catch (error) {
-    reportData[period] = rowsBefore;
-    reportSettings[period] = configBefore;
-    selectedReportCell = selectionBefore.cell;
-    selectedReportColumn = selectionBefore.column;
-    selectedReportRange = selectionBefore.range;
-    saveReportsLocally();
-    renderReportTable();
+    reportData[period] = rowsBefore; reportSettings[period] = configBefore;
+    selectedReportCell = selectionBefore.cell; selectedReportColumn = selectionBefore.column; selectedReportRange = selectionBefore.range;
+    saveReportsLocally(); renderReportTable();
     const status = $("reportOpenCalcStatus");
     if (status) status.textContent = "Delete failed — use Save to retry";
     showToast("Row delete failed: " + (error?.message || error));
