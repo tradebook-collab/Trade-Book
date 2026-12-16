@@ -3457,7 +3457,7 @@ function createStandardInput(field) {
   if (field.key === "tradeDate") input.required = true;
   if (field.key === "exitDate" && currentMode !== "intraday") input.required = true;
   if (field.key === "stockName") input.required = true;
-  if (field.key === "leverage" && !input.value) input.value = "1";
+  // Leverage is optional: leave it blank so the user enters the actual value.
   // Charge inputs intentionally start empty. Empty means zero for calculations,
   // but the user can type a charge directly without first deleting a visible 0.
   if (["buyCharge","extraBuyCharge","sellCharge","extraSellCharge"].includes(field.key)) input.value = "";
@@ -4224,7 +4224,7 @@ function resetForm() {
   currentAttachments = [];
 
   if ($("tradeId")) $("tradeId").value = "";
-  if ($("leverage")) $("leverage").value = "1";
+  if ($("leverage")) $("leverage").value = "";
 
   ["buyCharge","extraBuyCharge","sellCharge","extraSellCharge"].forEach(id => {
     if ($(id)) $(id).value = "";
