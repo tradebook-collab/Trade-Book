@@ -7191,6 +7191,13 @@ function setupTradeBookNativeSheetToolbar() {
       showToast("Select a cell or row first. A whole-column selection cannot be deleted as a row.");
       return;
     }
+    const storedRowCount = kind === "report"
+      ? getReportRows(currentReportPeriod).length
+      : (Array.isArray(brokerData?.rows) ? brokerData.rows.length : 0);
+    if (rowIndex < 0 || rowIndex >= storedRowCount) {
+      showToast("The selected row is an empty sheet row; there is no saved row to delete.");
+      return;
+    }
     const message = kind === "report"
       ? `Delete ${currentReportPeriod} report row ${rowIndex + 1}? The rows below it will move up.`
       : `Delete Broker row ${rowIndex + 1}? The rows below it will move up.`;
@@ -7541,15 +7548,19 @@ function deleteBrokerRow(rowIndex = null, options = {}) {
     showToast("Select a cell or row first. A whole-column selection cannot be deleted as a row.");
     return false;
   }
+  if (!Array.isArray(brokerData?.rows) || !Number.isInteger(r) || r < 0 || r >= brokerData.rows.length) {
+    showToast("The selected Broker row is empty and has no saved row to delete.");
+    return false;
+  }
 
   const visibleRow = $("brokerTableContainer")?.querySelector(`[data-broker-row="${r}"]`);
-  if (!Number.isInteger(r) || r < 0 || !visibleRow) {
+  if (!visibleRow) {
     showToast("The selected Broker row is not visible in the sheet.");
     return false;
   }
 
-  // The native toolbar already confirmed synchronously in its click handler.
-  // Legacy controls still get their own synchronous confirmation here.
+  // The shared toolbar confirms synchronously in its original button click.
+  // Keep a direct confirmation for other existing callers.
   if (!options.confirmed) {
     let confirmed = false;
     try { confirmed = window.confirm(`Delete Broker row ${r + 1}? The rows below it will move up.`); }
@@ -7560,15 +7571,14 @@ function deleteBrokerRow(rowIndex = null, options = {}) {
   const before = deepClone(brokerData);
   try {
     pushBrokerHistory();
-
-    // The grid renders virtual blank rows. Materialize the selected row when
-    // necessary so deleting a visible empty row follows the same row-index
-    // semantics as deleting a populated row.
-    while (brokerData.rows.length <= r) {
-      brokerData.rows.push(Array(brokerData.headings.length).fill(""));
-    }
-
+    // This must be a true delete from the saved model. Never append virtual
+    // display rows here: the sheet renderer intentionally shows blank rows
+    // beyond brokerData.rows.length for spreadsheet-like editing.
+    const previousLength = brokerData.rows.length;
     deleteTradeBookRowFromModel(brokerData.rows, brokerData, r);
+    if (brokerData.rows.length !== previousLength - 1) {
+      throw new Error("The selected Broker row was not removed from the saved model.");
+    }
     saveBrokerData();
     selectedBrokerCell = null;
     selectedBrokerRange = null;
@@ -9534,14 +9544,16 @@ async function deleteReportRow(index = null, options = {}) {
   const visibleRow = Number.isInteger(targetIndex)
     ? container?.querySelector(`[data-report-row="${targetIndex}"]`)
     : null;
+  const initialRows = getReportRows(period);
 
-  if (targetIndex === null || !Number.isInteger(targetIndex) || targetIndex < 0 || !visibleRow) {
-    showToast("Select a visible report row first. A whole-column selection cannot be deleted as a row.");
+  if (targetIndex === null || !Number.isInteger(targetIndex) || targetIndex < 0 ||
+      targetIndex >= initialRows.length || !visibleRow) {
+    showToast("Select an existing saved report row. Blank rows outside the saved data cannot be deleted.");
     return false;
   }
 
-  // The shared toolbar confirms synchronously in its original click handler.
-  // Legacy Delete Selected Row callers still receive a direct synchronous confirm.
+  // The shared toolbar confirms synchronously in its original button click.
+  // Legacy callers retain their direct confirmation behavior.
   if (!options.confirmed) {
     let confirmed = false;
     try { confirmed = window.confirm(`Delete ${period} report row ${targetIndex + 1}? The rows below it will move up.`); }
@@ -9549,14 +9561,21 @@ async function deleteReportRow(index = null, options = {}) {
     if (!confirmed) return false;
   }
 
-  // Capture the active editor before removing its row, then cancel its delayed
-  // autosave so it cannot race and re-save stale cell values after deletion.
+  // Capture the current cell editor, then stop its delayed autosave before
+  // mutating the report row array.
   captureReportInputs();
   clearTimeout(tradeBookSheetCellSaveTimer);
   tradeBookSheetCellSaveTimer = null;
 
   const rows = getReportRows(period);
   const config = getReportConfig(period);
+  // Recheck after capturing pending editor values. Do not pad rows to reach
+  // the selected index: that was the bug which made Delete add blank rows.
+  if (!Array.isArray(rows) || targetIndex >= rows.length) {
+    showToast("The selected report row no longer exists in saved data.");
+    return false;
+  }
+
   const rowsBefore = deepClone(rows);
   const configBefore = deepClone(config);
   const selectionBefore = {
@@ -9567,16 +9586,16 @@ async function deleteReportRow(index = null, options = {}) {
 
   try {
     pushReportHistory(period);
-    // Report sheets render a fixed set of virtual rows. Materialize a selected
-    // blank row before deleting it so it follows the same row-index operation.
-    while (rows.length <= targetIndex) rows.push(Array(config.headings.length).fill(""));
-
+    const previousLength = rows.length;
     deleteTradeBookRowFromModel(rows, config, targetIndex);
+    if (rows.length !== previousLength - 1) {
+      throw new Error("The selected report row was not removed from the saved model.");
+    }
+
     selectedReportCell = null;
     selectedReportColumn = null;
     selectedReportRange = null;
 
-    // Update the visible sheet immediately; database persistence follows.
     saveReportsLocally();
     renderReportTable();
     const status = $("reportOpenCalcStatus");
