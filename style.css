@@ -8828,6 +8828,8 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
 #tbOcBrokerToolbarBundle{
   position:relative;width:100%;box-sizing:border-box;isolation:isolate;
 }
+/* The explicit row-delete confirmation must sit above the mobile floating sheet toolbox. */
+#confirmModal{z-index:10080}
 #tbOcBrokerToolbar.tb-sheet-toolbar,
 #tbOcBrokerSheetActions.tb-sheet-actions{
   display:block!important;width:100%;box-sizing:border-box;margin:9px 0!important;padding:11px!important;

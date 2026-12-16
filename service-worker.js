@@ -100,8 +100,8 @@ try {
 
 
 /* TradeBook PWA Service Worker - Premium PWA & Mobile */
-const CACHE_NAME = "tradebook-pwa-v56-row-delete-gesture-v1";
-const BUILD = "20261216-row-delete-gesture-v1";
+const CACHE_NAME = "tradebook-pwa-v56-20261216-delete-row-recheck-v1";
+const BUILD = "20261216-delete-row-recheck-v1";
 const APP_SHELL = [
   "./",
   "./index.html",
