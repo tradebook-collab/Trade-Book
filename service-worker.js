@@ -100,8 +100,8 @@ try {
 
 
 /* TradeBook PWA Service Worker - Premium PWA & Mobile */
-const CACHE_NAME = "tradebook-pwa-v54-toolbox-keyboard-state-v3";
-const BUILD = "20261216-toolbox-keyboard-state-v3";
+const CACHE_NAME = "tradebook-pwa-v55-toolbox-manual-toggle-v4";
+const BUILD = "20261216-toolbox-manual-toggle-v4";
 const APP_SHELL = [
   "./",
   "./index.html",

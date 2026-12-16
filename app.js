@@ -6961,9 +6961,9 @@ function updateTradeBookToolboxButtonState() {
   const button = $("tbOcBrokerToolboxBtn");
   if (!button) return;
   const manuallyOpen = document.body.classList.contains("tradebook-toolbox-open");
-  const keyboardOpen = document.body.classList.contains("tradebook-keyboard-visible") &&
-    !document.body.classList.contains("tradebook-toolbox-dismissed");
-  button.setAttribute("aria-pressed", String(manuallyOpen || keyboardOpen));
+  const paletteOpen = document.body.classList.contains("tradebook-palette-open");
+  // Keyboard visibility alone must never turn the Toolbox button on.
+  button.setAttribute("aria-pressed", String(manuallyOpen || paletteOpen));
 }
 
 // Start the dock at the moment a spreadsheet cell enters edit mode. This avoids
@@ -6976,7 +6976,9 @@ function beginTradeBookKeyboardDockSession() {
   tradeBookIdleLayoutViewportHeight = layoutHeight;
   tradeBookKeyboardDockSessionActive = true;
   tradeBookKeyboardWasDetected = false;
-  document.body.classList.remove("tradebook-toolbox-open", "tradebook-toolbox-dismissed");
+  // Preserve an explicit Toolbox choice made before editing. Merely entering
+  // cell-edit mode / opening the keyboard must not open the Toolbox.
+  document.body.classList.remove("tradebook-toolbox-dismissed");
   document.body.classList.add("tradebook-keyboard-visible");
   updateTradeBookToolboxButtonState();
 }
@@ -7019,7 +7021,9 @@ function syncTradeBookKeyboardDockPosition() {
     // This handles Android Back even when the cell input retains focus.
     tradeBookKeyboardWasDetected = false;
     tradeBookKeyboardDockSessionActive = false;
-    body.classList.remove("tradebook-keyboard-visible", "tradebook-toolbox-dismissed", "tradebook-toolbox-open");
+    // Keyboard closed: keep any manually opened Toolbox visible; its fixed
+    // dock naturally returns to the bottom of the sheet.
+    body.classList.remove("tradebook-keyboard-visible", "tradebook-toolbox-dismissed");
   } else if (tradeBookKeyboardDockSessionActive) {
     // Keep the dock available while the keyboard is opening. A delayed IME
     // viewport event will confirm it; the first focus event must not hide it.
@@ -7205,19 +7209,12 @@ function setupTradeBookNativeSheetToolbar() {
     event.preventDefault();
     event.stopPropagation();
     const body = document.body;
-    const keyboardVisible = body.classList.contains("tradebook-keyboard-visible");
     if (body.classList.contains("tradebook-palette-open")) closeTradeBookColorPalette();
 
-    if (keyboardVisible && body.classList.contains("tradebook-cell-edit-active")) {
-      // While the keyboard is up, the first tap hides the auto dock and the
-      // second tap restores it without dismissing the keyboard.
-      body.classList.toggle("tradebook-toolbox-dismissed");
-      body.classList.remove("tradebook-toolbox-open");
-    } else {
-      // With the keyboard closed, this is a normal manual show/hide toggle.
-      body.classList.remove("tradebook-toolbox-dismissed");
-      body.classList.toggle("tradebook-toolbox-open");
-    }
+    // The same explicit on/off toggle works with or without the keyboard.
+    // Keyboard state only changes the dock position, never its visibility.
+    body.classList.remove("tradebook-toolbox-dismissed");
+    body.classList.toggle("tradebook-toolbox-open");
     updateTradeBookToolboxButtonState();
   });
   document.addEventListener("click", event => {

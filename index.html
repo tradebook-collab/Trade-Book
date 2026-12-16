@@ -43,7 +43,7 @@
       }
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=20261216-toolbox-keyboard-state-v3">
+  <link rel="stylesheet" href="style.css?v=20261216-toolbox-manual-toggle-v4">
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-app-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-auth-compat.js"></script>
   <script src="https://www.gstatic.com/firebasejs/10.14.1/firebase-messaging-compat.js"></script>
@@ -1572,7 +1572,7 @@
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
   <script src="opencalc-tradebook.js?v=20261214-tradebook-native-sheet-v2"></script>
-  <script src="app.js?v=20261216-toolbox-keyboard-state-v3"></script>
+  <script src="app.js?v=20261216-toolbox-manual-toggle-v4"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
@@ -1740,13 +1740,13 @@
   <script>
     // Register the app-scoped service worker after the first page load. The
     // updateViaCache setting prevents a cached worker script from blocking releases.
-    window.__TRADEBOOK_PWA_BUILD__ = "20261216-toolbox-keyboard-state-v3";
+    window.__TRADEBOOK_PWA_BUILD__ = "20261216-toolbox-manual-toggle-v4";
     window.__TRADEBOOK_PWA_REGISTRATION__ = null;
     if ("serviceWorker" in navigator && window.isSecureContext) {
       window.addEventListener("load", async () => {
         try {
           const registration = await navigator.serviceWorker.register(
-            "./service-worker.js?v=20261216-toolbox-keyboard-state-v3",
+            "./service-worker.js?v=20261216-toolbox-manual-toggle-v4",
             { scope: "./", updateViaCache: "none" }
           );
           window.__TRADEBOOK_PWA_REGISTRATION__ = registration;
