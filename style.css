@@ -8912,10 +8912,9 @@ html[data-theme="light"] .api-howto-security-note strong{color:#173d70}
   .tb-sheet-export-btn{min-height:39px;padding:5px 8px;font-size:12px}
   .tb-sheet-export-btn svg{width:20px;height:20px}
   #tbOcBrokerToolbarBundle{display:none;position:fixed;left:7px;right:7px;bottom:env(safe-area-inset-bottom,0px);z-index:10030;width:auto;max-height:min(46vh,390px);overflow:visible}
-  /* Only an explicit Toolbox toggle (or an open colour palette) shows the dock.
-     Keyboard visibility controls position, not automatic display. */
-  body.tradebook-toolbox-open #tbOcBrokerToolbarBundle,
-  body.tradebook-palette-open #tbOcBrokerToolbarBundle{display:block}
+  /* Mobile toolbar visibility is manual only. Keyboard visibility controls
+     positioning in JS; it must never reveal the toolbar by itself. */
+  body.tradebook-toolbox-open #tbOcBrokerToolbarBundle{display:block}
   #tbOcBrokerToolbar.tb-sheet-toolbar,#tbOcBrokerSheetActions.tb-sheet-actions{
     margin:5px 0!important;padding:8px!important;border-radius:19px!important;
     box-shadow:0 -4px 28px rgba(0,190,180,.13),0 0 24px rgba(0,0,0,.45)!important

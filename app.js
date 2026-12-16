@@ -92,10 +92,9 @@ window.TradeBookLoading = (() => {
   let showTimer = null;
   let hideTimer = null;
   let displayed = true;
-  // Backup and App Health Monitor use their own in-page progress/status UI.
-  // Keep both workspaces outside the generic full-screen loading controller.
+  // The Backup workspace has its own inline status/progress UI. Keep all of
+  // its async work outside the generic full-screen loading controller.
   let backupWorkspaceAsyncDepth = 0;
-  let healthMonitorAsyncDepth = 0;
 
   function isBackupWorkspaceVisible() {
     const workspace = document.getElementById("backupWorkspace");
@@ -106,18 +105,6 @@ window.TradeBookLoading = (() => {
     const target = event?.target instanceof Element ? event.target : null;
     return Boolean(target && target.closest(
       '#backupWorkspace, [data-home-mode="backup"], [data-mode="backup"]'
-    ));
-  }
-
-  function isHealthMonitorVisible() {
-    const workspace = document.getElementById("appHealthMonitorWorkspace");
-    return Boolean(workspace && !workspace.classList.contains("hidden"));
-  }
-
-  function isHealthMonitorEvent(event) {
-    const target = event?.target instanceof Element ? event.target : null;
-    return Boolean(target && target.closest(
-      '#appHealthMonitorWorkspace, [data-settings-action="app-health-monitor"]'
     ));
   }
 
@@ -147,8 +134,7 @@ window.TradeBookLoading = (() => {
     if (displayed || showTimer) return;
     showTimer = setTimeout(() => {
       showTimer = null;
-      if (!isBackupWorkspaceVisible() && !isHealthMonitorVisible() &&
-          (initialPending || activeAsyncOperations > 0)) show();
+      if (!isBackupWorkspaceVisible() && (initialPending || activeAsyncOperations > 0)) show();
     }, SHOW_AFTER_MS);
   }
 
@@ -169,11 +155,10 @@ window.TradeBookLoading = (() => {
   // Called at the beginning of a user-initiated action or page transition.
   // After initial startup, it starts a 250ms grace period before showing the overlay.
   function begin() {
-    // Startup navigation is covered by the initial splash. Backup and App
-    // Health Monitor have local progress/status UI, so neither uses the
-    // generic full-screen action loader while entering or working inside.
-    if (initialPending || backupWorkspaceAsyncDepth > 0 || isBackupWorkspaceVisible() ||
-        healthMonitorAsyncDepth > 0 || isHealthMonitorVisible()) return;
+    // Startup navigation is covered by the initial splash. The Backup page
+    // has its own progress/status messages, so it never uses the full-screen
+    // action loader while entering or working inside that page.
+    if (initialPending || backupWorkspaceAsyncDepth > 0 || isBackupWorkspaceVisible()) return;
     recentActionUntil = Math.max(recentActionUntil, Date.now() + RECENT_ACTION_WINDOW_MS);
     scheduleShow();
   }
@@ -190,27 +175,14 @@ window.TradeBookLoading = (() => {
     if (hideTimer) clearTimeout(hideTimer);
     hideTimer = null;
     recentActionUntil = 0;
-    // Any generic operations that began just before entering the page must
-    // not keep a full-screen overlay above its own progress UI.
-    activeAsyncOperations = 0;
-    hide();
-  }
-
-  function suppressForHealthMonitorPage() {
-    if (initialPending || !isHealthMonitorVisible()) return;
-    cancelShowTimer();
-    if (hideTimer) clearTimeout(hideTimer);
-    hideTimer = null;
-    recentActionUntil = 0;
-    // The Health Monitor has an in-page 0–100% progress indicator. Never place
-    // the generic full-screen loading splash over that progress screen.
+    // Any generic operations that began just before entering this page must
+    // not keep a full-screen overlay above the Backup page's own progress UI.
     activeAsyncOperations = 0;
     hide();
   }
 
   function beginAsyncOperation() {
     const shouldTrack = backupWorkspaceAsyncDepth === 0 && !isBackupWorkspaceVisible() &&
-      healthMonitorAsyncDepth === 0 && !isHealthMonitorVisible() &&
       (initialPending || Date.now() <= recentActionUntil);
     if (!shouldTrack) return null;
     activeAsyncOperations += 1;
@@ -257,15 +229,10 @@ window.TradeBookLoading = (() => {
     };
     const invokeListener = (callback, receiver, event) => {
       const suppressBackupLoading = isBackupWorkspaceEvent(event);
-      const suppressHealthMonitorLoading = isHealthMonitorEvent(event);
       if (suppressBackupLoading) backupWorkspaceAsyncDepth += 1;
-      if (suppressHealthMonitorLoading) healthMonitorAsyncDepth += 1;
-      const releaseSuppression = () => {
+      const releaseBackupSuppression = () => {
         if (suppressBackupLoading) {
           backupWorkspaceAsyncDepth = Math.max(0, backupWorkspaceAsyncDepth - 1);
-        }
-        if (suppressHealthMonitorLoading) {
-          healthMonitorAsyncDepth = Math.max(0, healthMonitorAsyncDepth - 1);
         }
       };
 
@@ -273,17 +240,17 @@ window.TradeBookLoading = (() => {
       try {
         result = callback.call(receiver, event);
       } catch (error) {
-        releaseSuppression();
+        releaseBackupSuppression();
         throw error;
       }
 
-      // Keep the relevant local-progress suppression active until the complete
-      // async click/change handler settles, including fetch and IndexedDB work.
-      if (suppressBackupLoading || suppressHealthMonitorLoading) {
+      // Keep suppression active until the complete async click/change handler
+      // settles, including fetches and IndexedDB work performed after awaits.
+      if (suppressBackupLoading) {
         if (result && typeof result.then === "function") {
-          Promise.resolve(result).then(releaseSuppression, releaseSuppression);
+          Promise.resolve(result).then(releaseBackupSuppression, releaseBackupSuppression);
         } else {
-          releaseSuppression();
+          releaseBackupSuppression();
         }
       }
       observeResult(result);
@@ -320,11 +287,10 @@ window.TradeBookLoading = (() => {
     const target = event.target instanceof Element ? event.target : null;
     if (!target || target.closest("#tradebookLoadingScreen")) return;
 
-    // Backup and App Health Monitor use their own local progress/status UI
-    // rather than the generic full-screen loading overlay. Also skip the
-    // navigation controls that open either workspace.
-    if (isBackupWorkspaceEvent(event) || isBackupWorkspaceVisible() ||
-        isHealthMonitorEvent(event) || isHealthMonitorVisible()) return;
+    // The entire Backup workspace (including Connect, Backup, Refresh and
+    // Restore) uses local status/progress UI rather than the full-screen loader.
+    // Also skip the Home/Navigation button that opens the Backup workspace.
+    if (isBackupWorkspaceEvent(event) || isBackupWorkspaceVisible()) return;
 
     if (target.closest('input[type="file"],input[type="color"]')) return;
     const editable = target.closest(
@@ -397,7 +363,6 @@ window.TradeBookLoading = (() => {
     begin,
     finishInitial,
     suppressForBackupPage,
-    suppressForHealthMonitorPage,
     isVisible() { return displayed; }
   };
 })();
@@ -6995,10 +6960,10 @@ let tradeBookKeyboardWasDetected = false;
 function updateTradeBookToolboxButtonState() {
   const button = $("tbOcBrokerToolboxBtn");
   if (!button) return;
+  // The Toolbox button is the only control that decides visibility.
+  // Keyboard state changes the dock position, never its open/closed state.
   const manuallyOpen = document.body.classList.contains("tradebook-toolbox-open");
-  const keyboardOpen = document.body.classList.contains("tradebook-keyboard-visible") &&
-    !document.body.classList.contains("tradebook-toolbox-dismissed");
-  button.setAttribute("aria-pressed", String(manuallyOpen || keyboardOpen));
+  button.setAttribute("aria-pressed", String(manuallyOpen));
 }
 
 // Start the dock at the moment a spreadsheet cell enters edit mode. This avoids
@@ -7011,7 +6976,9 @@ function beginTradeBookKeyboardDockSession() {
   tradeBookIdleLayoutViewportHeight = layoutHeight;
   tradeBookKeyboardDockSessionActive = true;
   tradeBookKeyboardWasDetected = false;
-  document.body.classList.remove("tradebook-toolbox-open", "tradebook-toolbox-dismissed");
+  // Clear only the legacy dismiss flag. Preserve an explicit Toolbox choice;
+  // entering edit mode or opening the keyboard must not open it automatically.
+  document.body.classList.remove("tradebook-toolbox-dismissed");
   document.body.classList.add("tradebook-keyboard-visible");
   updateTradeBookToolboxButtonState();
 }
@@ -7054,7 +7021,9 @@ function syncTradeBookKeyboardDockPosition() {
     // This handles Android Back even when the cell input retains focus.
     tradeBookKeyboardWasDetected = false;
     tradeBookKeyboardDockSessionActive = false;
-    body.classList.remove("tradebook-keyboard-visible", "tradebook-toolbox-dismissed", "tradebook-toolbox-open");
+    // The keyboard is now closed. Keep the user's Toolbox choice so an
+    // explicitly opened toolbar moves back to the sheet's bottom dock.
+    body.classList.remove("tradebook-keyboard-visible", "tradebook-toolbox-dismissed");
   } else if (tradeBookKeyboardDockSessionActive) {
     // Keep the dock available while the keyboard is opening. A delayed IME
     // viewport event will confirm it; the first focus event must not hide it.
@@ -7240,19 +7209,13 @@ function setupTradeBookNativeSheetToolbar() {
     event.preventDefault();
     event.stopPropagation();
     const body = document.body;
-    const keyboardVisible = body.classList.contains("tradebook-keyboard-visible");
     if (body.classList.contains("tradebook-palette-open")) closeTradeBookColorPalette();
 
-    if (keyboardVisible && body.classList.contains("tradebook-cell-edit-active")) {
-      // While the keyboard is up, the first tap hides the auto dock and the
-      // second tap restores it without dismissing the keyboard.
-      body.classList.toggle("tradebook-toolbox-dismissed");
-      body.classList.remove("tradebook-toolbox-open");
-    } else {
-      // With the keyboard closed, this is a normal manual show/hide toggle.
-      body.classList.remove("tradebook-toolbox-dismissed");
-      body.classList.toggle("tradebook-toolbox-open");
-    }
+    // One predictable toggle in every state: ON shows the toolbar, OFF hides it.
+    // CSS/viewport handling places it above the keyboard when present, or at
+    // the bottom of the sheet when the keyboard is closed.
+    body.classList.remove("tradebook-toolbox-dismissed");
+    body.classList.toggle("tradebook-toolbox-open");
     updateTradeBookToolboxButtonState();
   });
   document.addEventListener("click", event => {
@@ -13816,7 +13779,6 @@ function openAppHealthMonitor(){
   if(!workspace) return showToast("App Health Monitor page is not available.");
   setupAppHealthRuntimeListeners();
   workspace.classList.remove("hidden");
-  window.TradeBookLoading?.suppressForHealthMonitorPage();
   showAppHealthPage("home");
 }
 
@@ -13866,13 +13828,11 @@ function appHealthStatusIcon(status){
 function appHealthRenderList(containerId, items, emptyMessage, allowOpen=true){
   const container = $(containerId);
   if(!container) return;
-  // Checks that cannot be run are intentionally omitted from the visible list.
-  const visibleItems = (Array.isArray(items) ? items : []).filter(item=>item.status !== "not-tested");
-  if(!visibleItems.length){
+  if(!items.length){
     container.innerHTML = `<div class="health-empty-state">${safeText(emptyMessage || "No items to show.")}</div>`;
     return;
   }
-  container.innerHTML = visibleItems.map(item => {
+  container.innerHTML = items.map(item => {
     const status = ["pass","error","warning","not-tested","pending"].includes(item.status) ? item.status : "not-tested";
     const open = allowOpen && item.status !== "pending";
     const tag = open ? "button" : "div";
@@ -14223,6 +14183,12 @@ function appHealthBuildDefinitions(){
           throw error;
         }
       }
+    },
+    {
+      id:"brevo-email",label:"Brevo Email Delivery",
+      run:async()=>{
+        return {status:"not-tested",message:"Brevo credentials are held inside the Cloudflare OTP Worker. This check does not send a real OTP email or expose the private API key.",cause:"The current Worker exposes a read-only health endpoint, but no separate read-only Brevo delivery diagnostic endpoint.",fixSteps:["In Cloudflare, open the TradeBook OTP Worker settings.","Confirm the BREVO_API_KEY secret is present and current; do not paste it into the website or a report.","Confirm the sender email is verified in Brevo.","Review the OTP Worker logs or use a separate controlled QA email test when appropriate."]};
+      }
     }
   ];
 }
@@ -14241,39 +14207,23 @@ function evalHealthFunction(name){
   return functions[name] || null;
 }
 
-let appHealthExcludedCheckCount = 0;
-
-function appHealthGetScoreSummary(results){
-  const allResults = Array.isArray(results) ? results : [];
-  const testableResults = allResults.filter(item=>["pass","error","warning"].includes(item.status));
-  const passed = testableResults.filter(item=>item.status==="pass").length;
-  const errors = testableResults.filter(item=>item.status==="error").length;
-  const warnings = testableResults.filter(item=>item.status==="warning").length;
-  const testedCount = testableResults.length;
-  const excludedCount = allResults.length - testedCount;
-  const score = testedCount ? Math.round(passed / testedCount * 100) : 0;
-  const complete = testedCount > 0 && errors === 0 && warnings === 0 && passed === testedCount;
-  return {testableResults,passed,errors,warnings,testedCount,excludedCount,score,complete};
-}
-
 function appHealthRenderResults(){
   const results = appHealthResults;
-  const summary = appHealthGetScoreSummary(results);
-  const {passed,errors,warnings,score,complete,testedCount} = summary;
-  const notTested = appHealthExcludedCheckCount;
+  const passed = results.filter(item=>item.status==="pass").length;
+  const errors = results.filter(item=>item.status==="error").length;
+  const warnings = results.filter(item=>item.status==="warning").length;
+  const notTested = results.filter(item=>item.status==="not-tested").length;
+  const score = results.length ? Math.round(passed / results.length * 100) : 0;
+  const complete = errors === 0 && warnings === 0 && notTested === 0;
 
   $("healthResultHero")?.classList.toggle("health-result-error",!complete);
   if($("healthResultSymbol")) $("healthResultSymbol").textContent = complete ? "✓" : errors ? "!" : "i";
-  if($("healthResultTitle")) $("healthResultTitle").textContent = complete ? "All Testable Checks Passed" : errors ? "Issues Found" : warnings ? "Warnings Found" : "Check Completed";
+  if($("healthResultTitle")) $("healthResultTitle").textContent = complete ? "All Checks Passed" : errors ? "Issues Found" : "Check Completed";
   if($("healthResultMessage")) $("healthResultMessage").textContent = complete
-    ? (notTested
-        ? `All ${testedCount} testable checks passed. ${notTested} check(s) that could not be tested were excluded.`
-        : `Your TradeBook app passed all ${testedCount} available health checks.`)
+    ? "Your TradeBook app passed all available health checks."
     : errors
       ? `${errors} error(s) found. Open Errors to review the issue and how to fix it.`
-      : warnings
-        ? `${warnings} warning(s) found. Open All Checks to review items that need attention.`
-        : "No testable health checks could be completed. No health score is available.";
+      : "Some checks need attention or could not be fully verified. Open All Checks for details.";
   const ring = $("healthScoreRing");
   if(ring){
     ring.style.setProperty("--health-score",`${score * 3.6}deg`);
@@ -14334,9 +14284,7 @@ async function runAppHealthFullCheck(){
     appHealthUpdateProgress(i+1,definitions.length,`Completed ${definition.label}`);
     appHealthRenderList("healthCheckingList",appHealthResults,"Preparing…",false);
   }
-  const scoreSummary = appHealthGetScoreSummary(results);
-  appHealthExcludedCheckCount = scoreSummary.excludedCount;
-  appHealthResults = scoreSummary.testableResults;
+  appHealthResults = results;
   appHealthLastCheckedAt = new Date();
   appHealthRunning = false;
   appHealthRenderResults();
@@ -14353,10 +14301,8 @@ function appHealthDownloadReport(){
     `Checked: ${appHealthLastCheckedAt ? appHealthLastCheckedAt.toISOString() : "Unknown"}`,
     `Health Score: ${$("healthScoreValue")?.textContent || "N/A"}`,
     `Result: ${$("healthResultTitle")?.textContent || "Health Check"}`,
-    `Testable checks shown: ${appHealthResults.length}`,
-    `Checks excluded because they could not be tested: ${appHealthExcludedCheckCount}`,
     "",
-    "CHECK RESULTS (testable checks only)",
+    "CHECK RESULTS",
     ...appHealthResults.map((item,index)=>`${index+1}. ${item.label}: ${appHealthStatusLabel(item.status)}\n   ${item.message}\n   Cause: ${item.cause || "Not applicable"}\n   Fix: ${(item.fixSteps||[]).join(" | ") || "No action required."}`),
     "",
     "Safety: This report contains health-check results only. It does not include trade records, account identifiers, authentication tokens, API keys or passwords."
