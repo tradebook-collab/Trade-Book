@@ -100,8 +100,8 @@ try {
 
 
 /* TradeBook PWA Service Worker - Premium PWA & Mobile */
-const CACHE_NAME = "tradebook-pwa-v57-20261216-empty-row-delete-v5";
-const BUILD = "20261216-empty-row-delete-v5";
+const CACHE_NAME = "tradebook-pwa-v58-20261217-blank-leverage-v1";
+const BUILD = "20261217-blank-leverage-v1";
 const APP_SHELL = [
   "./",
   "./index.html",
