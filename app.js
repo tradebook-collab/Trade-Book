@@ -96,6 +96,16 @@ window.TradeBookLoading = (() => {
   // its async work outside the generic full-screen loading controller.
   let backupWorkspaceAsyncDepth = 0;
 
+  function isAppHealthWorkspaceVisible() {
+    const workspace = document.getElementById("appHealthMonitorWorkspace");
+    return Boolean(workspace && !workspace.classList.contains("hidden"));
+  }
+
+  function isAppHealthWorkspaceEvent(event) {
+    const target = event?.target instanceof Element ? event.target : null;
+    return Boolean(target && target.closest("#appHealthMonitorWorkspace, [data-health-monitor-open]"));
+  }
+
   function isBackupWorkspaceVisible() {
     const workspace = document.getElementById("backupWorkspace");
     return Boolean(workspace && !workspace.classList.contains("hidden"));
@@ -134,7 +144,7 @@ window.TradeBookLoading = (() => {
     if (displayed || showTimer) return;
     showTimer = setTimeout(() => {
       showTimer = null;
-      if (!isBackupWorkspaceVisible() && (initialPending || activeAsyncOperations > 0)) show();
+      if (!isBackupWorkspaceVisible() && !isAppHealthWorkspaceVisible() && (initialPending || activeAsyncOperations > 0)) show();
     }, SHOW_AFTER_MS);
   }
 
@@ -158,7 +168,7 @@ window.TradeBookLoading = (() => {
     // Startup navigation is covered by the initial splash. The Backup page
     // has its own progress/status messages, so it never uses the full-screen
     // action loader while entering or working inside that page.
-    if (initialPending || backupWorkspaceAsyncDepth > 0 || isBackupWorkspaceVisible()) return;
+    if (initialPending || backupWorkspaceAsyncDepth > 0 || isBackupWorkspaceVisible() || isAppHealthWorkspaceVisible()) return;
     recentActionUntil = Math.max(recentActionUntil, Date.now() + RECENT_ACTION_WINDOW_MS);
     scheduleShow();
   }
@@ -182,7 +192,7 @@ window.TradeBookLoading = (() => {
   }
 
   function beginAsyncOperation() {
-    const shouldTrack = backupWorkspaceAsyncDepth === 0 && !isBackupWorkspaceVisible() &&
+    const shouldTrack = backupWorkspaceAsyncDepth === 0 && !isBackupWorkspaceVisible() && !isAppHealthWorkspaceVisible() &&
       (initialPending || Date.now() <= recentActionUntil);
     if (!shouldTrack) return null;
     activeAsyncOperations += 1;
@@ -14347,12 +14357,6 @@ function appHealthBuildDefinitions(){
         }
       }
     },
-    {
-      id:"brevo-email",label:"Brevo Email Delivery",
-      run:async()=>{
-        return {status:"not-tested",message:"Brevo credentials are held inside the Cloudflare OTP Worker. This check does not send a real OTP email or expose the private API key.",cause:"The current Worker exposes a read-only health endpoint, but no separate read-only Brevo delivery diagnostic endpoint.",fixSteps:["In Cloudflare, open the TradeBook OTP Worker settings.","Confirm the BREVO_API_KEY secret is present and current; do not paste it into the website or a report.","Confirm the sender email is verified in Brevo.","Review the OTP Worker logs or use a separate controlled QA email test when appropriate."]};
-      }
-    }
   ];
 }
 
@@ -14375,9 +14379,9 @@ function appHealthRenderResults(){
   const passed = results.filter(item=>item.status==="pass").length;
   const errors = results.filter(item=>item.status==="error").length;
   const warnings = results.filter(item=>item.status==="warning").length;
-  const notTested = results.filter(item=>item.status==="not-tested").length;
-  const score = results.length ? Math.round(passed / results.length * 100) : 0;
-  const complete = errors === 0 && warnings === 0 && notTested === 0;
+  const tested = results.filter(item=>["pass","error","warning"].includes(item.status)).length;
+  const score = tested ? Math.round(passed / tested * 100) : 0;
+  const complete = tested > 0 && errors === 0 && warnings === 0;
 
   $("healthResultHero")?.classList.toggle("health-result-error",!complete);
   if($("healthResultSymbol")) $("healthResultSymbol").textContent = complete ? "✓" : errors ? "!" : "i";
@@ -14394,7 +14398,7 @@ function appHealthRenderResults(){
   }
   if($("healthScoreValue")) $("healthScoreValue").textContent = `${score}%`;
   if($("healthCheckedAt")) $("healthCheckedAt").textContent = appHealthLastCheckedAt ? appHealthLastCheckedAt.toLocaleString() : "Not run yet";
-  if($("healthAllChecksCount")) $("healthAllChecksCount").textContent = `(${results.length})`;
+  if($("healthAllChecksCount")) $("healthAllChecksCount").textContent = `(${tested})`;
   if($("healthErrorsCount")) $("healthErrorsCount").textContent = `(${errors})`;
   $("healthErrorsCount")?.closest("button")?.classList.toggle("health-no-errors",errors===0);
   $("healthErrorsCount")?.closest("button")?.setAttribute("aria-label",`View ${errors} errors`);
@@ -14447,11 +14451,13 @@ async function runAppHealthFullCheck(){
     appHealthUpdateProgress(i+1,definitions.length,`Completed ${definition.label}`);
     appHealthRenderList("healthCheckingList",appHealthResults,"Preparing…",false);
   }
-  appHealthResults = results;
+  // Checks that cannot be verified safely in this browser (for example, Brevo
+  // delivery without sending a real email) are excluded from the score and lists.
+  appHealthResults = results.filter(item=>item.status!=="not-tested");
   appHealthLastCheckedAt = new Date();
   appHealthRunning = false;
   appHealthRenderResults();
-  appHealthRenderList("healthAllChecksList",appHealthResults,"No checks were completed.");
+  appHealthRenderList("healthAllChecksList",appHealthResults,"No testable checks were completed.");
   appHealthRenderList("healthErrorsList",appHealthResults.filter(item=>item.status==="error"),"No errors were detected in this run.");
   appHealthUpdateProgress(definitions.length,definitions.length,"Health check complete");
   showAppHealthPage("result");
