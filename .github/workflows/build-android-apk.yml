@@ -1,0 +1,150 @@
+name: Build TradeBook Journal APK
+
+on:
+  push:
+    branches:
+      - android-apk-v1.1.0-build
+    paths:
+      - 'android-build/**'
+      - '.github/workflows/build-android-apk.yml'
+      - 'index.html'
+      - 'app.js'
+      - 'style.css'
+      - 'manifest.json'
+      - 'service-worker.js'
+      - 'firebase-config.js'
+      - 'fcm-config.js'
+      - 'opencalc-tradebook.js'
+      - 'browser-ghostscript.js'
+      - '*.wasm'
+      - '*.mjs'
+      - '*.js'
+      - '*.json'
+      - '*.css'
+      - '*.png'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ANDROID_API_LEVEL: '35'
+  ANDROID_BUILD_TOOLS: '35.0.0'
+
+jobs:
+  build:
+    name: Build and verify TradeBook Journal APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout current TradeBook source
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-${ANDROID_API_LEVEL}" "build-tools;${ANDROID_BUILD_TOOLS}"
+
+      - name: Check source and preserve-data safeguards
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s index.html
+          test -s app.js
+          test -s style.css
+          test -s manifest.json
+          test -s service-worker.js
+          grep -Fq 'const DB_NAME = "TradeLedgerDB";' app.js
+          if grep -Fq 'indexedDB.deleteDatabase' app.js; then
+            echo "Unsafe IndexedDB deletion call found in app.js"
+            exit 1
+          fi
+          node --check app.js
+          node --check service-worker.js
+          node --check android-build/src/native-bridge.js
+          node --check android-build/scripts/prepare-web.mjs
+          echo "Source syntax and existing IndexedDB protection checks passed."
+
+      - name: Copy the latest website into the Android bundle
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p android-build/www
+          rsync -a             --exclude='.git/'             --exclude='.github/'             --exclude='android-build/'             --exclude='*.zip'             --exclude='worker.js'             --exclude='tradebook-drive-worker.js'             ./ android-build/www/
+          test -s android-build/www/index.html
+          test -s android-build/www/app.js
+          test -s android-build/www/style.css
+          test -s android-build/www/manifest.json
+          test -s android-build/www/service-worker.js
+          test -s android-build/www/gs-core.wasm
+          test -s android-build/www/opencalc-tradebook.js
+
+      - name: Install Capacitor dependencies
+        working-directory: android-build
+        run: npm install --no-audit --no-fund
+
+      - name: Prepare the web app and native bridge
+        working-directory: android-build
+        run: |
+          npm run prepare:web
+          npm run build:bridge
+          test -s www/native-bridge.bundle.js
+
+      - name: Generate Android project
+        working-directory: android-build
+        run: npx cap add android
+
+      - name: Sync Android project
+        working-directory: android-build
+        run: npx cap sync android
+
+      - name: Set TradeBook app version
+        working-directory: android-build/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          GRADLE_FILE="app/build.gradle"
+          test -s "$GRADLE_FILE"
+          sed -i 's/versionCode 1/versionCode 2/' "$GRADLE_FILE"
+          sed -i 's/versionName "1.0"/versionName "1.1.0"/' "$GRADLE_FILE"
+          grep -Fq 'versionCode 2' "$GRADLE_FILE"
+          grep -Fq 'versionName "1.1.0"' "$GRADLE_FILE"
+
+      - name: Build Debug APK
+        working-directory: android-build/android
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleDebug
+
+      - name: Verify APK package, signature and output
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="android-build/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          file "$APK"
+          "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/aapt" dump badging "$APK" | tee /tmp/tradebook-apk-badging.txt
+          grep -Fq "package: name='com.tradebook.app' versionCode='2' versionName='1.1.0'" /tmp/tradebook-apk-badging.txt
+          "$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS}/apksigner" verify --verbose --print-certs "$APK"
+
+      - name: Upload verified APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: TradeBook-Journal-Android-APK-v1.1.0
+          path: android-build/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
