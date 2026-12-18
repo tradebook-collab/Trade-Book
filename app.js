@@ -11996,12 +11996,27 @@ function apiAccessRenderKeys(){
   }).join("");
 }
 
-function apiSyncStableRecord(record, fallbackId){
-  if(record && typeof record === "object" && !Array.isArray(record)){
-    const id = record.id ?? record.key ?? record.tradeId ?? record.reportId ?? record.activityId ?? record.historyId ?? record.fieldId ?? record._id;
-    return { ...record, id: String(id ?? fallbackId) };
+function apiSyncStripAttachmentPayload(value){
+  if(Array.isArray(value)) return value.map(apiSyncStripAttachmentPayload);
+  if(!value || typeof value !== "object") return value;
+  const clean={};
+  for(const [key,child] of Object.entries(value)){
+    const normalized=key.toLowerCase().replace(/[^a-z0-9]/g,"");
+    if(normalized.startsWith("attachment") ||
+       ["filedata","filebytes","filecontent","dataurl","base64data","binarydata","blob"].includes(normalized) ||
+       /(?:base64|dataurl|blob)$/.test(normalized)) continue;
+    clean[key]=apiSyncStripAttachmentPayload(child);
   }
-  return { id: String(fallbackId), value: record };
+  return clean;
+}
+
+function apiSyncStableRecord(record, fallbackId){
+  const safeRecord=apiSyncStripAttachmentPayload(record);
+  if(safeRecord && typeof safeRecord === "object" && !Array.isArray(safeRecord)){
+    const id = safeRecord.id ?? safeRecord.key ?? safeRecord.tradeId ?? safeRecord.reportId ?? safeRecord.activityId ?? safeRecord.historyId ?? safeRecord.fieldId ?? safeRecord._id;
+    return { ...safeRecord, id: String(id ?? fallbackId) };
+  }
+  return { id: String(fallbackId), value: safeRecord };
 }
 
 function apiSyncRecordsForDataset(backup, dataset){
@@ -12021,7 +12036,7 @@ function apiAccessSetAutoSyncState(state,message){
 async function apiAccessRunCloudSync(){
   if(!(auth?.currentUser || tradeBookAuthUser)) throw new Error("Your TradeBook session is not active. Sign in again and retry.");
   let syncId="";
-  apiAccessSetAutoSyncState("Syncing…","Preparing your latest local TradeBook records…");
+  apiAccessSetAutoSyncState("Syncing…","Preparing trade details for secure sync. Attachments are excluded.");
   try{
     // Build from the app's existing backup snapshot. This reads local records and does not clear IndexedDB.
     const backup=await createDriveBackupData();
@@ -12033,7 +12048,7 @@ async function apiAccessRunCloudSync(){
       if(rows.length>10000) throw new Error(`${name} has more than 10,000 records, which is above the Cloud Sync limit.`);
       for(const row of rows){
         const bytes=new TextEncoder().encode(JSON.stringify(row)).byteLength;
-        if(bytes>650000) throw new Error(`A ${name} record is too large to sync safely. Check large attachments.`);
+        if(bytes>1700000) throw new Error(`A ${name} record is too large to sync safely after attachments are excluded.`);
       }
     }
     const started=await apiAccessRequest("/api/sync/start",{method:"POST",body:{counts:Object.fromEntries(Object.entries(datasets).map(([name,rows])=>[name,rows.length]))}});
@@ -12045,18 +12060,18 @@ async function apiAccessRunCloudSync(){
         if(!chunk.length)return;
         await apiAccessRequest("/api/sync/chunk",{method:"POST",body:{syncId,dataset,records:chunk}});
         completed+=chunk.length;
-        apiAccessSetAutoSyncState("Syncing…",`Uploading records… ${completed}/${total}`);
+        apiAccessSetAutoSyncState("Syncing…",`Uploading trade records… ${completed}/${total}`);
         chunk=[];chunkBytes=120;
       };
       for(const row of rows){
         const rowBytes=new TextEncoder().encode(JSON.stringify(row)).byteLength+16;
-        if(chunk.length>=30 || chunkBytes+rowBytes>850000) await sendChunk();
+        if(chunk.length>=10 || chunkBytes+rowBytes>1700000) await sendChunk();
         chunk.push(row);chunkBytes+=rowBytes;
       }
       await sendChunk();
     }
     const result=await apiAccessRequest("/api/sync/complete",{method:"POST",body:{syncId}});
-    apiAccessSetAutoSyncState("Synced",`Last sync: ${apiAccessFormatDate(result.completedAt)} · ${total} records`);
+    apiAccessSetAutoSyncState("Synced",`Last sync: ${apiAccessFormatDate(result.completedAt)} · ${total} records · attachments excluded`);
     return {...result,totalRecords:total};
   }catch(error){
     if(syncId){try{await apiAccessRequest("/api/sync/abort",{method:"POST",body:{syncId}});}catch(abortError){console.warn("Could not close incomplete Cloud Sync session:",abortError);}}
@@ -12130,7 +12145,7 @@ async function apiAccessCreateKey(event){
   if(!name){if(errorNode)errorNode.textContent="Enter a name for this API key.";return;}
   if(button){button.disabled=true;button.textContent="Syncing Records…";}
   try{
-    if(syncNode)syncNode.textContent="Automatically syncing all available TradeBook records…";
+    if(syncNode)syncNode.textContent="Syncing trade details only. Attachments are excluded from this API.";
     const sync=await apiAccessRunCloudSync();
     if(syncNode)syncNode.textContent=`Sync completed: ${Number(sync.totalRecords||0)} records. Creating your API key…`;
     if(button)button.textContent="Creating Key…";
