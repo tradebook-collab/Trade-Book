@@ -100,8 +100,8 @@ try {
 
 
 /* TradeBook PWA Service Worker - Premium PWA & Mobile */
-const CACHE_NAME = "tradebook-pwa-v60-20261218-api-sync-attachments-excluded-v1";
-const BUILD = "20261218-api-sync-attachments-excluded-v1";
+const CACHE_NAME = "tradebook-pwa-v61-20261218-trades-only-cloud-sync";
+const BUILD = "20261218-trades-only-cloud-sync";
 const APP_SHELL = [
   "./",
   "./index.html",
