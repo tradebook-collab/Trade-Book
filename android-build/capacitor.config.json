@@ -1,6 +1,6 @@
 {
-  "appId": "com.tradebook.app",
-  "appName": "TradeBook",
+  "appId": "com.tradebook.journal",
+  "appName": "TradeBook Journal",
   "webDir": "www",
   "server": {
     "hostname": "tradebook-collab.github.io",
