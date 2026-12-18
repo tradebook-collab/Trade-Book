@@ -295,7 +295,7 @@
         </div>
         <section id="apiAccessAutoSyncCard" class="api-auto-sync-card" aria-live="polite">
           <div class="api-auto-sync-heading"><span class="api-auto-sync-icon" aria-hidden="true">↻</span><strong>Auto Sync</strong><span id="apiAccessAutoSyncState" class="api-auto-sync-state">Ready</span></div>
-          <p>Your trades, reports, broker data, custom fields, corporate actions, activities and trade history are synced automatically when you open this page and before a new API key is created. Your local records are not deleted.</p>
+          <p>Your trades, reports, broker data, custom fields, corporate actions, activities and trade history are synced automatically. Attachment files are excluded and remain in your local TradeBook storage. Google Drive Backup is separate and unchanged. Your local records are not deleted.</p>
           <small id="apiAccessCloudSyncStatus" class="api-small-muted" role="status" aria-live="polite">Cloud data has not been synced on this visit.</small>
         </section>
         <button class="api-primary-btn" data-api-action="open-create" type="button"><span aria-hidden="true">⌁</span> Create API Key</button>
@@ -1572,7 +1572,7 @@
   <div id="toast" class="toast" role="status"></div>
   <script src="browser-ghostscript.js"></script>
   <script src="opencalc-tradebook.js?v=20261214-tradebook-native-sheet-v2"></script>
-  <script src="app.js?v=20261217-health-monitor-exclusions-v1"></script>
+  <script src="app.js?v=20261218-api-sync-attachments-excluded-v1"></script>
   <script>
     /* ==========================================================
        GUARANTEED MOBILE NAVIGATION BRIDGE
