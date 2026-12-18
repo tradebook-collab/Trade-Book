@@ -11,7 +11,7 @@ if (!fs.existsSync(indexPath)) {
 
 let html = fs.readFileSync(indexPath, 'utf8');
 if (!html.includes('native-bridge.bundle.js')) {
-  const scriptTag = '  <script src="./native-bridge.bundle.js"></script>\\n';
+  const scriptTag = '  <script src="./native-bridge.bundle.js"></script>\n';
   if (html.includes('</head>')) html = html.replace('</head>', scriptTag + '</head>');
   else throw new Error('Could not find </head> in the TradeBook index.html.');
 }
@@ -22,7 +22,7 @@ if (fs.existsSync(manifestPath)) {
   manifest.id = './';
   manifest.start_url = './';
   manifest.scope = './';
-  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\\n', 'utf8');
+  fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n', 'utf8');
 }
 
 console.log('Prepared TradeBook native web assets.');
