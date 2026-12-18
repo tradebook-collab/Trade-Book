@@ -11922,8 +11922,8 @@ let apiAccessKeysCache = [];
 let apiAccessPendingRevokeId = "";
 const apiAccessSecrets = new Map();
 
-const TRADEBOOK_SYNC_DATASETS = ["trades","reports","brokerData","fields","corporateActions","tradeActivities","tradeHistory"];
-const TRADEBOOK_API_DEFAULT_SCOPES = ["trades","reports","brokerData","fields","corporateActions","tradeActivities","tradeHistory","accountSummary"];
+const TRADEBOOK_SYNC_DATASETS = ["trades"];
+const TRADEBOOK_API_DEFAULT_SCOPES = ["trades"];
 
 function apiAccessShowPage(page){
   const pages={
@@ -12038,10 +12038,9 @@ async function apiAccessRunCloudSync(){
   let syncId="";
   apiAccessSetAutoSyncState("Syncing…","Preparing trade details for secure sync. Attachments are excluded.");
   try{
-    // Build from the app's existing backup snapshot. This reads local records and does not clear IndexedDB.
-    const backup=await createDriveBackupData();
-    const datasets={};
-    TRADEBOOK_SYNC_DATASETS.forEach(name=>datasets[name]=apiSyncRecordsForDataset(backup,name));
+    // Send only trade details. Attachments remain local and are stripped before JSON serialization.
+    // This path does not export or upload reports, broker files, trade-history attachments or Drive backups.
+    const datasets={trades:apiSyncRecordsForDataset({trades:Array.isArray(trades)?trades:[]},"trades")};
     const total=Object.values(datasets).reduce((sum,rows)=>sum+rows.length,0);
     if(total>20000) throw new Error("This account has more than 20,000 records. Reduce the data size before syncing.");
     for(const [name,rows] of Object.entries(datasets)){
